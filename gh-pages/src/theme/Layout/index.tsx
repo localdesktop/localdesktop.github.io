@@ -12,13 +12,8 @@ const THIN_PAGE_PATHS = new Set([
   "/blog/2025/07/08/thank-you-for-100-github-stars",
   "/blog/2026/04/07/thank-you-new-contributors",
   "/docs/developer/bug-cheat-sheet/android-debug",
-  "/docs/developer/bug-cheat-sheet/egl-context",
   "/docs/developer/bug-cheat-sheet/pacman-progress",
-  "/docs/developer/bug-cheat-sheet/random-crashes",
   "/docs/developer/bug-cheat-sheet/xkb-error",
-  "/docs/user/sharing-files-with-android",
-  "/docs/user/app-compatibility/gimp",
-  "/docs/user/app-compatibility/visual-studio-code",
 ]);
 
 const GENERATED_LISTING_PAGE_PATHS = new Set([
