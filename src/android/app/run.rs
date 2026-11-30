@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::thread;
 
 use super::build::{PolarBearApp, PolarBearBackend};
 use crate::android::{
@@ -160,14 +159,12 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                     }
                 };
                 let android_app = self.frontend.android_app.clone();
-                thread::spawn(move || {
-                    run_in_jvm(
-                        move |env, app| {
-                            show_webview_popup(env, app, &url);
-                        },
-                        android_app,
-                    );
-                });
+                run_in_jvm(
+                    move |env, app| {
+                        show_webview_popup(env, app, &url);
+                    },
+                    android_app,
+                );
             }
             PolarBearBackend::Wayland(ref mut backend) => {
                 if backend.graphic_renderer.is_none() {
