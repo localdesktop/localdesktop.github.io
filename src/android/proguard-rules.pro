@@ -17,3 +17,7 @@
 -keep class io.github.localdesktop.PhoneKeyboard {
     native <methods>;
 }
+
+-keep class io.github.localdesktop.SetupWebView {
+    public static void show(android.app.Activity, java.lang.String);
+}
