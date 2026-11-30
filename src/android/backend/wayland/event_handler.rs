@@ -21,7 +21,6 @@ use smithay::backend::renderer::utils::{draw_render_elements, CommitCounter};
 use smithay::backend::renderer::{Color32F, Frame, Renderer};
 use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer::{self, CursorImageStatus, CursorImageSurfaceData};
-use smithay::reexports::wayland_server::protocol::wl_pointer::ButtonState as WlButtonState;
 use smithay::utils::{Physical, Point, Rectangle, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::ToplevelSurface;
@@ -32,8 +31,9 @@ use smithay::{
     },
     output::{Mode, Scale},
 };
+use std::collections::HashSet;
 use std::os::fd::AsFd;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 
@@ -49,6 +49,15 @@ const TRACKPAD_SPEED: f64 = 1.5;
 const TRACKPAD_COLOR: Color32F = Color32F::new(0.0, 0.0, 0.0, 1.0);
 /// Pixels a wheel notch scrolls, as libinput reports for a mouse wheel.
 const WHEEL_STEP: f64 = 15.0;
+
+/// Physical pointer buttons currently held by Android.
+///
+/// Android's `button_state()` describes the state *after* an event. On some devices a button
+/// release is therefore delivered with an empty mask and winit reports it as a left-button
+/// release. Retaining the compositor-side state lets us reconcile that malformed release with
+/// the one button that is actually held, preventing a permanent Wayland pointer grab.
+static PRESSED_POINTER_BUTTONS: LazyLock<Mutex<HashSet<u32>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
 
 /**
  * As we currently use Xwayland, there is only 1 surface
@@ -105,13 +114,7 @@ fn emit_pointer_motion(
     }
 }
 
-/// Press a button. Also moves keyboard focus to the surface under the pointer.
-fn emit_pointer_press(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    button: u32,
-    time: u32,
-) {
-    let pointer = compositor.pointer.clone();
+fn focus_keyboard(compositor: &mut crate::android::backend::wayland::Compositor) {
     let state = &mut compositor.state;
     if let Some(surface) = get_surface(state) {
         compositor.keyboard.set_focus(
@@ -120,18 +123,36 @@ fn emit_pointer_press(
             SERIAL_COUNTER.next_serial().into(),
         );
     }
+}
 
-    let serial = SERIAL_COUNTER.next_serial();
+fn emit_pointer_button(
+    compositor: &mut crate::android::backend::wayland::Compositor,
+    button: u32,
+    state: ButtonState,
+    time: u32,
+) {
+    let pointer = compositor.pointer.clone();
+    let compositor_state = &mut compositor.state;
     pointer.button(
-        state,
+        compositor_state,
         &pointer::ButtonEvent {
             button,
-            state: ButtonState::Pressed,
-            serial,
+            state,
+            serial: SERIAL_COUNTER.next_serial(),
             time,
         },
     );
-    pointer.frame(state);
+    pointer.frame(compositor_state);
+}
+
+/// Press a button. Also moves keyboard focus to the surface under the pointer.
+fn emit_pointer_press(
+    compositor: &mut crate::android::backend::wayland::Compositor,
+    button: u32,
+    time: u32,
+) {
+    focus_keyboard(compositor);
+    emit_pointer_button(compositor, button, ButtonState::Pressed, time);
 }
 
 /// Release a button.
@@ -140,19 +161,51 @@ fn emit_pointer_release(
     button: u32,
     time: u32,
 ) {
-    let pointer = compositor.pointer.clone();
-    let state = &mut compositor.state;
-    let serial = SERIAL_COUNTER.next_serial();
-    pointer.button(
-        state,
-        &pointer::ButtonEvent {
-            button,
-            state: ButtonState::Released,
-            serial,
-            time,
-        },
-    );
-    pointer.frame(state);
+    emit_pointer_button(compositor, button, ButtonState::Released, time);
+}
+
+/// Release every physical pointer button known to be held.
+fn release_physical_pointer_buttons(
+    compositor: &mut crate::android::backend::wayland::Compositor,
+    time: u32,
+) {
+    let buttons = {
+        let mut pressed = PRESSED_POINTER_BUTTONS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        pressed.drain().collect::<Vec<_>>()
+    };
+
+    for button in buttons {
+        emit_pointer_button(compositor, button, ButtonState::Released, time);
+    }
+}
+
+/// Reconcile an Android/winit button event with the compositor's known button state.
+fn reconcile_pointer_button(button: u32, state: ButtonState) -> u32 {
+    let mut pressed = PRESSED_POINTER_BUTTONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    match state {
+        ButtonState::Pressed => {
+            pressed.insert(button);
+            button
+        }
+        ButtonState::Released => {
+            let resolved = if pressed.contains(&button) {
+                button
+            } else if pressed.len() == 1 {
+                // Android reports an empty post-release mask on several devices. winit maps that
+                // to BTN_LEFT, so use the sole held button as the real release target.
+                *pressed.iter().next().expect("set length was checked")
+            } else {
+                button
+            };
+            pressed.remove(&resolved);
+            resolved
+        }
+    }
 }
 
 /// A full tap: move to the location, then a press immediately followed by a release.
@@ -306,31 +359,10 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
                 );
             }
             InputEvent::PointerButton { event, .. } => {
-                let serial = SERIAL_COUNTER.next_serial();
-                let button = event.button_code();
-
-                let state = WlButtonState::from(event.state());
-
-                let compositor = &mut backend.compositor;
-                let pointer = compositor.pointer.clone();
-
-                if let Some(surface) = get_surface(&compositor.state) {
-                    compositor.keyboard.set_focus(
-                        &mut compositor.state,
-                        Some(surface.wl_surface().clone()),
-                        0.into(),
-                    );
-                }
-                pointer.button(
-                    &mut compositor.state,
-                    &pointer::ButtonEvent {
-                        button,
-                        state: state.try_into().unwrap(),
-                        serial,
-                        time: event.time_msec(),
-                    },
-                );
-                pointer.frame(&mut compositor.state);
+                let state = event.state();
+                let button = reconcile_pointer_button(event.button_code(), state);
+                focus_keyboard(&mut backend.compositor);
+                emit_pointer_button(&mut backend.compositor, button, state, event.time_msec());
             }
             InputEvent::PointerAxis { event } => {
                 // A second finger can turn an in-progress drag into a scroll; drop the button
@@ -428,6 +460,20 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
         CentralizedEvent::Resized { .. } if backend.is_trackpad() => paint_trackpad(backend),
         CentralizedEvent::Resized { size, .. } => resize_desktop(backend, size),
         CentralizedEvent::Focus(true) => clipboard::on_focus(backend.android_app.clone()),
+        CentralizedEvent::Focus(false) => {
+            let time = backend.compositor.start_time.elapsed().as_millis() as u32;
+
+            // Android can interrupt a gesture without delivering its release/cancel event.
+            // Unwind both synthesized touch drags and physical mouse grabs before the app is
+            // backgrounded so input works immediately when focus returns.
+            if backend.pointer_pressed {
+                emit_pointer_release(&mut backend.compositor, BTN_LEFT, time);
+                backend.pointer_pressed = false;
+            }
+            release_physical_pointer_buttons(&mut backend.compositor, time);
+            backend.reset_touch_state();
+            backend.key_counter = 0;
+        }
         _ => (),
     }
 }
