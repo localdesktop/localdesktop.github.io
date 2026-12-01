@@ -16,15 +16,12 @@ where
         unsafe { JavaVM::from_raw(android_app.vm_as_ptr() as *mut *const JNIInvokeInterface_) }
             .expect("Failed to get JavaVM");
 
+    // `AttachGuard` only detaches on drop if this call actually attached the thread, so nested
+    // calls and calls originating from Java threads (e.g. JNI callbacks) remain safe.
     let mut env = vm.attach_current_thread().expect("Failed to attach thread");
 
     // Call the provided JNI function
-    let res = jni_function(&mut env, &android_app);
-
-    // Detach the current thread from the JVM
-    unsafe { vm.detach_current_thread() };
-
-    res
+    jni_function(&mut env, &android_app)
 }
 
 /// Screen density in dpi, read from `Resources.getDisplayMetrics()`.

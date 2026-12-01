@@ -111,4 +111,9 @@ impl WaylandBackend {
             .as_ref()
             .is_some_and(|winit| winit.external_surface().is_some())
     }
+
+    /// Whether there is currently a live surface (phone window or external/wireless display) to draw to.
+    pub fn can_render(&self) -> bool {
+        self.window_visible() || self.is_trackpad()
+    }
 }
