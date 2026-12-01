@@ -38,6 +38,7 @@ import android.widget.LinearLayout;
  */
 final class TrackpadControls extends Dialog implements InputManager.InputDeviceListener {
     private final Activity activity;
+    private final boolean wireless;
     private final Pad pad;
     private final Badge badge;
     private LinearLayout bar;
@@ -51,9 +52,10 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     /** The keyboard has been on screen since it was asked for. */
     private boolean keyboardSeen;
 
-    TrackpadControls(Activity activity) {
+    TrackpadControls(Activity activity, boolean wireless) {
         super(activity);
         this.activity = activity;
+        this.wireless = wireless;
         pad = new Pad(activity);
         badge = new Badge(activity);
     }
@@ -99,6 +101,18 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             }
         });
         ((LinearLayout.LayoutParams) keyboard.getLayoutParams()).leftMargin = dp(8);
+        if (wireless) {
+            IconButton cast = new IconButton(getContext(), IconButton.WIRELESS);
+            style(cast, "Wireless display");
+            cast.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    WirelessDisplay.showPairingDialog(activity);
+                }
+            });
+            ((LinearLayout.LayoutParams) rotate.getLayoutParams()).leftMargin = dp(8);
+            bar.addView(cast);
+        }
         bar.addView(rotate);
         bar.addView(keyboard);
         setContentView(bar);
@@ -518,6 +532,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     private static class IconButton extends View {
         static final int ROTATE = 0;
         static final int KEYBOARD = 1;
+        static final int WIRELESS = 2;
 
         private final int icon;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -554,6 +569,16 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
                 canvas.drawArc(orbit, 100, 60, false, paint);
                 canvas.drawLine(2.6f, 15.4f, 1.7f, 18.9f, paint);
                 canvas.drawLine(2.6f, 15.4f, 5.5f, 17.5f, paint);
+            } else if (icon == WIRELESS) {
+                // Cast / wireless display icon: monitor frame with broadcast arcs in the bottom-left.
+                canvas.drawLine(3, 8, 3, 5, paint);
+                canvas.drawLine(3, 5, 21, 5, paint);
+                canvas.drawLine(21, 5, 21, 19, paint);
+                canvas.drawLine(21, 19, 13, 19, paint);
+                canvas.drawArc(new RectF(-1, 15, 7, 23), -90, 90, false, paint);
+                canvas.drawArc(new RectF(-5, 11, 11, 27), -90, 90, false, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(3, 19, 1.3f, paint);
             } else {
                 canvas.drawRoundRect(new RectF(2, 6, 22, 18), 2, 2, paint);
                 paint.setStyle(Paint.Style.FILL);

@@ -52,16 +52,7 @@ struct ContextCandidate {
 
 fn create_egl_context(display: &EGLDisplay) -> Result<EGLContext, String> {
     let candidates = [
-        ContextCandidate {
-            label: "OpenGL ES 3.0 with 10-bit hardware-accelerated surface",
-            attributes: GlAttributes {
-                version: (3, 0),
-                profile: None,
-                debug: cfg!(debug_assertions),
-                vsync: false,
-            },
-            pixel_format: PixelFormatRequirements::_10_bit(),
-        },
+        // Prefer 8-bit RGBA_8888 first: matches wl_shm, AHardwareBuffer, and MediaCodec H.264 surfaces.
         ContextCandidate {
             label: "OpenGL ES 3.0 with 8-bit hardware-accelerated surface",
             attributes: GlAttributes {
@@ -71,6 +62,16 @@ fn create_egl_context(display: &EGLDisplay) -> Result<EGLContext, String> {
                 vsync: false,
             },
             pixel_format: PixelFormatRequirements::_8_bit(),
+        },
+        ContextCandidate {
+            label: "OpenGL ES 3.0 with 10-bit hardware-accelerated surface",
+            attributes: GlAttributes {
+                version: (3, 0),
+                profile: None,
+                debug: cfg!(debug_assertions),
+                vsync: false,
+            },
+            pixel_format: PixelFormatRequirements::_10_bit(),
         },
         ContextCandidate {
             label: "OpenGL ES 3.0 with 8-bit emulator-friendly surface",
@@ -490,9 +491,9 @@ where
         &mut self,
         damage: Option<&[Rectangle<i32, Physical>]>,
     ) -> Result<(), SwapBuffersError> {
-        let (egl_surface, bind_size) = match (&self.external, &self.egl_surface) {
-            (Some(target), _) => (&target.egl_surface, target.bind_size),
-            (None, Some(egl_surface)) => (egl_surface, self.bind_size),
+        let (egl_surface, bind_size, recordable) = match (&self.external, &self.egl_surface) {
+            (Some(target), _) => (&target.egl_surface, target.bind_size, target.surface.recordable),
+            (None, Some(egl_surface)) => (egl_surface, self.bind_size, false),
             (None, None) => {
                 return Err(SwapBuffersError::TemporaryFailure(
                     "the app is in the background".into(),
@@ -500,7 +501,7 @@ where
             }
         };
         let mut damage = match damage {
-            Some(damage) if self.damage_tracking && !damage.is_empty() => {
+            Some(damage) if self.damage_tracking && !recordable && !damage.is_empty() => {
                 let bind_size = bind_size.expect("submitting without ever binding the renderer.");
                 let damage = damage
                     .iter()
@@ -516,9 +517,69 @@ where
             _ => None,
         };
 
-        // Request frame callback.
-        self.window.pre_present_notify();
+        if recordable {
+            set_android_presentation_time(
+                self._display.get_display_handle().handle,
+                egl_surface.get_surface_handle(),
+            );
+        } else {
+            // Request frame callback.
+            self.window.pre_present_notify();
+        }
         egl_surface.swap_buffers(damage.as_deref_mut())?;
         Ok(())
+    }
+}
+
+/// Stamp a monotonic presentation timestamp on `MediaCodec`'s `EGLSurface` when supported.
+fn set_android_presentation_time(
+    display: smithay::backend::egl::ffi::egl::types::EGLDisplay,
+    surface: smithay::backend::egl::ffi::egl::types::EGLSurface,
+) {
+    use std::sync::OnceLock;
+
+    type EglPresentationTimeFn = unsafe extern "C" fn(
+        smithay::backend::egl::ffi::egl::types::EGLDisplay,
+        smithay::backend::egl::ffi::egl::types::EGLSurface,
+        i64,
+    ) -> smithay::backend::egl::ffi::egl::types::EGLBoolean;
+
+    static PRESENTATION_TIME_FN: OnceLock<Option<EglPresentationTimeFn>> = OnceLock::new();
+    let func = *PRESENTATION_TIME_FN.get_or_init(|| unsafe {
+        let ptr = smithay::backend::egl::ffi::egl::GetProcAddress(
+            b"eglPresentationTimeANDROID\0".as_ptr() as *const _,
+        );
+        if ptr.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*const c_void, EglPresentationTimeFn>(
+                ptr as *const c_void,
+            ))
+        }
+    });
+
+    if let Some(f) = func {
+        #[repr(C)]
+        struct Timespec {
+            tv_sec: i64,
+            tv_nsec: i64,
+        }
+        const CLOCK_MONOTONIC: std::os::raw::c_int = 1;
+        extern "C" {
+            fn clock_gettime(clk_id: std::os::raw::c_int, tp: *mut Timespec) -> std::os::raw::c_int;
+        }
+        let mut ts = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        unsafe {
+            if clock_gettime(CLOCK_MONOTONIC, &mut ts) == 0 {
+                let nanos = ts
+                    .tv_sec
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(ts.tv_nsec);
+                f(display, surface, nanos);
+            }
+        }
     }
 }
