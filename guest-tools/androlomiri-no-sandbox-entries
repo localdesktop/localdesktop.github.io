@@ -1,0 +1,37 @@
+#!/bin/sh
+# Chromium's sandbox needs user namespaces, which Android blocks, and its desktop entry has an
+# absolute path a PATH wrapper cannot intercept. So shadow the affected application entries in the
+# user's own XDG directory with --no-sandbox added. Runs at every session start to catch new apps.
+# Ported from Local Desktop. (Electron apps are also covered by ELECTRON_DISABLE_SANDBOX.)
+target_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$target_dir" || exit 0
+
+for src in /usr/share/applications/*.desktop /usr/local/share/applications/*.desktop; do
+    [ -f "$src" ] || continue
+
+    prog=$(sed -n 's/^Exec=//p' "$src" | head -n1 | awk '{print $1}')
+    [ -n "$prog" ] || continue
+    case "$prog" in
+        /*) bin="$prog" ;;
+        *) bin=$(command -v "$prog" 2>/dev/null) || continue ;;
+    esac
+    bin=$(readlink -f "$bin" 2>/dev/null)
+    [ -n "$bin" ] || continue
+
+    # Every Chromium/Electron build ships the setuid sandbox helper next to its binary,
+    # or one level up when the launcher lives in a bin/ subdirectory.
+    dir=$(dirname "$bin")
+    [ -e "$dir/chrome-sandbox" ] || [ -e "$dir/../chrome-sandbox" ] || continue
+
+    dst="$target_dir/$(basename "$src")"
+    # Leave alone anything the user wrote themselves.
+    if [ -e "$dst" ] && ! grep -q '^X-AndroLomiri-NoSandbox=' "$dst"; then
+        continue
+    fi
+
+    awk '
+        /^\[Desktop Entry\]/ && !seen { print; print "X-AndroLomiri-NoSandbox=true"; seen = 1; next }
+        /^Exec=/ && !/--no-sandbox/ { sub(/^Exec=[^ ]+/, "& --no-sandbox") }
+        { print }
+    ' "$src" > "$dst"
+done

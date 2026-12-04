@@ -21,6 +21,21 @@ android:
       label: "@LABEL@"
       extract_native_libs: true # Required for proot invocations
       use_cleartext_traffic: true # Required for connecting to ws://127.0.0.1, see assets/setup-progress.html
+      activities:
+        # The desktop: android.app.NativeActivity, filled in by the build.
+        - {}
+        # "AndroLomiri Settings" in App info. Its own process, so it still opens while the
+        # desktop is stuck, and can restart it.
+        - name: io.github.localdesktop.SettingsActivity
+          label: "AndroLomiri Settings"
+          process: ":settings"
+          theme: "@android:style/Theme.DeviceDefault.Settings"
+          exported: true
+          intent_filters:
+            - actions:
+                - android.intent.action.APPLICATION_PREFERENCES
+              categories:
+                - android.intent.category.DEFAULT
       services:
         - name: io.github.localdesktop.KeyboardAccessibilityService
           permission: android.permission.BIND_ACCESSIBILITY_SERVICE
@@ -33,6 +48,11 @@ android:
           meta_data:
             - name: android.accessibilityservice
               resource: "@xml/keyboard_accessibility_service"
+      providers:
+        - name: io.github.localdesktop.ClipboardProvider
+          authorities: @PACKAGE@.clipboard
+          exported: false
+          grant_uri_permissions: true
       meta_data:
         - name: com.samsung.android.dex.launchwidth
           value: 0

@@ -791,7 +791,12 @@ fn setup_lomiri_session(_: &SetupOptions) -> StageOutput {
     let _ = fs::remove_file(&shim); // A running session may still map the old file.
     write_executable(&shim, std::str::from_utf8(&[]).unwrap_or_default());
     fs::write(&shim, SHIM).expect("Failed to write libandrolomiri-shim.so");
-    let _ = fs::create_dir_all(fs_root.join(guest::SESSION_HOOKS_DIR.trim_start_matches('/')));
+    write_executable(
+        &fs_root
+            .join(guest::SESSION_HOOKS_DIR.trim_start_matches('/'))
+            .join("no-sandbox-entries"),
+        guest::NO_SANDBOX_HOOK,
+    );
 
     // Lomiri's first-run wizard cannot work here (Debian has no `Lomiri.SystemSettings.Update`
     // module for it) and leaves the screen with only the wallpaper. Mark it as done, once.
@@ -934,6 +939,10 @@ pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
             watcher: None,
             frame_clock: None,
             rendered_since_vsync: false,
+            touch_fingers: 0,
+            cursor_position: (0.0, 0.0).into(),
+            external_buttons: 0,
+            keyboard_inset: 0,
             android_app,
         })
     } else {

@@ -46,6 +46,9 @@ pub fn divert_sysusers() -> String {
     )
 }
 
+/// `guest-tools/androlomiri-no-sandbox-entries`, run as a session hook.
+pub const NO_SANDBOX_HOOK: &str = include_str!("../../guest-tools/androlomiri-no-sandbox-entries");
+
 pub const SYSTEMD_STANDIN_PATH: &str = "/usr/local/lib/androlomiri/androlomiri-systemd";
 /// Where the stand-in keeps the per-app `cgroup.procs` files lomiri-app-launch reads.
 pub const APP_CGROUP_ROOT: &str = "/tmp/androlomiri/cgroup";

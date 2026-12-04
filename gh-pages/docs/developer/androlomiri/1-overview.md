@@ -23,6 +23,22 @@ The other pages in the developer manual were written for Local Desktop. Where th
 
 The Rust crate, the library (`liblocaldesktop.so`) and the Java package of the keyboard accessibility service keep their upstream names, which keeps merging from upstream manageable.
 
+## Merging from upstream
+
+Take upstream's Android side; keep AndroLomiri's guest side. Upstream's `setup.rs` and `config.rs` are largely Xfce and Pacman specific.
+
+| Upstream feature | Here |
+|---|---|
+| External display, phone as trackpad, mouse and keyboard fixes | Taken as is |
+| Settings page in App info | Layered **on top of** the TOML file (upstream removed TOML). No "Android keyboard" switch |
+| Android keyboard typing into the desktop | Off (`android_keyboard = false`): the guest relay is Squeekboard specific, and Lomiri uses Maliit |
+| Clipboard sharing | Android side only. The guest bridge needs `wl-clipboard` to watch the selection through a data-control protocol. Not ported yet: Resolute's Mir has `ext_data_control_manager_v1`, none was found in Trixie's |
+| Chromium and Electron `--no-sandbox` entries | `guest-tools/androlomiri-no-sandbox-entries`, a session hook |
+| Secondary users and Private Space | Not needed: the guest root already comes from the app's files dir |
+| PRoot fixes (`chmod` on bound folders, Node helper processes, `-H`) | Taken |
+
+The clipboard provider's authority must be `<package>.clipboard`, or two flavors can't be installed side by side.
+
 ## Where things live
 
 | Path | What |

@@ -10,7 +10,8 @@ Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in pr
 | `src/bin/` | `build_apk` (on-device builder), the PipeWire AAudio sink |
 | `manifest.yaml` | Android manifest/config for xbuild. **The package name comes from here**; don't hard-code it |
 | `patches/` | Vendored, patched xbuild, smithay, winit, proot and libxkbcommon builds, plus the guest's GPU Mesa (`build-mesa`) |
-| `gh-pages/` | Docusaurus website: `blog/`, `docs/user/`, `docs/developer/` |
+| `gh-pages/` | Docusaurus website: `blog/`, `docs/user/`, `docs/developer/`, plus `bear-war/`, the game shown on the home page (CI builds it into `static/bear-war/`) |
+| `vscode-extension/` | The "Local Desktop Dev" editor extension and the device tools described below |
 
 ## Build and run
 
@@ -42,4 +43,4 @@ The device is chosen in this order: the tool's `serial`, then `$ANDROID_SERIAL`,
 
 ## Pull requests
 
-PRs to `main` need exactly one `release:*` label (`breaking`, `feature`, `bugfix`, `patch`, `improvement`, `optimisation`, or `docs` for no release). PRs that only touch `gh-pages/`, `vscode-extension/`, `.vscode/` or the agent config files are exempt. See `gh-pages/docs/developer/1-how-to-build.md`.
+PRs to `main` need exactly one `release:*` label (`breaking`, `feature`, `bugfix`, `patch`, `improvement`, `optimisation`, or `docs` for no release). PRs that only touch `gh-pages/`, `vscode-extension/`, `.vscode/` or the agent config files are exempt. See `gh-pages/docs/developer/05-contributing.md`.

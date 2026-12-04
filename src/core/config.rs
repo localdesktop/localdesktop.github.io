@@ -69,6 +69,11 @@ pub struct LocalConfig {
 
     #[serde(default)]
     pub session: SessionConfig,
+
+    /// The Android keyboard types into the desktop instead of the desktop's own. Upstream's guest
+    /// relay for it is Squeekboard-specific, so it stays off: Lomiri uses Maliit.
+    #[serde(default)]
+    pub android_keyboard: bool,
 }
 
 /// How the Lomiri session is started.

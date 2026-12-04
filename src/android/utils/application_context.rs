@@ -1,6 +1,6 @@
 use crate::{
-    android::utils::ndk::run_in_jvm,
-    core::config::{parse_config, LocalConfig, set_guest_root, CONFIG_FILE},
+    android::utils::{ndk::run_in_jvm, settings},
+    core::config::{parse_config, set_guest_root, LocalConfig, CONFIG_FILE},
 };
 use jni::{
     objects::{JObject, JString},
@@ -38,8 +38,9 @@ impl ApplicationContext {
         let guest_root = crate::core::config::guest_root();
         std::env::set_var("XKB_CONFIG_ROOT", guest_root.join("usr/share/X11/xkb"));
         std::env::set_var("XLOCALEDIR", guest_root.join("usr/share/X11/locale"));
-        let full_config_path = format!("{}{}", crate::core::config::guest_root().display(), CONFIG_FILE);
-        let local_config = parse_config(full_config_path);
+        let full_config_path = format!("{}{}", guest_root.display(), CONFIG_FILE);
+        // The guest's config file first, then whatever was changed in App info on top of it.
+        let local_config = settings::load(&mut env, &activity, parse_config(full_config_path));
         let permission_all_files_access = Self::is_all_files_access_granted(android_app);
 
         {
