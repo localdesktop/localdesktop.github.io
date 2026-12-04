@@ -13,19 +13,19 @@ pub type Log = Arc<dyn Fn(String) + Send + Sync>;
 
 const SUPPORT_CHECK_BINARY: &str = "ld-linux-aarch64.so.1";
 
-/// Runs a shell command inside the Arch Linux PRoot environment.
+/// Runs a shell command inside the guest PRoot environment.
 ///
 /// - `command`: The shell command to execute (passed to `sh -c`).
 /// - `user`: The user to run as. Defaults to `"root"` when `None`.
 /// - `log`: Optional stdout line callback. When set, stdout is streamed line-by-line
 ///   to the callback. When `None`, stdout/stderr are captured.
-pub struct ArchProcess {
+pub struct GuestProcess {
     pub command: String,
     pub user: Option<String>,
     pub log: Option<Log>,
 }
 
-impl ArchProcess {
+impl GuestProcess {
     fn ensure_support_probe_rootfs(android_app: &AndroidApp) -> Option<()> {
         let context = get_application_context();
         let probe_exec = context.data_dir.join(SUPPORT_CHECK_BINARY);
@@ -113,7 +113,7 @@ impl ArchProcess {
 
         process
             .arg("-r")
-            .arg(config::ARCH_FS_ROOT)
+            .arg(config::guest_root())
             .arg("-L")
             .arg("--link2symlink")
             .arg("--sysvipc")
@@ -122,7 +122,7 @@ impl ArchProcess {
             .arg("--bind=/dev")
             .arg("--bind=/proc")
             .arg("--bind=/sys")
-            .arg(format!("--bind={}/tmp:/dev/shm", config::ARCH_FS_ROOT))
+            .arg(format!("--bind={}/tmp:/dev/shm", config::guest_root().display()))
             // /dev/pts and /dev/ptmx are already covered by --bind=/dev above.
             // The explicit sub-binds added in commit 61d9079 were redundant and caused
             // proot to double-translate PTY ioctls (TIOCGPTN/TIOCSPTLCK/TIOCSWINSZ),
@@ -142,15 +142,15 @@ impl ArchProcess {
             .arg("--bind=/proc/self/fd/0:/dev/stdin")
             .arg("--bind=/proc/self/fd/1:/dev/stdout")
             .arg("--bind=/proc/self/fd/2:/dev/stderr")
-            .arg(format!("--bind={}/proc/.loadavg:/proc/loadavg", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.stat:/proc/stat", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.uptime:/proc/uptime", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.version:/proc/version", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.vmstat:/proc/vmstat", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.pci_devices:/proc/bus/pci/devices", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/proc/.sysctl_inotify_max_user_watches:/proc/sys/fs/inotify/max_user_watches", config::ARCH_FS_ROOT))
-            .arg(format!("--bind={}/sys/.empty:/sys/fs/selinux", config::ARCH_FS_ROOT));
+            .arg(format!("--bind={}/proc/.loadavg:/proc/loadavg", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.stat:/proc/stat", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.uptime:/proc/uptime", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.version:/proc/version", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.vmstat:/proc/vmstat", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.pci_devices:/proc/bus/pci/devices", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap", config::guest_root().display()))
+            .arg(format!("--bind={}/proc/.sysctl_inotify_max_user_watches:/proc/sys/fs/inotify/max_user_watches", config::guest_root().display()))
+            .arg(format!("--bind={}/sys/.empty:/sys/fs/selinux", config::guest_root().display()));
 
         // env vars
         process.arg("/usr/bin/env").arg("-i");

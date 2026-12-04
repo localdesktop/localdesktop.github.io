@@ -1,0 +1,10 @@
+# AndroLomiri flavor: Base (Ubuntu Resolute)
+id = "resolute"
+label = "AndroLomiri"
+package = "net.sollium.androlomiri.resolute"
+distro = "Ubuntu Resolute"
+apt_suite = "resolute"
+rootfs_url = "https://androlomiri.sollium.net/rootfs/ubuntu-resolute-aarch64-pd-1.0.0.tar.xz"
+rootfs_dir = "ubuntu-resolute-aarch64"
+# The finished icon; scripts/make-icons.py splits it into the adaptive-icon layers.
+icon_source = "assets/icon.png"

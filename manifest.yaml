@@ -1,4 +1,5 @@
 icon: assets/icon.png
+icon_background: "#3DDC84"
 android:
   assets:
     - assets/setup-progress.html
@@ -6,16 +7,17 @@ android:
     - assets/ld-linux-aarch64.so.1
     - assets/wireplumber-share.tar
     - assets/guest-mesa.tar.xz
+    - assets/lomiri-tweak-tool.tar.xz
   runtime_libs:
     - assets/libs
   gradle: true
   manifest:
-    package: io.github.localdesktop
+    package: net.sollium.androlomiri
     sdk:
       min_sdk_version: 24
-      target_sdk_version: 36
+      target_sdk_version: 35
     application:
-      label: "Local Desktop"
+      label: "AndroLomiri"
       extract_native_libs: true # Required for proot invocations
       use_cleartext_traffic: true # Required for connecting to ws://127.0.0.1, see assets/setup-progress.html
       services:

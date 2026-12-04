@@ -27,6 +27,12 @@ use std::collections::HashMap;
 use winit::dpi::PhysicalPosition;
 use winit::platform::android::activity::AndroidApp;
 
+/// Forward touches to the guest as real `wl_touch` events instead of turning them into pointer
+/// clicks and scrolls. Lomiri is a touch-first shell: its edge swipes, taps and multi-finger
+/// gestures need the raw stream. The gesture classification below stays for desktop-style
+/// guests that only understand a mouse.
+pub const NATIVE_TOUCH: bool = true;
+
 /// What the fingers currently on screen are doing, following Android's gesture conventions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TouchMode {

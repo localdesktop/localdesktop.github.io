@@ -2,33 +2,46 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
     io::Write,
+    path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[cfg(not(test))]
-pub const ARCH_FS_ROOT: &str = "/data/data/io.github.localdesktop/files/arch";
-#[cfg(test)]
-pub const ARCH_FS_ROOT: &str = "/data/local/tmp/arch";
+// The distro this APK was built for, chosen by `ANDROLOMIRI_FLAVOR` (see `flavors/` and `build.rs`).
+pub const FLAVOR_ID: &str = env!("FLAVOR_ID");
+/// Human-readable distro name, e.g. "Debian Trixie".
+pub const FLAVOR_DISTRO: &str = env!("FLAVOR_DISTRO");
+pub const ROOTFS_URL: &str = env!("FLAVOR_ROOTFS_URL");
+/// The single top-level directory inside the rootfs archive.
+pub const ROOTFS_DIR: &str = env!("FLAVOR_ROOTFS_DIR");
 
-pub const ARCH_FS_ARCHIVE: &str = "https://github.com/termux/proot-distro/releases/download/v4.29.0/archlinux-aarch64-pd-v4.29.0.tar.xz";
+static GUEST_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the guest rootfs lives. Derived from the app's files dir so that each flavor, which has
+/// its own package name, keeps its own rootfs. Set once by `ApplicationContext::build`.
+pub fn set_guest_root(data_dir: &Path) {
+    let _ = GUEST_ROOT.set(data_dir.join("rootfs"));
+}
+
+#[cfg(not(test))]
+pub fn guest_root() -> &'static Path {
+    GUEST_ROOT.get().expect("guest root is not set; ApplicationContext::build must run first")
+}
+#[cfg(test)]
+pub fn guest_root() -> &'static Path {
+    Path::new("/data/local/tmp/rootfs")
+}
 
 /// Project homepage, also the online documentation entry point.
-pub const DOCS_HOME_URL: &str = "https://localdesktop.github.io/";
-
-/// Download URL for the offline User Manual PDF matching the running version.
-/// The release asset is dot-free/hyphenated (GitHub turns spaces into dots).
-pub fn user_manual_url() -> String {
-    format!(
-        "https://github.com/localdesktop/localdesktop.github.io/releases/download/v{VERSION}/Local-Desktop-v{VERSION}-User-Manual.pdf"
-    )
-}
+pub const DOCS_HOME_URL: &str = "https://androlomiri.sollium.net/";
 
 pub const WAYLAND_SOCKET_NAME: &str = "wayland-0";
 
 pub const MAX_PANEL_LOG_ENTRIES: usize = 100;
 
-pub const SENTRY_DSN: &str = "https://d8af27f864ade027ff81ecadea91b02e@o4509548388417536.ingest.de.sentry.io/4509548392480848";
+/// Crash reporting is off until AndroLomiri has its own Sentry project. An empty DSN disables it.
+pub const SENTRY_DSN: &str = "";
 
 /// PipeWire runtime path as seen from inside the proot guest.
 pub const PIPEWIRE_GUEST_RUNTIME_DIR: &str = "/tmp";
@@ -40,7 +53,7 @@ pub const PULSE_GUEST_SERVER: &str = "unix:/tmp/pulse/native";
 /// If a key exists multiple time, the first entry is applied
 /// If a `try_` config exsists multiple time, the last entry is applied
 /// But in general, it is **invalid** to have duplicated config keys inside a TOML file
-pub const CONFIG_FILE: &str = "/etc/localdesktop/localdesktop.toml";
+pub const CONFIG_FILE: &str = "/etc/androlomiri/androlomiri.toml";
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
 pub struct LocalConfig {
@@ -53,6 +66,61 @@ pub struct LocalConfig {
     /// => So make sure that every config group has a `#[serde(default)]` attribute to avoid invalid sections breaking unrelated parts of the config.
     #[serde(default)]
     pub command: CommandConfig,
+
+    #[serde(default)]
+    pub session: SessionConfig,
+}
+
+/// How the Lomiri session is started.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SessionConfig {
+    /// Forward guest audio to the Android PipeWire/AAudio sink.
+    #[serde(default = "default_true")]
+    pub sound: bool,
+    /// Use Turnip/Zink on supported Qualcomm GPUs instead of software rendering.
+    #[serde(default = "default_true")]
+    pub gpu: bool,
+    /// `auto`, `phone`, `tablet` or `desktop`: the DeviceType Lomiri is told it runs on.
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    /// Lomiri's grid unit in pixels, which sets how large the whole UI is. 0 derives it from the
+    /// screen density.
+    #[serde(default)]
+    pub grid_unit: u32,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_mode() -> String {
+    "auto".to_string()
+}
+
+impl Default for SessionConfig {
+    fn default() -> Self {
+        Self {
+            sound: true,
+            gpu: true,
+            mode: default_mode(),
+            grid_unit: 0,
+        }
+    }
+}
+
+impl SessionConfig {
+    /// Command line options for `androlomiri-session`. `mode` is not one of them: it ends up in
+    /// the DeviceInfo file instead.
+    pub fn args(&self) -> String {
+        let mut args = Vec::new();
+        if !self.sound {
+            args.push("--no-sound");
+        }
+        if !self.gpu {
+            args.push("--no-gpu");
+        }
+        args.join(" ")
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -78,19 +146,71 @@ pub struct CommandConfig {
     pub launch: String,
 }
 
+/// Packages whose presence means the desktop is installed. The install command below also pulls
+/// in their dependencies, so checking these is enough.
+const DESKTOP_PACKAGES: &[&str] = &[
+    "lomiri",
+    "lomiri-desktop-session",
+    "mir-platform-graphics-wayland",
+    "lomiri-keyboard-english",
+    "lomiri-keyboard-emoji",
+    "firefox",
+    "pipewire",
+    "pipewire-pulse",
+    "pipewire-alsa",
+    "wireplumber",
+    "python3-pyqt5",
+    "python3-pyqt5.qtquick",
+    "qml-module-lomiri-components",
+    "xwayland",
+    "qtwayland5",
+    "fonts-noto-core",
+    "lomiri-terminal-app",
+];
+
+/// Debian's artwork and theme. Ubuntu has its own.
+const DEBIAN_ONLY_PACKAGES: &[&str] = &[
+    "desktop-base",
+    "debian-lomiri-default-settings",
+];
+
+fn desktop_packages() -> Vec<&'static str> {
+    let mut packages = DESKTOP_PACKAGES.to_vec();
+    if FLAVOR_DISTRO.starts_with("Debian") {
+        packages.extend(DEBIAN_ONLY_PACKAGES);
+    }
+    packages
+}
+
+/// Written by `androlomiri-install-recommends` once every recommended package is in. apt only
+/// installs recommends for packages it is installing, so packages that were already there (from the
+/// rootfs or an earlier version of the app) need the helper, and this marker says it has run.
+pub const RECOMMENDS_MARKER: &str = "/var/lib/androlomiri/recommends-installed";
+
 fn default_check() -> String {
-    "pacman -Q noto-fonts && pacman -Q xfce4-session && pacman -Q xfce4-panel && pacman -Q xfce4-settings && pacman -Q xfce4-terminal && pacman -Q thunar && pacman -Q xfdesktop && pacman -Q xfconf && pacman -Q labwc && pacman -Q wlr-randr && pacman -Q xorg-xwayland && pacman -Q xdg-desktop-portal && pacman -Q xdg-desktop-portal-gtk && pacman -Q squeekboard && pacman -Q firefox && pacman -Q evince && pacman -Q pipewire && pacman -Q pipewire-audio && pacman -Q pipewire-alsa"
-        .to_string()
+    desktop_packages()
+        .iter()
+        .map(|package| {
+            format!("dpkg-query -W -f='${{Status}}' {package} | grep -q ' ok installed'")
+        })
+        .chain([format!("test -e {RECOMMENDS_MARKER}")])
+        .collect::<Vec<_>>()
+        .join(" && ")
 }
 
 fn default_install() -> String {
-    "stdbuf -oL pacman -Syu --needed --noconfirm --noprogressbar noto-fonts xfce4 labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince pipewire pipewire-audio pipewire-alsa"
-        .to_string()
+    format!(
+        "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install python3 && {} && \
+         DEBIAN_FRONTEND=noninteractive stdbuf -oL apt-get -y install {} && /usr/bin/python3 {}",
+        crate::core::guest::divert_sysusers(),
+        desktop_packages().join(" "),
+        crate::core::guest::INSTALL_RECOMMENDS_PATH,
+    )
 }
-/// Direct the desktop session to the compositor and the host PipeWire socket.
+
+/// `{session_args}` is replaced with the arguments built from the `[session]` section.
 fn default_launch() -> String {
-    format!("export PIPEWIRE_RUNTIME_DIR={PIPEWIRE_GUEST_RUNTIME_DIR} PULSE_SERVER={PULSE_GUEST_SERVER}; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1")
-        .to_string()
+    "/usr/local/bin/androlomiri-session {session_args} 2>&1".to_string()
 }
 
 impl Default for CommandConfig {
@@ -195,9 +315,9 @@ mod tests {
     fn with_config_file(content: &str, f: impl Fn(String)) -> () {
         let dir = tempdir().unwrap();
         let base_dir = dir.path().to_str().unwrap();
-        let path = format!("{}/etc/localdesktop", base_dir);
+        let path = format!("{}/etc/androlomiri", base_dir);
         fs::create_dir_all(&path).unwrap();
-        let file_path = format!("{}/localdesktop.toml", path);
+        let file_path = format!("{}/androlomiri.toml", path);
         fs::write(&file_path, content).unwrap();
         f(file_path)
     }
@@ -222,6 +342,45 @@ mod tests {
                 assert_eq!(config.command.launch, "launch-cmd");
             },
         );
+    }
+
+    #[test]
+    fn session_options_become_arguments() {
+        assert_eq!(SessionConfig::default().args(), "");
+        let session = SessionConfig {
+            sound: false,
+            gpu: false,
+            mode: "desktop".into(),
+            grid_unit: 0,
+        };
+        assert_eq!(session.args(), "--no-sound --no-gpu");
+    }
+
+    #[test]
+    fn session_section_is_optional() {
+        with_config_file("[user]\nusername = \"alice\"\n", |full_config_path| {
+            let config = parse_config(full_config_path);
+            assert!(config.session.sound && config.session.gpu);
+            assert_eq!(config.session.mode, "auto");
+            assert_eq!(config.session.grid_unit, 0);
+        });
+    }
+
+    #[test]
+    fn default_commands_cover_the_desktop() {
+        let config = CommandConfig::default();
+        assert!(config.check.contains("lomiri-desktop-session"));
+        assert!(config.check.contains("qtwayland5"));
+        assert!(config.install.contains("lomiri-keyboard-english"));
+        // Recommends of packages that were already installed come from the helper, and the check
+        // keeps asking for it until it has run.
+        assert!(config.install.contains("/usr/local/lib/androlomiri/androlomiri-install-recommends"));
+        assert!(config.check.contains("test -e /var/lib/androlomiri/recommends-installed"));
+        assert!(config.install.contains("qtwayland5"));
+        // dpkg reports held packages (the PipeWire ones) as `hold ok installed`.
+        assert!(config.check.contains("grep -q ' ok installed'"));
+        assert!(config.install.starts_with("apt-get update"));
+        assert!(config.launch.contains("androlomiri-session {session_args}"));
     }
 
     #[test]

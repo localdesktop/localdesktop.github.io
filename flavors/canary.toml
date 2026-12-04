@@ -1,0 +1,10 @@
+# AndroLomiri flavor: Debian Testing (Canary)
+id = "canary"
+label = "AndroLomiri Canary"
+package = "net.sollium.androlomiri.canary"
+distro = "Debian Testing"
+apt_suite = "testing"
+rootfs_url = "https://androlomiri.sollium.net/rootfs/debian-testing-aarch64-pd-1.0.0.tar.xz"
+rootfs_dir = "debian-testing-aarch64"
+# The finished icon; scripts/make-icons.py splits it into the adaptive-icon layers.
+icon_source = "assets/canary-icon.png"

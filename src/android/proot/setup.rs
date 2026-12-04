@@ -1,4 +1,4 @@
-use super::process::ArchProcess;
+use super::process::GuestProcess;
 use crate::{
     android::{
         app::build::PolarBearBackend,
@@ -8,12 +8,13 @@ use crate::{
         },
         utils::application_context::get_application_context,
         utils::ndk::{
-            density_dpi, long_press_timeout_ms, refresh_rate_millihz, scale_factor, touch_slop_px,
+            density_dpi, device_model, long_press_timeout_ms, refresh_rate_millihz, scale_factor,
+            screen_size_px, touch_slop_px,
         },
     },
-    core::config::{
-        self, CommandConfig, ARCH_FS_ARCHIVE, ARCH_FS_ROOT, DOCS_HOME_URL,
-        PIPEWIRE_GUEST_RUNTIME_DIR, PULSE_GUEST_SERVER,
+    core::{
+        config::{self, CommandConfig, ROOTFS_DIR, ROOTFS_URL},
+        guest::{self, DeviceType},
     },
 };
 use pathdiff::diff_paths;
@@ -23,14 +24,14 @@ use std::{
     fs::{self, File},
     io::{ErrorKind, Read, Write},
     os::unix::fs::{symlink, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     process,
     sync::{
         mpsc::{self, Sender},
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tar::Archive;
 use winit::platform::android::activity::AndroidApp;
@@ -62,129 +63,12 @@ type SetupStage = Box<dyn Fn(&SetupOptions) -> StageOutput + Send>;
 type StageOutput = Option<JoinHandle<()>>;
 
 const GUEST_MESA_ASSET: &str = "guest-mesa.tar.xz";
-
-const PIPEWIRE_GUEST_LOCK_PACKAGES: &[&str] = &[
-    "libpipewire",
-    "pipewire",
-    "pipewire-alsa",
-    "pipewire-audio",
-    "pipewire-jack",
-    "pipewire-pulse",
-    "pipewire-v4l2",
-    "pipewire-zeroconf",
-    "gst-plugin-pipewire",
-    "wireplumber",
-];
-
-fn setup_arch_fs(options: &SetupOptions) -> StageOutput {
-    let context = get_application_context();
-    let temp_file = context.data_dir.join("archlinux-fs.tar.xz");
-    let fs_root = Path::new(ARCH_FS_ROOT);
-    let extracted_dir = context.data_dir.join("archlinux-aarch64");
-    let mpsc_sender = options.mpsc_sender.clone();
-
-    // Only run if the fs_root is missing or empty
-    // TODO: Setup integration test to make sure on clean install, the fs_root is either non existent or empty
-    let need_setup = fs_root.read_dir().map_or(true, |mut d| d.next().is_none());
-    if need_setup {
-        return Some(thread::spawn(move || {
-            // Download if the archive doesn't exist
-            loop {
-                if !temp_file.exists() {
-                    mpsc_sender
-                        .send(SetupMessage::Progress(
-                            "Downloading Arch Linux FS...".to_string(),
-                        ))
-                        .expect("Failed to send log message");
-
-                    let response = reqwest::blocking::get(ARCH_FS_ARCHIVE)
-                        .expect("Failed to download Arch Linux FS");
-
-                    let total_size = response.content_length().unwrap_or(0);
-                    let mut file = File::create(&temp_file)
-                        .expect("Failed to create temp file for Arch Linux FS");
-
-                    let mut downloaded = 0u64;
-                    let mut buffer = [0u8; 8192];
-                    let mut reader = response;
-                    let mut last_percent = 0;
-
-                    loop {
-                        let n = reader
-                            .read(&mut buffer)
-                            .expect("Failed to read from response");
-                        if n == 0 {
-                            break;
-                        }
-                        file.write_all(&buffer[..n])
-                            .expect("Failed to write to file");
-                        downloaded += n as u64;
-                        if total_size > 0 {
-                            let percent = (downloaded * 100 / total_size).min(100) as u8;
-                            if percent != last_percent {
-                                let downloaded_mb = downloaded as f64 / 1024.0 / 1024.0;
-                                let total_mb = total_size as f64 / 1024.0 / 1024.0;
-                                mpsc_sender
-                                    .send(SetupMessage::Progress(format!(
-                                        "Downloading Arch Linux FS... {}% ({:.2} MB / {:.2} MB)",
-                                        percent, downloaded_mb, total_mb
-                                    )))
-                                    .unwrap_or(());
-                                last_percent = percent;
-                            }
-                        }
-                    }
-                }
-
-                mpsc_sender
-                    .send(SetupMessage::Progress(
-                        "Extracting Arch Linux FS...".to_string(),
-                    ))
-                    .expect("Failed to send log message");
-
-                // Ensure the extracted directory is clean
-                let _ = fs::remove_dir_all(&extracted_dir);
-
-                // Extract tar file directly to the final destination
-                let tar_file =
-                    File::open(&temp_file).expect("Failed to open downloaded Arch Linux FS file");
-                let tar = XzDecoder::new(tar_file);
-                let mut archive = Archive::new(tar);
-
-                // Try to extract, if it fails, remove temp file and restart download
-                if let Err(e) = archive.unpack(context.data_dir.clone()) {
-                    // Clean up the failed extraction
-                    let _ = fs::remove_dir_all(&extracted_dir);
-                    let _ = fs::remove_file(&temp_file);
-
-                    mpsc_sender
-                        .send(SetupMessage::Error(format!(
-                            "Failed to extract Arch Linux FS: {}. Restarting download...",
-                            e
-                        )))
-                        .unwrap_or(());
-
-                    // Continue the outer loop to retry the download
-                    continue;
-                }
-
-                // If we get here, extraction was successful
-                break;
-            }
-
-            // Move the extracted files to the final destination
-            fs::rename(&extracted_dir, fs_root)
-                .expect("Failed to rename extracted files to final destination");
-
-            // Clean up the temporary file
-            fs::remove_file(&temp_file).expect("Failed to remove temporary file");
-        }));
-    }
-    None
-}
+/// See `patches/guest-shim`.
+const SHIM: &[u8] = include_bytes!("../../../assets/libandrolomiri-shim.so");
+const TWEAK_TOOL_ASSET: &str = "lomiri-tweak-tool.tar.xz";
 
 fn simulate_linux_sysdata_stage(options: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
+    let fs_root = config::guest_root();
     let mpsc_sender = options.mpsc_sender.clone();
 
     // Android denies reading /proc/bus/pci/devices, and libpci exits on that inside Firefox's
@@ -242,7 +126,7 @@ fn simulate_linux_sysdata_stage(options: &SetupOptions) -> StageOutput {
 }
 
 fn setup_machine_id(_: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
+    let fs_root = config::guest_root();
     let machine_id = fs_root.join("etc/machine-id");
 
     let existing = fs::read_to_string(&machine_id).unwrap_or_default();
@@ -295,132 +179,8 @@ fn generate_machine_id() -> String {
     format!("{:016x}{:016x}", nanos as u64, process::id() as u64)
 }
 
-fn install_dependencies(options: &SetupOptions) -> StageOutput {
-    let SetupOptions {
-        mpsc_sender,
-        android_app: _,
-    } = options;
-
-    let context = get_application_context();
-    let CommandConfig {
-        check,
-        install,
-        launch: _,
-    } = context.local_config.command;
-
-    let installed = move || {
-        ArchProcess {
-            command: check.clone(),
-            user: None,
-            log: None,
-        }
-        .run()
-        .status
-        .success()
-    };
-
-    if installed() {
-        return None;
-    }
-
-    clear_pipewire_package_lock_for_install();
-
-    let mpsc_sender = mpsc_sender.clone();
-    return Some(thread::spawn(move || {
-        const MAX_INSTALL_ATTEMPTS: usize = 10;
-
-        // Install dependencies until `check` succeeds.
-        for attempt in 1..=MAX_INSTALL_ATTEMPTS {
-            let output = ArchProcess {
-                command: "rm -f /var/lib/pacman/db.lck".into(),
-                user: None,
-                log: None,
-            }
-            .run();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let sender = mpsc_sender.clone();
-            ArchProcess {
-                command: install.clone(),
-                user: None,
-                log: Some(Arc::new(move |it| {
-                    sender
-                        .send(SetupMessage::Progress(it))
-                        .expect("Failed to send log message");
-                })),
-            }
-            .run();
-
-            if installed() {
-                download_user_manual();
-                return;
-            }
-            mpsc_sender
-                .send(SetupMessage::Progress(format!(
-                    "Retrying installation... (attempt {}/{})",
-                    attempt, MAX_INSTALL_ATTEMPTS
-                )))
-                .expect("Failed to send dependency install progress");
-
-            if attempt == MAX_INSTALL_ATTEMPTS {
-                let error_message = format!(
-                    "Failed to install desktop dependencies after {} attempts. Please check your net connection and try restarting the app.",
-                    MAX_INSTALL_ATTEMPTS
-                );
-                mpsc_sender
-                    .send(SetupMessage::Error(error_message.clone()))
-                    .unwrap_or(());
-                panic!("{}", error_message);
-            }
-        }
-    }));
-}
-
-/// Drop the offline User Manual for this app version onto the guest desktop.
-///
-/// The filename carries no version so an update overwrites the previous copy instead of landing
-/// beside it. Called once a fresh install or update has just succeeded — the only moment the
-/// manual on disk can be out of date — and best-effort: a failed download is not worth a retry.
-fn download_user_manual() {
-    let username = get_application_context().local_config.user.username;
-    let desktop_dir = chroot_home_dir(Path::new(ARCH_FS_ROOT), &username).join("Desktop");
-    if fs::create_dir_all(&desktop_dir).is_err() {
-        return;
-    }
-
-    let url = crate::core::config::user_manual_url();
-    let response = reqwest::blocking::get(&url).and_then(|it| it.error_for_status());
-    if let Ok(bytes) = response.and_then(|it| it.bytes()) {
-        let _ = fs::write(desktop_dir.join("Local Desktop - User Manual.pdf"), &bytes);
-    }
-}
-
-fn clear_pipewire_package_lock_for_install() {
-    let pacman_conf = Path::new(ARCH_FS_ROOT).join("etc/pacman.conf");
-    let content = match fs::read_to_string(&pacman_conf) {
-        Ok(content) => content,
-        Err(error) => {
-            log::warn!(
-                "Skipping PipeWire pacman unlock before install; failed to read {}: {error}",
-                pacman_conf.display()
-            );
-            return;
-        }
-    };
-
-    let updated = remove_pacman_ignore_pkg(&content, PIPEWIRE_GUEST_LOCK_PACKAGES);
-    if updated != content {
-        fs::write(&pacman_conf, updated)
-            .expect("Failed to clear PipeWire pacman lock before install");
-        log::info!("Temporarily cleared guest PipeWire package lock before dependency install");
-    }
-}
-
 /// Turnip (Vulkan on KGSL) and Zink built by `patches/build-mesa`, unpacked to
-/// `/opt/localdesktop-mesa`. The session's `env.sh` switches to it only when Turnip finds a GPU.
+/// `/opt/androlomiri-mesa`. The session's `env.sh` switches to it only when Turnip finds a GPU.
 fn setup_guest_mesa(options: &SetupOptions) -> StageOutput {
     // KGSL is Qualcomm's GPU device and the only one Android lets apps open.
     if fs::OpenOptions::new()
@@ -429,74 +189,29 @@ fn setup_guest_mesa(options: &SetupOptions) -> StageOutput {
         .open("/dev/kgsl-3d0")
         .is_err()
     {
+        log::info!("No usable /dev/kgsl-3d0 (not a Qualcomm Adreno GPU), skipping the guest GPU drivers");
         return None;
     }
 
-    let asset_name = CString::new(GUEST_MESA_ASSET).expect("Invalid asset name");
-    let Some(mut asset) = options.android_app.asset_manager().open(&asset_name) else {
-        return None;
-    };
-    let fs_root = Path::new(ARCH_FS_ROOT);
-    let prefix = fs_root.join("opt/localdesktop-mesa");
-    let stamp_path = prefix.join(".asset");
-    // Unpack again only when the APK carries a different build.
-    let stamp = format!("{} {}", config::VERSION, asset.length());
-    if fs::read_to_string(&stamp_path).is_ok_and(|current| current == stamp) {
+    let fs_root = config::guest_root();
+    let prefix = fs_root.join("opt/androlomiri-mesa");
+    if !unpack_guest_asset(options, GUEST_MESA_ASSET, &prefix) {
         return None;
     }
 
-    let mut bytes = Vec::with_capacity(asset.length());
-    if let Err(error) = asset.read_to_end(&mut bytes) {
-        log::warn!("Failed to read {GUEST_MESA_ASSET}: {error}");
-        return None;
-    }
-    let _ = fs::remove_dir_all(&prefix);
-    if let Err(error) = Archive::new(XzDecoder::new(bytes.as_slice())).unpack(fs_root) {
-        log::warn!("Failed to unpack {GUEST_MESA_ASSET}: {error}");
-        let _ = fs::remove_dir_all(&prefix);
-        return None;
-    }
-
-    // glvnd finds GLX vendors by library name, so `__GLX_VENDOR_LIBRARY_NAME=localdesktop`
+    // glvnd finds GLX vendors by library name, so `__GLX_VENDOR_LIBRARY_NAME=androlomiri`
     // needs the library on the default search path.
-    let glx = fs_root.join("usr/lib/libGLX_localdesktop.so.0");
+    let glx = fs_root.join("usr/lib/libGLX_androlomiri.so.0");
     let _ = fs::remove_file(&glx);
-    let _ = symlink("/opt/localdesktop-mesa/lib/libGLX_localdesktop.so.0", &glx);
+    let _ = symlink("/opt/androlomiri-mesa/lib/libGLX_androlomiri.so.0", &glx);
 
-    let _ = fs::write(&stamp_path, stamp);
     log::info!("Installed the guest GPU drivers from {GUEST_MESA_ASSET}");
-    None
-}
-
-fn setup_pipewire_package_lock(_: &SetupOptions) -> StageOutput {
-    let pacman_conf = Path::new(ARCH_FS_ROOT).join("etc/pacman.conf");
-    let content = match fs::read_to_string(&pacman_conf) {
-        Ok(content) => content,
-        Err(error) => {
-            log::warn!(
-                "Skipping PipeWire pacman lock; failed to read {}: {error}",
-                pacman_conf.display()
-            );
-            return None;
-        }
-    };
-
-    let updated = ensure_pacman_ignore_pkg(&content, PIPEWIRE_GUEST_LOCK_PACKAGES);
-    if updated != content {
-        fs::write(&pacman_conf, updated).expect("Failed to write PipeWire pacman lock");
-        log::info!(
-            "Locked guest PipeWire packages in {}: {}",
-            pacman_conf.display(),
-            PIPEWIRE_GUEST_LOCK_PACKAGES.join(" ")
-        );
-    }
-
     None
 }
 
 fn setup_firefox_config(_: &SetupOptions) -> StageOutput {
     // Create the Firefox root directory if it doesn't exist
-    let firefox_root = format!("{}/usr/lib/firefox", ARCH_FS_ROOT);
+    let firefox_root = config::guest_root().join("usr/lib/firefox").display().to_string();
     let _ = fs::create_dir_all(&firefox_root).expect("Failed to create Firefox root directory");
 
     // Create the defaults/pref directory
@@ -504,7 +219,7 @@ fn setup_firefox_config(_: &SetupOptions) -> StageOutput {
     let _ = fs::create_dir_all(&pref_dir).expect("Failed to create Firefox pref directory");
 
     // Create autoconfig.js in defaults/pref
-    let autoconfig_js = r#"pref("general.config.filename", "localdesktop.cfg");
+    let autoconfig_js = r#"pref("general.config.filename", "androlomiri.cfg");
 pref("general.config.obscure_value", 0);
 pref("general.config.sandbox_enabled", false);
 "#;
@@ -512,8 +227,8 @@ pref("general.config.sandbox_enabled", false);
     let _ = fs::write(format!("{}/autoconfig.js", pref_dir), autoconfig_js)
         .expect("Failed to write Firefox autoconfig.js");
 
-    // Create localdesktop.cfg in the Firefox root directory
-    let firefox_cfg = r#"// Auto updated by Local Desktop on each startup, do not edit manually
+    // Create androlomiri.cfg in the Firefox root directory
+    let firefox_cfg = r#"// Auto updated by AndroLomiri on each startup, do not edit manually
 defaultPref("media.cubeb.sandbox", false);
 defaultPref("security.sandbox.content.level", 0);
 defaultPref("media.allow-audio-non-utility", true);
@@ -526,231 +241,14 @@ try {
 } catch (_) {}
 "#; // It is required that the first line of this file is a comment, even if you have nothing to comment. Docs: https://support.mozilla.org/en-US/kb/customizing-firefox-using-autoconfig
 
-    let _ = fs::write(format!("{}/localdesktop.cfg", firefox_root), firefox_cfg)
+    let _ = fs::write(format!("{}/androlomiri.cfg", firefox_root), firefox_cfg)
         .expect("Failed to write Firefox configuration");
 
     None
 }
 
-#[derive(Debug)]
-enum KvLine {
-    Entry {
-        key: String,
-        value: String,
-        prefix: String,
-        delimiter: char,
-    },
-    Other(String),
-}
-
-fn parse_kv_lines(content: &str, delimiter: char) -> Vec<KvLine> {
-    content
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-                return KvLine::Other(line.to_string());
-            }
-            if let Some((left, right)) = line.split_once(delimiter) {
-                let key = left.trim().to_string();
-                if key.is_empty() {
-                    return KvLine::Other(line.to_string());
-                }
-                let prefix_len = line.len() - trimmed.len();
-                let prefix = line[..prefix_len].to_string();
-                let value = right.trim().to_string();
-                KvLine::Entry {
-                    key,
-                    value,
-                    prefix,
-                    delimiter,
-                }
-            } else {
-                KvLine::Other(line.to_string())
-            }
-        })
-        .collect()
-}
-
-fn set_kv_value(lines: &mut Vec<KvLine>, key: &str, value: &str, delimiter: char) {
-    let mut updated = false;
-    for line in lines.iter_mut() {
-        if let KvLine::Entry {
-            key: entry_key,
-            value: entry_value,
-            ..
-        } = line
-        {
-            if entry_key == key {
-                *entry_value = value.to_string();
-                updated = true;
-            }
-        }
-    }
-    if !updated {
-        lines.push(KvLine::Entry {
-            key: key.to_string(),
-            value: value.to_string(),
-            prefix: String::new(),
-            delimiter,
-        });
-    }
-}
-
-fn render_kv_lines(lines: &[KvLine]) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for line in lines {
-        match line {
-            KvLine::Entry {
-                key,
-                value,
-                prefix,
-                delimiter,
-            } => out.push(format!("{}{}{} {}", prefix, key, delimiter, value)),
-            KvLine::Other(raw) => out.push(raw.to_string()),
-        }
-    }
-    let mut content = out.join("\n");
-    content.push('\n');
-    content
-}
-
-fn upsert_kv_file(path: &Path, delimiter: char, updates: &[(&str, String)]) {
-    let content = fs::read_to_string(path).unwrap_or_default();
-    let mut lines = parse_kv_lines(&content, delimiter);
-    for (key, value) in updates {
-        set_kv_value(&mut lines, key, value, delimiter);
-    }
-    let content = render_kv_lines(&lines);
-    fs::write(path, content).expect("Failed to write key/value file");
-}
-
-fn ensure_pacman_ignore_pkg(content: &str, packages: &[&str]) -> String {
-    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-    let value = packages.join(" ");
-
-    let Some(options_start) = lines.iter().position(|line| line.trim() == "[options]") else {
-        if !lines.is_empty() {
-            lines.push(String::new());
-        }
-        lines.push("[options]".to_string());
-        lines.push(format!("IgnorePkg   = {value}"));
-        let mut out = lines.join("\n");
-        out.push('\n');
-        return out;
-    };
-
-    let options_end = lines
-        .iter()
-        .enumerate()
-        .skip(options_start + 1)
-        .find(|(_, line)| {
-            let trimmed = line.trim();
-            trimmed.starts_with('[') && trimmed.ends_with(']')
-        })
-        .map(|(index, _)| index)
-        .unwrap_or(lines.len());
-
-    let mut insert_after_comment = None;
-    for index in options_start + 1..options_end {
-        let trimmed = lines[index].trim_start();
-        let active = !trimmed.starts_with('#');
-        let candidate = if active {
-            trimmed
-        } else {
-            trimmed.trim_start_matches('#').trim_start()
-        };
-
-        let Some((key, existing)) = candidate.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "IgnorePkg" {
-            continue;
-        }
-
-        if active {
-            let merged = merge_pacman_list(existing, packages);
-            lines[index] = format!("IgnorePkg   = {merged}");
-            let mut out = lines.join("\n");
-            out.push('\n');
-            return out;
-        }
-
-        insert_after_comment = Some(index + 1);
-    }
-
-    lines.insert(
-        insert_after_comment.unwrap_or(options_start + 1),
-        format!("IgnorePkg   = {value}"),
-    );
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
-}
-
-fn merge_pacman_list(existing: &str, packages: &[&str]) -> String {
-    let mut values: Vec<String> = existing.split_whitespace().map(str::to_string).collect();
-    for package in packages {
-        if !values.iter().any(|value| value == package) {
-            values.push((*package).to_string());
-        }
-    }
-    values.join(" ")
-}
-
-fn remove_pacman_ignore_pkg(content: &str, packages: &[&str]) -> String {
-    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-
-    let Some(options_start) = lines.iter().position(|line| line.trim() == "[options]") else {
-        let mut out = lines.join("\n");
-        out.push('\n');
-        return out;
-    };
-
-    let options_end = lines
-        .iter()
-        .enumerate()
-        .skip(options_start + 1)
-        .find(|(_, line)| {
-            let trimmed = line.trim();
-            trimmed.starts_with('[') && trimmed.ends_with(']')
-        })
-        .map(|(index, _)| index)
-        .unwrap_or(lines.len());
-
-    for line in lines.iter_mut().take(options_end).skip(options_start + 1) {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-
-        let Some((key, existing)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "IgnorePkg" {
-            continue;
-        }
-
-        let remaining = existing
-            .split_whitespace()
-            .filter(|value| !packages.iter().any(|package| package == value))
-            .collect::<Vec<_>>()
-            .join(" ");
-        *line = if remaining.is_empty() {
-            "IgnorePkg   =".to_string()
-        } else {
-            format!("IgnorePkg   = {remaining}")
-        };
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
-}
-
 fn setup_fake_bwrap(_: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
+    let fs_root = config::guest_root();
     let wrapper_path = fs_root.join("usr/local/bin/bwrap");
 
     // bwrap (Bubblewrap) requires Linux user namespaces (CLONE_NEWUSER) which are
@@ -796,112 +294,6 @@ exec "$@"
     None
 }
 
-fn setup_chromium_no_sandbox(_: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
-
-    // Chromium's sandbox needs CLONE_NEWUSER, which Android SELinux blocks, so every
-    // Chromium/Electron app has to be started with --no-sandbox. Electron apps pick that up
-    // from ELECTRON_DISABLE_SANDBOX (exported by startxfce4-localdesktop), but Chromium itself
-    // only takes the flag, and its desktop entry hardcodes an absolute path that a
-    // /usr/local/bin wrapper cannot intercept. So shadow the affected application entries in
-    // the user's own XDG directory, re-running every session to catch newly installed apps.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-no-sandbox-entries"),
-        r#"#!/bin/sh
-target_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-mkdir -p "$target_dir" || exit 0
-
-for src in /usr/share/applications/*.desktop /usr/local/share/applications/*.desktop; do
-    [ -f "$src" ] || continue
-
-    prog=$(sed -n 's/^Exec=//p' "$src" | head -n1 | awk '{print $1}')
-    [ -n "$prog" ] || continue
-    case "$prog" in
-        /*) bin="$prog" ;;
-        *) bin=$(command -v "$prog" 2>/dev/null) || continue ;;
-    esac
-    bin=$(readlink -f "$bin" 2>/dev/null)
-    [ -n "$bin" ] || continue
-
-    # Every Chromium/Electron build ships the setuid sandbox helper next to its binary,
-    # or one level up when the launcher lives in a bin/ subdirectory.
-    dir=$(dirname "$bin")
-    [ -e "$dir/chrome-sandbox" ] || [ -e "$dir/../chrome-sandbox" ] || continue
-
-    dst="$target_dir/$(basename "$src")"
-    # Leave alone anything the user wrote themselves.
-    if [ -e "$dst" ] && ! grep -q '^X-LocalDesktop-NoSandbox=' "$dst"; then
-        continue
-    fi
-
-    awk '
-        /^\[Desktop Entry\]/ && !seen { print; print "X-LocalDesktop-NoSandbox=true"; seen = 1; next }
-        /^Exec=/ && !/--no-sandbox/ { sub(/^Exec=[^ ]+/, "& --no-sandbox") }
-        { print }
-    ' "$src" > "$dst"
-done
-"#,
-    );
-
-    // Same flag for terminal launches, following the /usr/local/bin PATH-priority pattern.
-    write_executable(
-        &fs_root.join("usr/local/bin/chromium"),
-        r#"#!/bin/sh
-[ -x /usr/bin/chromium ] || { echo "chromium is not installed" >&2; exit 127; }
-exec /usr/bin/chromium --no-sandbox "$@"
-"#,
-    );
-
-    None
-}
-
-fn setup_onboard_signal_fix(_: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
-    let wrapper_path = fs_root.join("usr/local/bin/onboard");
-
-    // proot intercepts fstat() on socket fds and follows /proc/self/fd/N which points
-    // to "socket:[inode]" — not a real path. Python 3.14's signal.set_wakeup_fd()
-    // calls fstat(fd) to validate the wakeup socket, which fails with ENOENT under proot.
-    // We install a wrapper at /usr/local/bin/onboard (higher PATH priority than /usr/sbin)
-    // that monkey-patches signal.set_wakeup_fd to swallow OSError before launching the
-    // real Onboard binary.
-    let wrapper = r#"#!/usr/bin/python3
-# Onboard wrapper for proot/Android: patches signal.set_wakeup_fd to handle
-# OSError (ENOENT) caused by proot's fstat translation on socket file descriptors.
-import signal as _signal
-_orig_swf = _signal.set_wakeup_fd
-def _safe_swf(fd, **kwargs):
-    try:
-        return _orig_swf(fd, **kwargs)
-    except OSError:
-        return -1
-_signal.set_wakeup_fd = _safe_swf
-
-import runpy, sys
-sys.argv[0] = '/usr/sbin/onboard'
-runpy.run_path('/usr/sbin/onboard', run_name='__main__')
-"#;
-
-    let _ = fs::create_dir_all(
-        wrapper_path
-            .parent()
-            .expect("Failed to read onboard wrapper parent directory"),
-    );
-    fs::write(&wrapper_path, wrapper).expect("Failed to write onboard wrapper");
-    fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
-        .expect("Failed to mark onboard wrapper executable");
-
-    None
-}
-
-fn chroot_home_dir(fs_root: &Path, username: &str) -> PathBuf {
-    if username == "root" {
-        fs_root.join("root")
-    } else {
-        fs_root.join(format!("home/{username}"))
-    }
-}
-
 fn write_executable(path: &Path, contents: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -911,345 +303,8 @@ fn write_executable(path: &Path, contents: &str) {
         .expect("Failed to mark executable script");
 }
 
-/// Map Android density to a whole-number UI scale factor (same baseline as the old LXQt setup).
-fn android_ui_scale(density_dpi: i32) -> i32 {
-    ((density_dpi as f32) / 160.0 * 1.1).max(1.0).round() as i32
-}
-
-/// GSettings defaults for the guest, in `/usr/share/glib-2.0/schemas`.
-const GSCHEMA_OVERRIDE: &str = "90_localdesktop.gschema.override";
-
-fn setup_xfce_wayland(options: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
-    let username = get_application_context().local_config.user.username;
-    let home_dir = chroot_home_dir(fs_root, &username);
-    let labwc_dir = home_dir.join(".config/xfce4/labwc");
-
-    let ui_scale = android_ui_scale(density_dpi(&options.android_app));
-    // Xft uses 96 as the default logical DPI; multiply by scale for HiDPI fonts.
-    let xft_dpi = ui_scale * 96;
-
-    // Still useful for Xwayland clients started by labwc.
-    let xresources_path = home_dir.join(".Xresources");
-    let _ = fs::create_dir_all(
-        xresources_path
-            .parent()
-            .expect("Failed to read Xresources parent directory"),
-    );
-    upsert_kv_file(&xresources_path, ':', &[("Xft.dpi", xft_dpi.to_string())]);
-
-    // xfconf is read when xfce4-session starts; agent toggles must exist before launch
-    // (https://docs.xfce.org/xfce/xfce4-session/advanced — SSH and GPG Agents).
-    let xfconf_dir = home_dir.join(".config/xfce4/xfconf/xfce-perchannel-xml");
-    let _ = fs::create_dir_all(&xfconf_dir);
-    fs::write(
-        xfconf_dir.join("xfce4-session.xml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-
-<channel name="xfce4-session" version="1.0">
-  <property name="startup" type="empty">
-    <property name="ssh-agent" type="empty">
-      <property name="enabled" type="bool" value="false"/>
-    </property>
-    <property name="gpg-agent" type="empty">
-      <property name="enabled" type="bool" value="false"/>
-    </property>
-  </property>
-</channel>
-"#,
-    )
-    .expect("Failed to write xfce4-session xfconf defaults");
-    fs::write(
-        xfconf_dir.join("xsettings.xml"),
-        &format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-
-<channel name="xsettings" version="1.0">
-  <property name="Xft" type="empty">
-    <property name="DPI" type="int" value="{xft_dpi}"/>
-  </property>
-</channel>
-"#
-        ),
-    )
-    .expect("Failed to write xsettings xfconf defaults");
-
-    // https://docs.xfce.org/xfce/getting-started — `startxfce4 --wayland` starts the
-    // session manager, panel, compositor (labwc), and desktop manager.
-    write_executable(
-        &fs_root.join("usr/local/bin/startxfce4-localdesktop"),
-        &format!(
-            r#"#!/bin/sh
-# Pick up our GSettings defaults (see {GSCHEMA_OVERRIDE}) until a pacman hook recompiles them.
-schemas=/usr/share/glib-2.0/schemas
-[ "$schemas/{GSCHEMA_OVERRIDE}" -nt "$schemas/gschemas.compiled" ] && glib-compile-schemas "$schemas"
-export PIPEWIRE_RUNTIME_DIR={PIPEWIRE_GUEST_RUNTIME_DIR}
-export PULSE_SERVER={PULSE_GUEST_SERVER}
-: "${{XDG_RUNTIME_DIR:={PIPEWIRE_GUEST_RUNTIME_DIR}}}"
-export XDG_RUNTIME_DIR
-# Electron adds --no-sandbox when this is set; Android has no user namespaces for it to use.
-export ELECTRON_DISABLE_SANDBOX=1
-# GPU acceleration on Qualcomm devices (Turnip and Zink), when the GPU is supported.
-[ -r /opt/localdesktop-mesa/env.sh ] && . /opt/localdesktop-mesa/env.sh
-exec startxfce4 --wayland "$@"
-"#
-        ),
-    );
-
-    // Runs from ~/.config/autostart once xfsettingsd is up; reinforces pre-seeded /Xft/DPI and
-    // refreshes the --no-sandbox application entries for anything installed since last session.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-xfce-session-init"),
-        &format!(
-            r#"#!/bin/sh
-for _ in $(seq 1 50); do
-    xfconf-query -c xsettings -lv >/dev/null 2>&1 && break
-    sleep 0.1
-done
-
-xfconf-query -c xsettings -p /Xft/DPI -n -t int -s {xft_dpi} 2>/dev/null || \
-xfconf-query -c xsettings -p /Xft/DPI -t int -s {xft_dpi}
-
-# labwc gives keyboard focus to a top-layer panel each time it maps, and an auto-hiding dock maps
-# again whenever a window moves over or away from it, taking focus from the window being typed in.
-xfconf-query -c xfce4-panel -p /panels/panel-2/autohide-behavior -s 0 2>/dev/null
-
-/usr/local/bin/localdesktop-no-sandbox-entries
-"#
-        ),
-    );
-
-    // Squeekboard types through labwc's virtual-keyboard protocol and pops up when a text field
-    // gets focus. Onboard can only type through X11 (XTest) or /dev/uinput, neither of which
-    // reaches Wayland apps here, and as a regular window it takes focus from what it types into.
-    let _ = fs::write(
-        fs_root
-            .join("usr/share/glib-2.0/schemas")
-            .join(GSCHEMA_OVERRIDE),
-        "[org.gnome.desktop.a11y.applications]\nscreen-keyboard-enabled=true\n",
-    );
-    // For apps that don't report focused text fields (X11 apps, for one).
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-keyboard"),
-        r#"#!/bin/sh
-osk() { gdbus call --session --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 "$@"; }
-case "$(osk --method org.freedesktop.DBus.Properties.Get sm.puri.OSK0 Visible 2>/dev/null)" in
-    *true*) osk --method sm.puri.OSK0.SetVisible false >/dev/null ;;
-    *) osk --method sm.puri.OSK0.SetVisible true >/dev/null ;;
-esac
-"#,
-    );
-    let applications_dir = fs_root.join("usr/local/share/applications");
-    let _ = fs::create_dir_all(&applications_dir);
-    let _ = fs::write(
-        applications_dir.join("localdesktop-keyboard.desktop"),
-        r#"[Desktop Entry]
-Type=Application
-Name=On-screen keyboard
-Comment=Show or hide the on-screen keyboard
-Exec=/usr/local/bin/localdesktop-keyboard
-Icon=input-keyboard
-Terminal=false
-Categories=Utility;Accessibility;
-"#,
-    );
-
-    let desktop_dir = home_dir.join("Desktop");
-    let _ = fs::create_dir_all(&desktop_dir);
-
-    // Desktop items are seeded create-if-missing (the run-once mechanism described
-    // on `StageOutput`): write only when absent, so we never clobber the user's
-    // edits or re-create on every launch. Deleting an item re-seeds it next launch,
-    // same as the rest of the managed environment.
-    let online_docs = desktop_dir.join("localdesktop-online-docs.desktop");
-    if !online_docs.exists() {
-        let _ = fs::write(
-            &online_docs,
-            format!(
-                r#"[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Local Desktop - Online Docs
-Comment=Open the Local Desktop documentation website
-Exec=firefox {DOCS_HOME_URL}
-Icon=firefox
-Terminal=false
-StartupNotify=true
-"#
-            ),
-        );
-    }
-    // Remove the launcher's former name so existing installs pick up the rename.
-    let _ = fs::remove_file(desktop_dir.join("localdesktop-documentation.desktop"));
-
-    // Open PDFs (e.g. the manual below) in Evince instead of Firefox. Create-if-missing
-    // so we don't stomp a user's own default-app choices.
-    let mimeapps = home_dir.join(".config/mimeapps.list");
-    if !mimeapps.exists() {
-        let _ = fs::write(
-            &mimeapps,
-            "[Default Applications]\napplication/pdf=org.gnome.Evince.desktop\n",
-        );
-    }
-
-    let autostart_dir = home_dir.join(".config/autostart");
-    let _ = fs::create_dir_all(&autostart_dir);
-
-    fs::write(
-        autostart_dir.join("localdesktop-xfce-session-init.desktop"),
-        r#"[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Local Desktop Xfce Session Init
-Comment=Apply HiDPI font scaling and refresh sandbox-free application entries
-Exec=/usr/local/bin/localdesktop-xfce-session-init
-Terminal=false
-OnlyShowIn=XFCE;
-X-GNOME-Autostart-enabled=true
-"#,
-    )
-    .expect("Failed to write Xfce session init autostart entry");
-
-    fs::write(
-        autostart_dir.join("localdesktop-squeekboard.desktop"),
-        r#"[Desktop Entry]
-Version=1.0
-Type=Application
-Name=On-screen keyboard
-Comment=Show a keyboard when a text field gets focus
-Exec=squeekboard
-Terminal=false
-OnlyShowIn=XFCE;
-X-GNOME-Autostart-enabled=true
-"#,
-    )
-    .expect("Failed to write Squeekboard autostart entry");
-
-    // xfce4-power-manager expects host power interfaces that proot cannot provide.
-    fs::write(
-        autostart_dir.join("xfce4-power-manager.desktop"),
-        r#"[Desktop Entry]
-Type=Application
-Name=Power Manager
-Hidden=true
-OnlyShowIn=XFCE;
-"#,
-    )
-    .expect("Failed to disable xfce4-power-manager autostart");
-
-    let _ = fs::remove_file(autostart_dir.join("localdesktop-xfce-scale.desktop"));
-    let _ = fs::remove_file(autostart_dir.join("localdesktop-wlroots-output.desktop"));
-    let _ = fs::remove_file(fs_root.join("usr/local/bin/localdesktop-xfce-scale"));
-
-    // labwc runs wlr-randr from its autostart script once the compositor owns the output
-    // (labwc-config.5). Xfce stores labwc config under ~/.config/xfce4/labwc/.
-    //
-    // Host geometry is written to /tmp/localdesktop-output by the Android compositor before
-    // launch; the script waits for that file instead of applying a hardcoded fallback mode.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-wlroots-output"),
-        &format!(
-            r#"#!/bin/sh
-# Keep labwc's wlroots output aligned with the Android host window.
-state_file="/tmp/localdesktop-output"
-lock_file="/tmp/localdesktop-wlroots-output.pid"
-fallback_scale="{ui_scale}"
-
-if [ -r "$lock_file" ]; then
-    old_pid=$(cat "$lock_file" 2>/dev/null)
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        exit 0
-    fi
-fi
-echo "$$" > "$lock_file"
-trap 'rm -f "$lock_file"' EXIT INT TERM
-
-first_output() {{
-    wlr-randr 2>/dev/null | awk 'NF > 0 && $1 !~ /^Modes:/ && $1 !~ /^Current:/ && $1 !~ /^Position:/ && $1 !~ /^Transform:/ && $1 !~ /^Scale:/ {{ print $1; exit }}'
-}}
-
-read_output_state() {{
-    target_mode=""
-    target_scale="$fallback_scale"
-    if [ -r "$state_file" ]; then
-        . "$state_file"
-        target_mode="${{LOCALDESKTOP_OUTPUT_MODE:-}}"
-        target_scale="${{LOCALDESKTOP_OUTPUT_SCALE:-$target_scale}}"
-    fi
-    case "$target_mode" in
-        *x*) ;;
-        *) return 1 ;;
-    esac
-    case "$target_scale" in
-        ''|*[!0-9]*) target_scale="$fallback_scale" ;;
-    esac
-}}
-
-apply_output() {{
-    output="$1"
-    wlr-randr --output "$output" --custom-mode "${{target_mode}}@60Hz" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    wlr-randr --output "$output" --custom-mode "$target_mode" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    wlr-randr --output "$output" --mode "$target_mode" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    wlr-randr --output "$output" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    return 1
-}}
-
-last_state=""
-while true; do
-    if ! read_output_state; then
-        sleep 0.2
-        continue
-    fi
-    # Only query labwc when the host wrote a new size or scale; spawning wlr-randr every
-    # second costs a steady few percent of a core under proot.
-    state="$target_mode $target_scale"
-    if [ "$state" != "$last_state" ]; then
-        output=$(first_output)
-        if [ -n "$output" ] && apply_output "$output"; then
-            last_state="$state"
-        fi
-    fi
-    sleep 1
-done
-"#
-        ),
-    );
-
-    let _ = fs::create_dir_all(&labwc_dir);
-    // Nested on our compositor: reuse the parent wl_output mode when possible (labwc-config.5).
-    fs::write(
-        labwc_dir.join("rc.xml"),
-        r#"<?xml version="1.0"?>
-<labwc_config>
-  <core>
-    <reuseOutputMode>yes</reuseOutputMode>
-  </core>
-</labwc_config>
-"#,
-    )
-    .expect("Failed to write labwc rc.xml defaults");
-    write_executable(
-        &labwc_dir.join("autostart"),
-        r#"#!/bin/sh
-/usr/local/bin/localdesktop-wlroots-output >/tmp/localdesktop-wlroots-output.log 2>&1 &
-"#,
-    );
-
-    // Arch wiki: lock prevents startxfce4 from overwriting custom labwc environment.
-    // https://wiki.archlinux.org/title/Xfce#Using_labwc_custom_keymaps
-    fs::write(
-        labwc_dir.join("environment"),
-        "XDG_SESSION_TYPE=wayland\nXDG_CURRENT_DESKTOP=XFCE\n",
-    )
-    .expect("Failed to write labwc environment file");
-    fs::write(labwc_dir.join("lock"), "").expect("Failed to write labwc environment lock file");
-
-    let _ = fs::remove_file(home_dir.join(".config/labwc/autostart"));
-
-    None
-}
 fn fix_xkb_symlink(options: &SetupOptions) -> StageOutput {
-    let fs_root = Path::new(ARCH_FS_ROOT);
+    let fs_root = config::guest_root();
     let xkb_path = fs_root.join("usr/share/X11/xkb");
     let mpsc_sender = options.mpsc_sender.clone();
 
@@ -1258,7 +313,7 @@ fn fix_xkb_symlink(options: &SetupOptions) -> StageOutput {
             if let Ok(target) = fs::read_link(&xkb_path) {
                 if target.is_absolute() {
                     log::info!(
-                        "Absolute symlink target detected: {} -> {}. This is a problem because libxkbcommon is loaded in NDK, whose / is not Arch FS root!",
+                        "Absolute symlink target detected: {} -> {}. This is a problem because libxkbcommon is loaded in NDK, whose / is not the guest root!",
                         xkb_path.display(),
                         target.display()
                     );
@@ -1291,11 +346,474 @@ fn fix_xkb_symlink(options: &SetupOptions) -> StageOutput {
     None
 }
 
+const PIPEWIRE_GUEST_LOCK_PACKAGES: &[&str] = &[
+    "libpipewire-0.3-0t64",
+    "libpipewire-0.3-modules",
+    "libspa-0.2-modules",
+    "pipewire",
+    "pipewire-alsa",
+    "pipewire-audio",
+    "pipewire-bin",
+    "pipewire-pulse",
+    "gstreamer1.0-pipewire",
+    "wireplumber",
+];
+
+/// Records which packages are held, so the hold is not redone on every launch.
+const PIPEWIRE_HOLD_MARKER: &str = "var/lib/androlomiri/pipewire-held";
+
+/// The rootfs archive is a few hundred MB, so a flaky mobile connection must not cost a restart
+/// from zero: an interrupted download resumes from the bytes already on disk.
+fn download_rootfs(dest: &Path, sender: &Sender<SetupMessage>) -> Result<(), String> {
+    let existing = fs::metadata(dest).map(|it| it.len()).unwrap_or(0);
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(None)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut request = client.get(ROOTFS_URL);
+    if existing > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
+    }
+    let mut response = request.send().map_err(|e| e.to_string())?;
+
+    let status = response.status();
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        return Ok(()); // The whole file is already here.
+    }
+    if !status.is_success() {
+        return Err(format!("the server answered {status}"));
+    }
+
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
+    let mut downloaded = if resumed { existing } else { 0 };
+    let total_size = response.content_length().map_or(0, |len| len + downloaded);
+    let mut file = if resumed {
+        fs::OpenOptions::new().append(true).open(dest)
+    } else {
+        File::create(dest)
+    }
+    .map_err(|e| e.to_string())?;
+
+    let mut buffer = [0u8; 8192];
+    let mut last_percent = 0;
+    loop {
+        let n = response.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+        downloaded += n as u64;
+        if total_size > 0 {
+            let percent = (downloaded * 100 / total_size).min(100) as u8;
+            if percent != last_percent {
+                let downloaded_mb = downloaded as f64 / 1024.0 / 1024.0;
+                let total_mb = total_size as f64 / 1024.0 / 1024.0;
+                sender
+                    .send(SetupMessage::Progress(format!(
+                        "Downloading {} FS... {}% ({:.2} MB / {:.2} MB)",
+                        config::FLAVOR_DISTRO,
+                        percent,
+                        downloaded_mb,
+                        total_mb
+                    )))
+                    .unwrap_or(());
+                last_percent = percent;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The published SHA-256 of the rootfs archive (`<archive>.sha256`), if there is one.
+fn published_rootfs_sha256() -> Option<String> {
+    let body = reqwest::blocking::get(format!("{ROOTFS_URL}.sha256"))
+        .and_then(|it| it.error_for_status())
+        .and_then(|it| it.text())
+        .ok()?;
+    guest::parse_sha256(&body)
+}
+
+fn file_sha256(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut File::open(path)?, &mut hasher)?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn setup_rootfs(options: &SetupOptions) -> StageOutput {
+    let context = get_application_context();
+    let temp_file = context.data_dir.join("rootfs.tar.xz");
+    let fs_root = config::guest_root();
+    let extracted_dir = context.data_dir.join(ROOTFS_DIR);
+    let mpsc_sender = options.mpsc_sender.clone();
+
+    // Only run if the fs_root is missing or empty
+    let need_setup = fs_root.read_dir().map_or(true, |mut d| d.next().is_none());
+    if !need_setup {
+        return None;
+    }
+
+    Some(thread::spawn(move || {
+        const MAX_ATTEMPTS: usize = 10;
+        let distro = config::FLAVOR_DISTRO;
+        let progress = |message: String| mpsc_sender.send(SetupMessage::Progress(message)).unwrap_or(());
+
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            if attempt > MAX_ATTEMPTS {
+                let error_message = format!(
+                    "Failed to download the {distro} FS after {MAX_ATTEMPTS} attempts. Please check your net connection and try restarting the app."
+                );
+                mpsc_sender
+                    .send(SetupMessage::Error(error_message.clone()))
+                    .unwrap_or(());
+                panic!("{}", error_message);
+            }
+
+            progress(format!("Downloading {distro} FS..."));
+            if let Err(e) = download_rootfs(&temp_file, &mpsc_sender) {
+                progress(format!("Download interrupted ({e}), resuming..."));
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+
+            match published_rootfs_sha256() {
+                Some(expected) => {
+                    progress(format!("Verifying {distro} FS..."));
+                    if file_sha256(&temp_file).ok().as_deref() != Some(expected.as_str()) {
+                        let _ = fs::remove_file(&temp_file);
+                        progress("The download is corrupt, downloading it again...".to_string());
+                        continue;
+                    }
+                }
+                None => log::warn!("No checksum published for {ROOTFS_URL}, skipping verification"),
+            }
+
+            progress(format!("Extracting {distro} FS..."));
+
+            // Ensure the extracted directory is clean
+            let _ = fs::remove_dir_all(&extracted_dir);
+
+            let tar_file = File::open(&temp_file).expect("Failed to open downloaded rootfs file");
+            let mut archive = Archive::new(XzDecoder::new(tar_file));
+
+            // Try to extract, if it fails, remove temp file and restart download
+            if let Err(e) = archive.unpack(context.data_dir.clone()) {
+                let _ = fs::remove_dir_all(&extracted_dir);
+                let _ = fs::remove_file(&temp_file);
+                progress(format!("Failed to extract the {distro} FS: {e}. Restarting download..."));
+                continue;
+            }
+            break;
+        }
+
+        // Move the extracted files to the final destination
+        fs::rename(&extracted_dir, fs_root)
+            .expect("Failed to rename extracted files to final destination");
+
+        // Fix DNS resolution symlink
+        // Ubuntu and Debian ships /etc/resolv.conf as a symlink to systemd-resolved, which bypasses
+        // PRoot's /etc/resolv.conf interception. We replace it with a regular file.
+        let resolv_conf = fs_root.join("etc/resolv.conf");
+        let _ = fs::remove_file(&resolv_conf);
+        let _ = fs::write(&resolv_conf, "nameserver 8.8.8.8\nnameserver 1.1.1.1\n");
+
+        // Clean up the temporary file
+        fs::remove_file(&temp_file).expect("Failed to remove temporary file");
+    }))
+}
+
+/// Writes a file into the guest, but only if its content changed.
+fn write_guest_file(path: &str, contents: &str) {
+    let path = config::guest_root().join(path.trim_start_matches('/'));
+    if fs::read_to_string(&path).is_ok_and(|current| current == contents) {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    fs::write(&path, contents).unwrap_or_else(|e| panic!("Failed to write {}: {e}", path.display()));
+}
+
+/// Makes apt usable inside proot and adds Mozilla's apt repo, so Firefox comes from Mozilla
+/// rather than from Debian's ESR build or Ubuntu's snap.
+fn prepare_apt(_: &SetupOptions) -> StageOutput {
+    let fs_root = config::guest_root();
+    let ubuntu = config::FLAVOR_DISTRO.starts_with("Ubuntu");
+
+    write_guest_file("etc/apt/apt.conf.d/99androlomiri", guest::apt_conf());
+    write_guest_file("etc/dpkg/dpkg.cfg.d/99androlomiri", guest::dpkg_conf());
+    write_executable(
+        &fs_root.join(guest::INSTALL_RECOMMENDS_PATH.trim_start_matches('/')),
+        guest::INSTALL_RECOMMENDS,
+    );
+    write_executable(
+        &fs_root.join(guest::SYSUSERS_STANDIN_PATH.trim_start_matches('/')),
+        guest::SYSUSERS_STANDIN,
+    );
+    write_executable(
+        &fs_root.join(guest::TMPFILES_STANDIN_PATH.trim_start_matches('/')),
+        guest::TMPFILES_STANDIN,
+    );
+    write_executable(&fs_root.join("usr/sbin/policy-rc.d"), guest::policy_rc_d());
+    write_guest_file("etc/apt/sources.list.d/mozilla.sources", &guest::mozilla_sources());
+    write_guest_file("etc/apt/preferences.d/mozilla", &guest::mozilla_preferences(ubuntu));
+
+    if ubuntu {
+        if let Ok(entries) = fs::read_dir(fs_root.join("etc/apt/sources.list.d")) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_some_and(|ext| ext == "sources") {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        let _ = fs::write(&path, guest::enable_universe(&content));
+                    }
+                }
+            }
+        }
+    }
+
+    let keyring = fs_root.join(guest::MOZILLA_KEYRING.trim_start_matches('/'));
+    if keyring.exists() {
+        return None;
+    }
+    Some(thread::spawn(move || {
+        let key = reqwest::blocking::get(guest::MOZILLA_KEY_URL)
+            .and_then(|it| it.error_for_status())
+            .and_then(|it| it.bytes())
+            .expect("Failed to download Mozilla's apt signing key");
+        fs::create_dir_all(keyring.parent().expect("keyring has a parent"))
+            .expect("Failed to create /etc/apt/keyrings");
+        fs::write(&keyring, &key).expect("Failed to write Mozilla's apt signing key");
+    }))
+}
+
+fn install_dependencies(options: &SetupOptions) -> StageOutput {
+    let SetupOptions {
+        mpsc_sender,
+        android_app: _,
+    } = options;
+
+    let context = get_application_context();
+    let CommandConfig {
+        check,
+        install,
+        launch: _,
+    } = context.local_config.command;
+
+    let installed = move || {
+        GuestProcess {
+            command: check.clone(),
+            user: None,
+            log: None,
+        }
+        .run()
+        .status
+        .success()
+    };
+
+    if installed() {
+        return None;
+    }
+
+    let mpsc_sender = mpsc_sender.clone();
+    return Some(thread::spawn(move || {
+        const MAX_INSTALL_ATTEMPTS: usize = 10;
+
+        // Install dependencies until `check` succeeds.
+        for attempt in 1..=MAX_INSTALL_ATTEMPTS {
+            // An interrupted install leaves dpkg locks and half-configured packages behind, and
+            // held PipeWire packages cannot be installed or upgraded along with the rest.
+            let output = GuestProcess {
+                command: format!(
+                    "rm -f /var/lib/dpkg/lock* /var/lib/apt/lists/lock /var/cache/apt/archives/lock /{PIPEWIRE_HOLD_MARKER}; \
+                     apt-mark unhold {} >/dev/null 2>&1; \
+                     {}; \
+                     {}; \
+                     DEBIAN_FRONTEND=noninteractive dpkg --configure -a",
+                    PIPEWIRE_GUEST_LOCK_PACKAGES.join(" "),
+                    guest::divert_sysusers(),
+                    guest::neutralize_stuck_postinsts("/var/lib/dpkg/info"),
+                ),
+                user: None,
+                log: None,
+            }
+            .run();
+            // Best effort: finishing a half-configured package can itself fail, and the install
+            // below is what has to succeed (and is retried), not this tidy-up.
+            if !output.status.success() {
+                log::warn!(
+                    "dpkg --configure -a failed before the install: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            let sender = mpsc_sender.clone();
+            GuestProcess {
+                command: install.clone(),
+                user: None,
+                log: Some(Arc::new(move |it| {
+                    sender
+                        .send(SetupMessage::Progress(it))
+                        .expect("Failed to send log message");
+                })),
+            }
+            .run();
+
+            if installed() {
+                return;
+            }
+            mpsc_sender
+                .send(SetupMessage::Progress(format!(
+                    "Retrying installation... (attempt {}/{})",
+                    attempt, MAX_INSTALL_ATTEMPTS
+                )))
+                .expect("Failed to send dependency install progress");
+
+            if attempt == MAX_INSTALL_ATTEMPTS {
+                let error_message = format!(
+                    "Failed to install desktop dependencies after {} attempts. Please check your net connection and try restarting the app.",
+                    MAX_INSTALL_ATTEMPTS
+                );
+                mpsc_sender
+                    .send(SetupMessage::Error(error_message.clone()))
+                    .unwrap_or(());
+                panic!("{}", error_message);
+            }
+        }
+    }));
+}
+
+/// Holds the guest's PipeWire packages at the installed version: the Android-side PipeWire is
+/// built against one release, and the guest has to keep speaking its protocol.
+fn setup_pipewire_package_lock(_: &SetupOptions) -> StageOutput {
+    let marker = config::guest_root().join(PIPEWIRE_HOLD_MARKER);
+    let wanted = PIPEWIRE_GUEST_LOCK_PACKAGES.join(" ");
+    if fs::read_to_string(&marker).is_ok_and(|current| current == wanted) {
+        return None;
+    }
+
+    let output = GuestProcess {
+        command: format!(
+            "for p in {wanted}; do \
+                dpkg-query -W -f='${{Status}}' \"$p\" 2>/dev/null | grep -q ' ok installed' && apt-mark hold \"$p\"; \
+             done; true"
+        ),
+        user: None,
+        log: None,
+    }
+    .run();
+    if output.status.success() {
+        if let Some(parent) = marker.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&marker, &wanted);
+        log::info!("Held guest PipeWire packages: {wanted}");
+    } else {
+        log::warn!("Failed to hold guest PipeWire packages");
+    }
+    None
+}
+
+/// Unpacks a tar.xz asset of the APK into the guest root, unless `prefix` already holds this
+/// build of it. Returns whether it unpacked anything.
+fn unpack_guest_asset(options: &SetupOptions, asset_name: &str, prefix: &Path) -> bool {
+    let c_name = CString::new(asset_name).expect("Invalid asset name");
+    let Some(mut asset) = options.android_app.asset_manager().open(&c_name) else {
+        return false;
+    };
+    let stamp_path = prefix.join(".asset");
+    // Unpack again only when the APK carries a different build.
+    let stamp = format!("{} {}", config::VERSION, asset.length());
+    if fs::read_to_string(&stamp_path).is_ok_and(|current| current == stamp) {
+        return false;
+    }
+
+    let mut bytes = Vec::with_capacity(asset.length());
+    if let Err(error) = asset.read_to_end(&mut bytes) {
+        log::warn!("Failed to read {asset_name}: {error}");
+        return false;
+    }
+    let _ = fs::remove_dir_all(prefix);
+    if let Err(error) = Archive::new(XzDecoder::new(bytes.as_slice())).unpack(config::guest_root()) {
+        log::warn!("Failed to unpack {asset_name}: {error}");
+        let _ = fs::remove_dir_all(prefix);
+        return false;
+    }
+    let _ = fs::write(&stamp_path, stamp);
+    true
+}
+
+/// The Lomiri Tweak Tool (`tweak-tool/`): its files, launcher and `.desktop` entry are all in
+/// the asset, laid out as they land in the guest.
+fn setup_tweak_tool(options: &SetupOptions) -> StageOutput {
+    let prefix = config::guest_root().join("opt/lomiri-tweak-tool");
+    if unpack_guest_asset(options, TWEAK_TOOL_ASSET, &prefix) {
+        log::info!("Installed the Lomiri Tweak Tool from {TWEAK_TOOL_ASSET}");
+    }
+    None
+}
+
+/// Tells Lomiri what device it runs on, from the current display. Runs on every launch so that
+/// a changed resolution, density or `[session] mode` is picked up.
+fn setup_deviceinfo(options: &SetupOptions) -> StageOutput {
+    let session = get_application_context().local_config.session;
+    let density = density_dpi(&options.android_app);
+    let (width, height) = screen_size_px(&options.android_app);
+    let device_type = DeviceType::detect(&session.mode, width, height, density);
+    write_guest_file(
+        "etc/deviceinfo/devices/androlomiri.yaml",
+        &guest::render_deviceinfo(&device_model(&options.android_app), device_type, density, session.grid_unit, width, height),
+    );
+    None
+}
+
+/// `androlomiri-session`, which the launch command runs (see `guest::session_script`).
+fn setup_lomiri_session(_: &SetupOptions) -> StageOutput {
+    let fs_root = config::guest_root();
+    write_executable(&fs_root.join("usr/local/bin/androlomiri-session"), &guest::session_script());
+    write_executable(
+        &fs_root.join("usr/local/lib/androlomiri/session-inner"),
+        &guest::session_inner_script(),
+    );
+    write_executable(
+        &fs_root.join(guest::SYSTEMD_STANDIN_PATH.trim_start_matches('/')),
+        guest::SYSTEMD_STANDIN,
+    );
+    write_guest_file(guest::SYSTEMD_ACTIVATION_PATH, &guest::systemd_activation_file());
+    // Rewritten on every start, so a lightdm upgrade cannot bring the password prompt back.
+    write_guest_file("etc/pam.d/lightdm", guest::pam_lightdm());
+    // System Settings segfaults on start in its Battery plugin: there is no UPower here (no system
+    // bus under proot), up_client_get_devices2() returns NULL and the plugin dereferences it. Hide
+    // the page; removed on every start so a package upgrade cannot bring it back.
+    let _ = fs::remove_file(fs_root.join("usr/share/lomiri-system-settings/battery.settings"));
+    let shim = fs_root.join(guest::SHIM_PATH.trim_start_matches('/'));
+    let _ = fs::remove_file(&shim); // A running session may still map the old file.
+    write_executable(&shim, std::str::from_utf8(&[]).unwrap_or_default());
+    fs::write(&shim, SHIM).expect("Failed to write libandrolomiri-shim.so");
+    let _ = fs::create_dir_all(fs_root.join(guest::SESSION_HOOKS_DIR.trim_start_matches('/')));
+
+    // Lomiri's first-run wizard cannot work here (Debian has no `Lomiri.SystemSettings.Update`
+    // module for it) and leaves the screen with only the wallpaper. Mark it as done, once.
+    let username = get_application_context().local_config.user.username;
+    let home = if username == "root" {
+        fs_root.join("root")
+    } else {
+        fs_root.join(format!("home/{username}"))
+    };
+    let wizard_marker = home.join(".config/lomiri/wizard-has-run");
+    if !wizard_marker.exists() {
+        let _ = fs::create_dir_all(home.join(".config/lomiri"));
+        let _ = fs::write(&wizard_marker, "");
+    }
+    None
+}
+
 pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
     let (sender, receiver) = mpsc::channel();
     let progress = Arc::new(Mutex::new(0));
 
-    if ArchProcess::is_supported(&android_app) {
+    if GuestProcess::is_supported(&android_app) {
         sender
             .send(SetupMessage::Progress(
                 "✅ Your device is supported!".to_string(),
@@ -1316,18 +834,19 @@ pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
     };
 
     let stages: Vec<SetupStage> = vec![
-        Box::new(setup_arch_fs),                // Step 1. Setup Arch FS (extract)
+        Box::new(setup_rootfs),                 // Step 1. Download, verify and extract the rootfs
         Box::new(simulate_linux_sysdata_stage), // Step 2. Simulate Linux system data
-        Box::new(install_dependencies),         // Step 3. Install dependencies
-        Box::new(setup_machine_id),             // Step 4. Seed /etc/machine-id for D-Bus clients
-        Box::new(setup_pipewire_package_lock), // Step 5. Hold guest PipeWire packages for the Android-side PipeWire POC
-        Box::new(setup_firefox_config),        // Step 6. Setup Firefox config
-        Box::new(setup_fake_bwrap), // Step 7. Replace bwrap with a no-sandbox shim (Android has no user namespaces)
-        Box::new(setup_chromium_no_sandbox), // Step 8. Make Chromium/Electron apps launchable without a terminal
-        Box::new(setup_onboard_signal_fix), // Step 9. Wrap Onboard to survive proot fstat/signal.set_wakeup_fd failure
-        Box::new(setup_guest_mesa), // Step 10. Unpack the Turnip/Zink GPU drivers on Qualcomm devices
-        Box::new(setup_xfce_wayland), // Step 11. Setup Xfce Wayland launch and HiDPI scaling
-        Box::new(fix_xkb_symlink),  // Step 12. Fix xkb symlink
+        Box::new(setup_machine_id),             // Step 3. Seed /etc/machine-id for D-Bus clients
+        Box::new(prepare_apt), // Step 4. Make apt work in proot and add Mozilla's Firefox repo
+        Box::new(install_dependencies), // Step 5. Install Lomiri, Firefox and PipeWire
+        Box::new(setup_pipewire_package_lock), // Step 6. Hold guest PipeWire packages for the Android-side PipeWire
+        Box::new(setup_firefox_config),        // Step 7. Setup Firefox config
+        Box::new(setup_fake_bwrap), // Step 8. Replace bwrap with a no-sandbox shim (Android has no user namespaces)
+        Box::new(setup_guest_mesa), // Step 9. Unpack the Turnip/Zink GPU drivers on Qualcomm devices
+        Box::new(setup_tweak_tool), // Step 10. Unpack the Lomiri Tweak Tool
+        Box::new(setup_deviceinfo), // Step 11. Describe this device to Lomiri
+        Box::new(setup_lomiri_session), // Step 12. Write androlomiri-session
+        Box::new(fix_xkb_symlink),  // Step 13. Fix xkb symlink
     ];
 
     let handle_stage_error = |e: Box<dyn std::any::Any + Send>, sender: &Sender<SetupMessage>| {

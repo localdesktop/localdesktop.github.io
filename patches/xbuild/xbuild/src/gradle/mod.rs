@@ -227,9 +227,20 @@ pub fn build(env: &BuildEnv, libraries: Vec<(Target, PathBuf)>, out: &Path) -> R
     if let Some(icon_path) = env.icon.as_ref() {
         let mut scaler = xcommon::Scaler::open(icon_path)?;
         scaler.optimize();
+        let monochrome = match env.icon_monochrome.as_ref() {
+            Some(path) => {
+                let mut scaler = xcommon::Scaler::open(path)?;
+                scaler.optimize();
+                Some(scaler)
+            }
+            None => None,
+        };
+        let background = env.icon_background.as_deref().unwrap_or("#FFFFFF");
+        let background_rgba = parse_hex_color(background)?;
         let anydpi = res.join("mipmap-anydpi-v26");
         std::fs::create_dir_all(&anydpi)?;
-        std::fs::write(anydpi.join("ic_launcher.xml"), IC_LAUNCHER)?;
+        let adaptive = std::str::from_utf8(IC_LAUNCHER)?.replace("#FFFFFF", background);
+        std::fs::write(anydpi.join("ic_launcher.xml"), adaptive)?;
         let dpis = [
             ("m", 48),
             ("h", 72),
@@ -241,16 +252,24 @@ pub fn build(env: &BuildEnv, libraries: Vec<(Target, PathBuf)>, out: &Path) -> R
             let dir_name = format!("mipmap-{}dpi", name);
             let dir = res.join(dir_name);
             std::fs::create_dir_all(&dir)?;
-            let opts = xcommon::ScalerOptsBuilder::new(size, size).build();
-            // Pre-API 26 devices cannot use adaptive icons (mipmap-anydpi-v26).
+            // Pre-API 26 devices cannot use adaptive icons (mipmap-anydpi-v26), so they get the
+            // foreground flattened onto the background.
             {
+                let opts = xcommon::ScalerOptsBuilder::new(size, size).build();
                 let mut icon = std::fs::File::create(dir.join("ic_launcher.png"))?;
+                scaler.write_on(&mut icon, opts, background_rgba)?;
+            }
+            // The adaptive layers are 108dp, not 48dp: rendering them at the legacy size would
+            // leave Android to stretch them.
+            let layer_size = size * 108 / 48;
+            let opts = xcommon::ScalerOptsBuilder::new(layer_size, layer_size).build();
+            {
+                let mut icon = std::fs::File::create(dir.join("ic_launcher_foreground.png"))?;
                 scaler.write(&mut icon, opts)?;
             }
-            for variant in ["foreground", "monochrome"] {
-                let mut icon =
-                    std::fs::File::create(dir.join(format!("ic_launcher_{}.png", variant)))?;
-                scaler.write(&mut icon, opts)?;
+            {
+                let mut icon = std::fs::File::create(dir.join("ic_launcher_monochrome.png"))?;
+                monochrome.as_ref().unwrap_or(&scaler).write(&mut icon, opts)?;
             }
         }
         manifest.application.icon = Some("@mipmap/ic_launcher".into());
@@ -348,4 +367,12 @@ pub fn build(env: &BuildEnv, libraries: Vec<(Target, PathBuf)>, out: &Path) -> R
         });
     std::fs::copy(output, out)?;
     Ok(())
+}
+
+/// `#RRGGBB` to opaque RGBA.
+fn parse_hex_color(color: &str) -> Result<[u8; 4]> {
+    let hex = color.trim_start_matches('#');
+    anyhow::ensure!(hex.len() == 6, "expected an icon_background like #3DDC84, got `{color}`");
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16);
+    Ok([channel(0)?, channel(2)?, channel(4)?, 255])
 }

@@ -1,0 +1,11 @@
+# AndroLomiri flavor: Debian Forky
+# Will not be released until officially released
+id = "forky"
+label = "AndroLomiri Debian"
+package = "net.sollium.androlomiri.forky"
+distro = "Debian Forky"
+apt_suite = "forky"
+rootfs_url = "https://androlomiri.sollium.net/rootfs/debian-forky-aarch64-pd-1.0.0.tar.xz"
+rootfs_dir = "debian-forky-aarch64"
+# The finished icon; scripts/make-icons.py splits it into the adaptive-icon layers.
+icon_source = "assets/debian-icon.png"

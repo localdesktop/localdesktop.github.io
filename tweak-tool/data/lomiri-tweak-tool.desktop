@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Lomiri Tweak Tool
+Comment=Fully customize and tune the Lomiri Shell
+Exec=lomiri-tweak-tool
+Icon=lomiri-tweak-tool
+Terminal=false
+Categories=Settings;

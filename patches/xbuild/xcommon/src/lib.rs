@@ -62,7 +62,7 @@ impl Scaler {
     pub fn write<W: Write + Seek>(&self, w: &mut W, opts: ScalerOpts) -> Result<()> {
         let resized = self
             .img
-            .resize(opts.scaled_size, opts.scaled_size, FilterType::Nearest);
+            .resize(opts.scaled_size, opts.scaled_size, FilterType::Lanczos3);
         if opts.scaled_size == opts.target_width && opts.scaled_size == opts.target_height {
             resized.write_to(w, ImageOutputFormat::Png)?;
         } else {
@@ -72,6 +72,28 @@ impl Scaler {
             image::imageops::overlay(&mut padded, &resized, x as i64, y as i64);
             padded.write_to(w, ImageOutputFormat::Png)?;
         }
+        Ok(())
+    }
+
+    /// Like `write`, but over an opaque `background` (RGBA), for icons that cannot be adaptive.
+    pub fn write_on<W: Write + Seek>(
+        &self,
+        w: &mut W,
+        opts: ScalerOpts,
+        background: [u8; 4],
+    ) -> Result<()> {
+        let resized = self
+            .img
+            .resize(opts.scaled_size, opts.scaled_size, FilterType::Lanczos3);
+        let mut canvas = RgbaImage::from_pixel(
+            opts.target_width,
+            opts.target_height,
+            image::Rgba(background),
+        );
+        let x = (opts.target_width - opts.scaled_size) / 2;
+        let y = (opts.target_height - opts.scaled_size) / 2;
+        image::imageops::overlay(&mut canvas, &resized, x as i64, y as i64);
+        canvas.write_to(w, ImageOutputFormat::Png)?;
         Ok(())
     }
 

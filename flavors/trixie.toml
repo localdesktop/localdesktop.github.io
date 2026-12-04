@@ -1,0 +1,10 @@
+# AndroLomiri flavor: Debian Trixie (Debian)
+id = "trixie"
+label = "AndroLomiri Debian"
+package = "net.sollium.androlomiri.trixie"
+distro = "Debian Trixie"
+apt_suite = "trixie"
+rootfs_url = "https://androlomiri.sollium.net/rootfs/debian-trixie-aarch64-pd-1.0.0.tar.xz"
+rootfs_dir = "debian-trixie-aarch64"
+# The finished icon; scripts/make-icons.py splits it into the adaptive-icon layers.
+icon_source = "assets/androlomiri/AndroLomiri Debian Icon.png"

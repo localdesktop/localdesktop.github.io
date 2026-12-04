@@ -1,0 +1,98 @@
+#!/usr/bin/python3
+"""Stand-in for systemd-tmpfiles, which fails under proot ("Failed to read 'x.conf'").
+
+`--create` (what postinsts run) makes the directories, files and symlinks tmpfiles.d snippets ask
+for: types d, D, f, F, L, and sets mode and owner where given. Everything else is ignored, and
+nothing here ever fails the package that called it.
+
+    androlomiri-tmpfiles [--root=DIR] [--create] [--remove] [file.conf ...]
+"""
+
+import glob
+import os
+import pwd
+import grp
+import shlex
+import sys
+
+DIRS = ["/etc/tmpfiles.d", "/run/tmpfiles.d", "/usr/lib/tmpfiles.d", "/lib/tmpfiles.d"]
+
+
+def snippets(root, names):
+    found = {}
+    for directory in DIRS:
+        for path in sorted(glob.glob(os.path.join(root, directory.lstrip("/"), "*.conf"))):
+            found.setdefault(os.path.basename(path), path)
+    if not names:
+        return [found[name] for name in sorted(found)]
+    return [found[n] if n in found else n for n in names if n in found or "/" in n]
+
+
+def chown(path, user, group):
+    try:
+        uid = pwd.getpwnam(user).pw_uid if user not in ("-", "") else -1
+        gid = grp.getgrnam(group).gr_gid if group not in ("-", "") else -1
+        os.chown(path, uid, gid, follow_symlinks=False)
+    except (KeyError, OSError):
+        pass
+
+
+def apply(fields, root):
+    kind = fields[0].rstrip("!+-=~^")
+    fields += ["-"] * (6 - len(fields))
+    path = os.path.join(root, fields[1].lstrip("/"))
+    mode, user, group, argument = fields[2], fields[3], fields[4], fields[6] if len(fields) > 6 else "-"
+    try:
+        if kind in ("d", "D"):
+            os.makedirs(path, exist_ok=True)
+        elif kind in ("f", "F"):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if not os.path.exists(path):
+                with open(path, "w") as created:
+                    if argument != "-":
+                        created.write(argument)
+        elif kind == "L":
+            if not os.path.lexists(path) and argument != "-":
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.symlink(argument, path)
+            return
+        else:
+            return
+        if mode not in ("-", ""):
+            os.chmod(path, int(mode.lstrip("~:"), 8))
+        chown(path, user, group)
+    except (OSError, ValueError):
+        pass
+
+
+def main(argv):
+    root, names, create = "", [], False
+    for arg in argv[1:]:
+        if arg.startswith("--root="):
+            root = arg.split("=", 1)[1]
+        elif arg == "--create":
+            create = True
+        elif not arg.startswith("-"):
+            names.append(arg)
+    if not create:
+        return 0
+    for path in snippets(root, names):
+        try:
+            lines = open(path).read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                fields = shlex.split(line)
+            except ValueError:
+                continue
+            if len(fields) >= 2:
+                apply(fields, root)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

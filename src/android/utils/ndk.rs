@@ -147,3 +147,52 @@ pub fn long_press_timeout_ms(android_app: &AndroidApp) -> u64 {
     .map(|timeout| timeout.max(0) as u64)
     .unwrap_or(500)
 }
+
+/// The device model (`Build.MODEL`), or "Android" if it cannot be read.
+pub fn device_model(android_app: &AndroidApp) -> String {
+    run_in_jvm(
+        |env, _| {
+            let model = env
+                .get_static_field("android/os/Build", "MODEL", "Ljava/lang/String;")
+                .and_then(|it| it.l())
+                .ok()?;
+            env.get_string(&jni::objects::JString::from(model))
+                .ok()
+                .map(String::from)
+        },
+        android_app.clone(),
+    )
+    .unwrap_or_else(|| "AndroLomiri".to_string())
+}
+
+/// Size of the display in pixels, from `Resources.getDisplayMetrics()`.
+pub fn screen_size_px(android_app: &AndroidApp) -> (i32, i32) {
+    run_in_jvm(
+        |env, app| {
+            let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as *mut _jobject) };
+            let resources = env
+                .call_method(
+                    activity,
+                    "getResources",
+                    "()Landroid/content/res/Resources;",
+                    &[],
+                )
+                .and_then(|it| it.l())
+                .ok()?;
+            let metrics = env
+                .call_method(
+                    resources,
+                    "getDisplayMetrics",
+                    "()Landroid/util/DisplayMetrics;",
+                    &[],
+                )
+                .and_then(|it| it.l())
+                .ok()?;
+            let width = env.get_field(&metrics, "widthPixels", "I").and_then(|it| it.i()).ok()?;
+            let height = env.get_field(&metrics, "heightPixels", "I").and_then(|it| it.i()).ok()?;
+            Some((width, height))
+        },
+        android_app.clone(),
+    )
+    .unwrap_or((1080, 1920))
+}

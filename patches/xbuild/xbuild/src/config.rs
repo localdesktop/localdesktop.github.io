@@ -58,6 +58,14 @@ impl Config {
         self.select_generic(platform, |g| g.icon.as_deref())
     }
 
+    pub fn icon_background(&self, platform: Platform) -> Option<&str> {
+        self.select_generic(platform, |g| g.icon_background.as_deref())
+    }
+
+    pub fn icon_monochrome(&self, platform: Platform) -> Option<&Path> {
+        self.select_generic(platform, |g| g.icon_monochrome.as_deref())
+    }
+
     pub fn runtime_libs(&self, platform: Platform) -> Vec<PathBuf> {
         let generic = match platform {
             Platform::Android => &self.android.generic,
@@ -411,6 +419,12 @@ struct RawConfig {
 #[serde(deny_unknown_fields)]
 pub struct GenericConfig {
     icon: Option<PathBuf>,
+    /// Android adaptive icons: the `icon` is the foreground layer, drawn over this `#RRGGBB`
+    /// colour (white when unset).
+    icon_background: Option<String>,
+    /// Android adaptive icons: the single-colour layer the system tints for themed icons. Falls
+    /// back to `icon`.
+    icon_monochrome: Option<PathBuf>,
     #[serde(default)]
     runtime_libs: Vec<PathBuf>,
 }

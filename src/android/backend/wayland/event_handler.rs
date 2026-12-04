@@ -3,7 +3,7 @@ use crate::android::{
     backend::wayland::{
         compositor::{send_frames_surface_tree, ClientState, State},
         hardware_buffer, write_guest_output_state, CentralizedEvent, FrameClock, TouchMode,
-        WaylandBackend, WaylandWatcher,
+        WaylandBackend, WaylandWatcher, NATIVE_TOUCH,
     },
 };
 use smithay::backend::input::ButtonState;
@@ -14,7 +14,8 @@ use smithay::backend::renderer::element::texture::TextureRenderElement;
 use smithay::backend::renderer::element::{render_elements, Kind};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::backend::renderer::utils::draw_render_elements;
-use smithay::backend::renderer::{Color32F, Frame, Renderer};
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::{Color32F, Frame, ImportMem, Renderer, Texture};
 use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer;
 use smithay::reexports::wayland_server::protocol::wl_pointer::ButtonState as WlButtonState;
@@ -28,7 +29,7 @@ use smithay::{
     output::{Mode, Scale},
 };
 use std::os::fd::AsFd;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 
@@ -56,6 +57,69 @@ fn pointer_focus(
     Point<f64, smithay::utils::Logical>,
 )> {
     get_surface(state).map(|surface| (surface.wl_surface().clone(), (0f64, 0f64).into()))
+}
+
+/// Hand one finger's event to the guest as `wl_touch`. Every event ends a frame, as the protocol
+/// groups simultaneous changes.
+fn emit_touch(
+    compositor: &mut crate::android::backend::wayland::Compositor,
+    kind: TouchKind,
+    id: u64,
+    x: f64,
+    y: f64,
+    time: u32,
+) {
+    let touch = compositor.touch.clone();
+    let slot = smithay::backend::input::TouchSlot::from(Some(id as u32));
+    let serial = SERIAL_COUNTER.next_serial();
+    let focus = get_surface(&compositor.state).map(|surface| {
+        (
+            surface.wl_surface().clone(),
+            Point::<f64, smithay::utils::Logical>::from((0.0, 0.0)),
+        )
+    });
+    match kind {
+        TouchKind::Down => {
+            if let Some((surface, _)) = &focus {
+                compositor
+                    .keyboard
+                    .set_focus(&mut compositor.state, Some(surface.clone()), serial);
+            }
+            touch.down(
+                &mut compositor.state,
+                focus,
+                &smithay::input::touch::DownEvent {
+                    slot,
+                    location: (x, y).into(),
+                    serial,
+                    time,
+                },
+            );
+        }
+        TouchKind::Motion => touch.motion(
+            &mut compositor.state,
+            focus,
+            &smithay::input::touch::MotionEvent {
+                slot,
+                location: (x, y).into(),
+                time,
+            },
+        ),
+        TouchKind::Up => touch.up(
+            &mut compositor.state,
+            &smithay::input::touch::UpEvent { slot, serial, time },
+        ),
+        TouchKind::Cancel => touch.cancel(&mut compositor.state),
+    }
+    touch.frame(&mut compositor.state);
+}
+
+#[derive(Clone, Copy)]
+enum TouchKind {
+    Down,
+    Motion,
+    Up,
+    Cancel,
 }
 
 fn emit_pointer_motion(
@@ -206,6 +270,46 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
                         //
                         FilterResult::Forward
                     },
+                );
+            }
+            InputEvent::TouchDown { event } if NATIVE_TOUCH => {
+                emit_touch(
+                    &mut backend.compositor,
+                    TouchKind::Down,
+                    event.id,
+                    event.x(),
+                    event.y(),
+                    event.time_msec(),
+                );
+            }
+            InputEvent::TouchMotion { event } if NATIVE_TOUCH => {
+                emit_touch(
+                    &mut backend.compositor,
+                    TouchKind::Motion,
+                    event.id,
+                    event.x(),
+                    event.y(),
+                    event.time_msec(),
+                );
+            }
+            InputEvent::TouchUp { event } if NATIVE_TOUCH => {
+                emit_touch(
+                    &mut backend.compositor,
+                    TouchKind::Up,
+                    event.id,
+                    event.x,
+                    event.y,
+                    event.time_msec(),
+                );
+            }
+            InputEvent::TouchCancel { event } if NATIVE_TOUCH => {
+                emit_touch(
+                    &mut backend.compositor,
+                    TouchKind::Cancel,
+                    event.id,
+                    0.0,
+                    0.0,
+                    event.time_msec(),
                 );
             }
             InputEvent::TouchDown { event } => {
@@ -369,6 +473,7 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
             size,
             guest_scale_factor,
         } => {
+            let guest_scale = guest_scale_factor.round().max(1.0) as i32;
             backend.compositor.state.size = (size.w, size.h).into();
 
             if let Some(output) = &backend.compositor.output {
@@ -383,7 +488,6 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
                 );
             }
 
-            let guest_scale = guest_scale_factor.round().max(1.0) as i32;
             write_guest_output_state(size.w, size.h, guest_scale);
 
             if let Some(surface) = get_surface(&backend.compositor.state) {
@@ -535,6 +639,19 @@ render_elements! {
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
 }
 
+/// The logo shown until the guest has drawn its first frame, which takes a minute on slow phones.
+fn splash_logo() -> Option<&'static (Vec<u8>, i32, i32)> {
+    static LOGO: OnceLock<Option<(Vec<u8>, i32, i32)>> = OnceLock::new();
+    LOGO.get_or_init(|| {
+        let logo = image::load_from_memory(include_bytes!("../../../../assets/splash-logo.png"))
+            .ok()?
+            .to_rgba8();
+        let (width, height) = logo.dimensions();
+        Some((logo.into_raw(), width as i32, height as i32))
+    })
+    .as_ref()
+}
+
 fn render(backend: &mut WaylandBackend) -> Result<(), String> {
     let Some(winit) = backend.graphic_renderer.as_mut() else {
         return Ok(());
@@ -571,14 +688,53 @@ fn render(backend: &mut WaylandBackend) -> Result<(), String> {
             );
         }
 
+        // Nothing from the guest to show yet.
+        let splash = if elements.is_empty() {
+            splash_logo().and_then(|(rgba, width, height)| {
+                renderer
+                    .import_memory(rgba, Fourcc::Abgr8888, (*width, *height).into(), false)
+                    .ok()
+            })
+        } else {
+            None
+        };
+
         let mut frame = renderer
             .render(&mut framebuffer, size, Transform::Flipped180)
             .map_err(|error| format!("Failed to render frame: {error:?}"))?;
         frame
-            .clear(Color32F::new(0.1, 0.0, 0.0, 1.0), &[damage])
+            .clear(
+                if splash.is_some() {
+                    Color32F::new(1.0, 1.0, 1.0, 1.0)
+                } else {
+                    Color32F::new(0.1, 0.0, 0.0, 1.0)
+                },
+                &[damage],
+            )
             .map_err(|error| format!("Failed to clear frame: {error:?}"))?;
         draw_render_elements(&mut frame, 1.0, &elements, &[damage])
             .map_err(|error| format!("Failed to draw render elements: {error:?}"))?;
+        if let Some(texture) = &splash {
+            let width = size.w * 4 / 5;
+            let height = width * texture.height() as i32 / texture.width() as i32;
+            let target = Rectangle::new(
+                ((size.w - width) / 2, (size.h - height) / 2).into(),
+                (width, height).into(),
+            );
+            frame
+                .render_texture_from_to(
+                    texture,
+                    Rectangle::from_size(texture.size()).to_f64(),
+                    target,
+                    &[damage],
+                    &[],
+                    Transform::Normal,
+                    1.0,
+                    None,
+                    &[],
+                )
+                .map_err(|error| format!("Failed to draw the splash: {error:?}"))?;
+        }
         // We rely on the nested compositor to do the sync for us.
         let _ = frame
             .finish()

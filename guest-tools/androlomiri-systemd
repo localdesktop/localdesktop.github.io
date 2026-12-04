@@ -1,0 +1,371 @@
+#!/usr/bin/python3
+"""A stand-in for the parts of systemd's user manager that lomiri-app-launch uses.
+
+proot has no systemd, but Lomiri starts every app through lomiri-app-launch, which asks
+org.freedesktop.systemd1 on the session bus to run each app as a transient service unit and to
+report which units and processes exist. This service answers those calls and runs the apps as
+ordinary child processes.
+
+What lomiri-app-launch (liblomiri-app-launch/jobs-systemd.cpp) needs, and what is provided:
+  Manager.Subscribe                 accepted, nothing to subscribe to
+  Manager.ListUnits                 the running units
+  Manager.GetUnit                   the object path of a unit
+  Manager.StartTransientUnit        starts ExecStart with Environment and WorkingDirectory
+  Manager.StopUnit                  SIGTERM, then SIGKILL
+  Manager.ResetFailedUnit           accepted
+  Manager.UnitNew / UnitRemoved     emitted as units come and go
+  Service.MainPID / ControlGroup    read per unit; ControlGroup names a directory whose
+                                    cgroup.procs lists the unit's processes, found through
+                                    LOMIRI_APP_LAUNCH_SYSTEMD_CGROUP_ROOT
+  PropertiesChanged{Result}         emitted on a bad exit, which Lomiri turns into "app failed"
+Manager.SetEnvironment/UnsetEnvironment edit the environment every started app inherits, as they
+do on real systemd.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+BUS_NAME = "org.freedesktop.systemd1"
+MANAGER_PATH = "/org/freedesktop/systemd1"
+MANAGER = "org.freedesktop.systemd1.Manager"
+UNIT = "org.freedesktop.systemd1.Unit"
+SERVICE = "org.freedesktop.systemd1.Service"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+JOB_PATH = "/org/freedesktop/systemd1/job/1"
+
+STOP_GRACE_SECONDS = 5
+POLL_MILLISECONDS = 500
+
+MANAGER_XML = """
+<node>
+  <interface name="org.freedesktop.systemd1.Manager">
+    <method name="Subscribe"/>
+    <method name="Unsubscribe"/>
+    <method name="ListUnits"><arg type="a(ssssssouso)" direction="out"/></method>
+    <method name="GetUnit"><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+    <method name="StartTransientUnit">
+      <arg type="s" direction="in"/><arg type="s" direction="in"/>
+      <arg type="a(sv)" direction="in"/><arg type="a(sa(sv))" direction="in"/>
+      <arg type="o" direction="out"/>
+    </method>
+    <method name="StartUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+    <method name="StopUnit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="o" direction="out"/></method>
+    <method name="ResetFailedUnit"><arg type="s" direction="in"/></method>
+    <method name="SetEnvironment"><arg type="as" direction="in"/></method>
+    <method name="UnsetEnvironment"><arg type="as" direction="in"/></method>
+    <signal name="UnitNew"><arg type="s"/><arg type="o"/></signal>
+    <signal name="UnitRemoved"><arg type="s"/><arg type="o"/></signal>
+    <signal name="Reloading"><arg type="b"/></signal>
+  </interface>
+</node>
+"""
+
+UNIT_XML = """
+<node>
+  <interface name="org.freedesktop.systemd1.Unit">
+    <property name="Id" type="s" access="read"/>
+    <property name="LoadState" type="s" access="read"/>
+    <property name="ActiveState" type="s" access="read"/>
+    <property name="SubState" type="s" access="read"/>
+  </interface>
+  <interface name="org.freedesktop.systemd1.Service">
+    <property name="MainPID" type="u" access="read"/>
+    <property name="ControlGroup" type="s" access="read"/>
+    <property name="Result" type="s" access="read"/>
+  </interface>
+</node>
+"""
+
+
+def log(message):
+    print("androlomiri-systemd: " + message, file=sys.stderr, flush=True)
+
+
+def unit_object_path(name):
+    """systemd's bus path escaping: every byte but [A-Za-z0-9] becomes _xx."""
+    escaped = "".join(c if c.isascii() and c.isalnum() else "_%02x" % ord(c) for c in name)
+    return "/org/freedesktop/systemd1/unit/" + escaped
+
+
+def cgroup_root():
+    return os.environ.get("LOMIRI_APP_LAUNCH_SYSTEMD_CGROUP_ROOT", "/tmp/androlomiri/cgroup")
+
+
+def descendants(root_pid):
+    """root_pid and every process below it, from the parent pids in /proc."""
+    children = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % entry) as stat:
+                # The command name is in parentheses and may contain spaces.
+                fields = stat.read().rsplit(")", 1)[1].split()
+            children.setdefault(int(fields[1]), []).append(int(entry))
+        except (OSError, IndexError, ValueError):
+            continue
+    found, pending = [], [root_pid]
+    while pending:
+        pid = pending.pop()
+        found.append(pid)
+        pending.extend(children.get(pid, []))
+    return sorted(found)
+
+
+class Unit:
+    def __init__(self, name, process, description):
+        self.name = name
+        self.path = unit_object_path(name)
+        self.process = process
+        self.description = description
+        self.registrations = []
+        self.stopping = False
+        self.kill_deadline = None
+        self.cgroup = "/user.slice/" + name
+
+    @property
+    def pid(self):
+        return self.process.pid
+
+    def write_procs(self):
+        directory = cgroup_root() + self.cgroup
+        os.makedirs(directory, exist_ok=True)
+        with open(directory + "/cgroup.procs", "w") as procs:
+            procs.write("".join("%d\n" % pid for pid in descendants(self.pid)))
+
+
+class Manager:
+    def __init__(self):
+        self.units = {}
+        self.connection = None
+        self.manager_info = Gio.DBusNodeInfo.new_for_xml(MANAGER_XML).interfaces[0]
+        self.unit_infos = Gio.DBusNodeInfo.new_for_xml(UNIT_XML).interfaces
+        self.context = GLib.MainContext.default()
+        self.running = True
+        # What every started app inherits, as systemd's manager environment does. Apps are
+        # Wayland clients of Lomiri, not Mir servers.
+        self.environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("MIR_SERVER_") and key != "LD_PRELOAD"
+        }
+        self.environment["QT_QPA_PLATFORM"] = "wayland"
+        # Konsole-style terminals start "$SHELL" and have nothing else to fall back on.
+        self.environment.setdefault("SHELL", "/bin/bash")
+
+    # ---- bus plumbing ----
+
+    def run(self):
+        Gio.bus_own_name(
+            Gio.BusType.SESSION,
+            BUS_NAME,
+            Gio.BusNameOwnerFlags.NONE,
+            self.on_bus_acquired,
+            None,
+            self.on_name_lost,
+        )
+        GLib.timeout_add(POLL_MILLISECONDS, self.poll)
+        # Not GLib.MainLoop.run(): PyGObject's version installs a signal wake-up fd, which proot
+        # does not support (it fails with an OSError before the first event).
+        while self.running:
+            self.context.iteration(True)
+
+    def on_bus_acquired(self, connection, name):
+        self.connection = connection
+        connection.register_object(
+            MANAGER_PATH, self.manager_info, self.on_manager_call, None, None
+        )
+
+    def on_name_lost(self, connection, name):
+        log("lost the bus name %s, exiting" % name)
+        self.running = False
+        self.context.wakeup()
+
+    def emit(self, signal_name, signature, values):
+        self.connection.emit_signal(
+            None, MANAGER_PATH, MANAGER, signal_name, GLib.Variant(signature, values)
+        )
+
+    # ---- Manager methods ----
+
+    def on_manager_call(self, connection, sender, path, interface, method, parameters, invocation):
+        try:
+            handler = getattr(self, "do_" + method)
+        except AttributeError:
+            invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.UnknownMethod", "Unsupported: " + method
+            )
+            return
+        try:
+            handler(parameters.unpack(), invocation)
+        except Exception as error:  # a bad request must not take the service down
+            log("%s failed: %r" % (method, error))
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(error))
+
+    def do_Subscribe(self, args, invocation):
+        invocation.return_value(None)
+
+    do_Unsubscribe = do_Subscribe
+
+    def do_ResetFailedUnit(self, args, invocation):
+        invocation.return_value(None)
+
+    def do_ListUnits(self, args, invocation):
+        listing = [
+            (u.name, u.description, "loaded", "active", "running", "", u.path, 0, "", JOB_PATH)
+            for u in self.units.values()
+        ]
+        invocation.return_value(GLib.Variant("(a(ssssssouso))", (listing,)))
+
+    def do_GetUnit(self, args, invocation):
+        unit = self.units.get(args[0])
+        if unit is None:
+            invocation.return_dbus_error(
+                "org.freedesktop.systemd1.NoSuchUnit", "Unit %s not loaded." % args[0]
+            )
+            return
+        invocation.return_value(GLib.Variant("(o)", (unit.path,)))
+
+    def do_StartUnit(self, args, invocation):
+        # Targets and services from the distro (indicators and so on) have no units here.
+        log("ignoring StartUnit(%s)" % args[0])
+        invocation.return_value(GLib.Variant("(o)", (JOB_PATH,)))
+
+    def do_SetEnvironment(self, args, invocation):
+        for assignment in args[0]:
+            key, _, value = assignment.partition("=")
+            self.environment[key] = value
+        invocation.return_value(None)
+
+    def do_UnsetEnvironment(self, args, invocation):
+        for key in args[0]:
+            self.environment.pop(key.partition("=")[0], None)
+        invocation.return_value(None)
+
+    def do_StartTransientUnit(self, args, invocation):
+        name, _mode, properties, _aux = args
+        if name in self.units:
+            invocation.return_dbus_error(
+                "org.freedesktop.systemd1.UnitExists", "Unit %s already exists." % name
+            )
+            return
+        props = dict(properties)
+        exec_start = props.get("ExecStart") or []
+        if not exec_start:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "No ExecStart")
+            return
+        program, argv, _ignore_failure = exec_start[0]
+
+        env = dict(self.environment)
+        for assignment in props.get("Environment", []):
+            key, _, value = assignment.partition("=")
+            env[key] = value
+
+        try:
+            process = subprocess.Popen(
+                argv,
+                executable=program,
+                env=env,
+                cwd=props.get("WorkingDirectory") or None,
+                start_new_session=True,
+            )
+        except OSError as error:
+            log("could not start %s: %s" % (name, error))
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(error))
+            return
+
+        unit = Unit(name, process, props.get("Description", name))
+        self.units[name] = unit
+        unit.write_procs()
+        for info in self.unit_infos:
+            unit.registrations.append(
+                self.connection.register_object(
+                    unit.path, info, None, self.get_unit_property, None
+                )
+            )
+        log("started %s as pid %d" % (name, process.pid))
+        invocation.return_value(GLib.Variant("(o)", (JOB_PATH,)))
+        self.emit("UnitNew", "(so)", (name, unit.path))
+
+    def do_StopUnit(self, args, invocation):
+        unit = self.units.get(args[0])
+        if unit is not None and not unit.stopping:
+            unit.stopping = True
+            unit.kill_deadline = time.monotonic() + STOP_GRACE_SECONDS
+            self.signal_group(unit, signal.SIGTERM)
+        invocation.return_value(GLib.Variant("(o)", (JOB_PATH,)))
+
+    # ---- unit properties ----
+
+    def get_unit_property(self, connection, sender, path, interface, name):
+        unit = next((u for u in self.units.values() if u.path == path), None)
+        if unit is None:
+            return None
+        if name == "MainPID":
+            return GLib.Variant("u", unit.pid)
+        if name == "ControlGroup":
+            unit.write_procs()  # the caller reads cgroup.procs right after this
+            return GLib.Variant("s", unit.cgroup)
+        if name == "Id":
+            return GLib.Variant("s", unit.name)
+        if name == "Result":
+            return GLib.Variant("s", "success")
+        return GLib.Variant("s", {"LoadState": "loaded", "ActiveState": "active", "SubState": "running"}.get(name, ""))
+
+    # ---- lifecycle ----
+
+    @staticmethod
+    def signal_group(unit, sig):
+        try:
+            os.killpg(unit.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def poll(self):
+        now = time.monotonic()
+        for unit in list(self.units.values()):
+            if unit.kill_deadline is not None and now > unit.kill_deadline:
+                self.signal_group(unit, signal.SIGKILL)
+            code = unit.process.poll()
+            if code is None:
+                unit.write_procs()
+                continue
+            self.finish(unit, code)
+        return True
+
+    def finish(self, unit, code):
+        del self.units[unit.name]
+        if not unit.stopping and code != 0:
+            result = "signal" if code < 0 else "exit-code"
+            log("%s ended with status %d" % (unit.name, code))
+            # Lomiri reports a start failure or crash when it sees this on the unit.
+            self.connection.emit_signal(
+                None,
+                unit.path,
+                PROPERTIES,
+                "PropertiesChanged",
+                GLib.Variant("(sa{sv}as)", (SERVICE, {"Result": GLib.Variant("s", result)}, [])),
+            )
+        else:
+            log("%s ended" % unit.name)
+        self.emit("UnitRemoved", "(so)", (unit.name, unit.path))
+        for registration in unit.registrations:
+            self.connection.unregister_object(registration)
+        # A failed unit's pids are gone too; leave nothing for the next reader to find.
+        try:
+            os.remove(cgroup_root() + unit.cgroup + "/cgroup.procs")
+            os.rmdir(cgroup_root() + unit.cgroup)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    Manager().run()

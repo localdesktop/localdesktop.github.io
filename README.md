@@ -1,132 +1,121 @@
-# Local Desktop
+<p align="center">
+  <a align="center" href="https://androlomiri.sollium.net">
+    <img src="assets/logo.png" alt="AndroLomiri" width="420" />
+  </a>
+</p>
 
-Local Desktop helps you run a desktop Linux environment on your Android device.
+<p align="center">
+  <strong>An app that brings Lomiri to... ANDROID?!</strong>
+  <br>
+  <sub>You wouldn't install Fake Ubuntu Touch on your Android, would you?</sub>
+</p>
+<p align="center">
+  <a href="#disclaimers">Disclaimers</a> •
+  <a href="#what-actually-is-this">What actually is this?</a> •
+  <a href="#but-why-though">But why though?</a> •
+  <a href="#how-do-i-install">How do i install?</a> •
+  <a href="#configuration">Configuration</a> •
+  <a href="#credits">Credits</a>
+</p>
 
-**Note**: It is expected that you already have a usable desktop experience, i.e., a large enough display (tablet or DEX), a physical keyboard, and optionally a mouse/trackpad. **Local Desktop aims to bridge the gap between the two platforms, not trying to "simulate" the desktop experience by introducing inconvenient interactions**.
+---
 
-## How it works
+## Disclaimers
 
-1. An Arch Linux ARM64 filesystem is set up inside the app's internal storage.
-2. Proot mounts the filesystem and provides a chroot-like environment.
-3. A minimal built-in Wayland compositor runs in Android NDK.
-4. An Xfce Wayland session launches inside the chroot and renders back to the Android native activity.
+### 1. This is not actually Ubuntu Touch
 
-![POC](./gh-pages/static/img/proof-of-concept.png)
-_Proof of Concept: A Pixel Tablet running the XFCE desktop environment inside a Proot-based ARM64 Linux. No configuration is required; just install and go._
+If you're on this repo at all, you probably know that [Lomiri](https://lomiri.com) is the shell that goes over top of [Ubuntu Touch](https://ubuntu-touch.io). As funny as it would be running Ubuntu Touch on Android (an OS meant to be independent **from** Android), it's not actually Ubuntu Touch. Ubuntu Touch is different enough to the point where it's not just a simple Ubuntu flavor like on desktop systems (Xubuntu, Kubuntu, Ubuntu Unity, etc).
 
-## Getting Started
+- AndroLomiri does not include Ubuntu Touch's [OpenStore](https://open-store.io).
+- AndroLomiri is not immutable and does not run UT apps normally.
+- AndroLomiri does not include proper AppArmor security sandboxing.
+- AndroLomiri doesn't have nearly the same library of optimized apps.
+- AndroLomiri does not include Libertine, Waydroid (duh), or anything.
 
-### How to build an APK
+This project essentially uses a regular "desktop" Ubuntu or Debian, and loads Lomiri on top of it with a few default settings and a pile of workarounds to make it usable. That is correctly called "Ubuntu Lomiri" (or "Debian Lomiri") and should be referred to as such. This is overall just a silly idea i came up with on a random Thursday afternoon after being impressed with Android Mobile Desktop that i decided to turn into reality.
 
-#### Termux
+### 2. Performance depends on your GPU
 
-You can build the Local Desktop APK directly on your Android device. This is simple because no cross-compilation is needed. However, we only ship prebuilt libs for arm64, so this option only works on ARM64.
+When i started this, there was no hardware acceleration at all, and on a graphics-heavy shell like Lomiri you felt it INSTANTLY. **That is no longer the case on Snapdragon phones**: LocalDesktop (and by extension, AndroLomiri) ships its own Mesa with the Turnip (Vulkan) and Zink (OpenGL) drivers, and it makes all the difference in the world.
 
-For Termux, there are two supported approaches:
+| Your GPU | What you get |
+|---|---|
+| Qualcomm Adreno (Snapdragon) | Hardware acceleration through Turnip + Zink |
+| Anything else (Mali, etc.) | Software rendering. It works, but be patient |
 
-1. **Simple build (no `xbuild`)**
+This is not a Qualcomm sponsorship, they are simply the only major chip company that lets Android apps talk directly to the GPU. This should be possible on Mali, PowerVR and others with some effort, but i do not feel the need to spend my time doing it. Feel free to annoy [MisterTeddy](https://github.com/mister-teddy) though because he is the one who actually developed LocalDesktop **/hj**.
 
-   Install Rust:
+### 3. Not a replacement for porting
 
-   ```
-   pkg i rust
-   ```
+If you read this far, you probably realize that this isn't a replacement for an actual port of Ubuntu Touch to a new device. This is more of a proof of concept and kind of an unfunny tech joke more than anything.
 
-   Then run:
+If you do have some technical knowhow, and own some well-developed devices discontinued on the current version of Halium (Halium 16, as of December 2026), i highly recommend you give [the porting guide](https://docs.ubports.com/en/latest/porting/introduction/index.html) a read. It's a lot scarier than it seems, but it'll be worth it, and if you have some older devices with a lot of reference, it's not THAT hard to get a very well supported port suitable for daily use. Don't be afraid to ask [the porting group](https://t.me/ubports_porting) for help, they WANT to see new ports and will be glad to help if you get stuck.
 
-   ```bash
-   cargo run
-   ```
+## What actually is this?
 
-   This uses the built-in Rust APK builder and writes `localdesktop.apk` in the project root.
+TL;DR: A fork of [Local Desktop](https://localdesktop.github.io), adapted to use [Ubuntu](https://ubuntu.com) or [Debian](https://debian.org) instead of [Arch Linux](https://archlinux.org), and [UBports](https://ubports.com)' [Lomiri](https://lomiri.com) shell instead of [Xfce](https://xfce.org).
 
-2. **`xbuild`-based build**
+[Local Desktop](https://localdesktop.github.io) is a very cool application for Android that loads up a full [Arch Linux](https://archlinux.org) [Xfce](https://en.wikipedia.org/wiki/Xfce) desktop environment on your Android phone in a single tap. One icon and you're instantly on your desktop. This is especially useful for [Mobile Desktop](https://www.youtube.com/watch?v=CwgsGpIwhJo) users, because let's face it, Android on a PC is not very good. I've been following that app since it came out and i figured it was about time i did something with it.
 
-   This matches the desktop cross-build pipeline more closely and is better for repeated APK builds:
+[Lomiri](https://lomiri.com), developed by [UBports](https://ubports.com), is a Linux shell built from scratch to be convergent, aka, it should look good and consistent no matter if you're on the smallest phone, the most average tablet, or the biggest desktop. Its biggest use is in [Ubuntu Touch](https://ubuntu-touch.io), a mobile Linux distro that uses Lomiri as its default and only shell.
 
-   ```bash
-   bash scripts/build-termux.sh
-   ```
+I forked Local Desktop, adapted Ubuntu to work with it, spent far too much time trying to get Lomiri working on it, and spent even more time making it actually usable. All to get a little gag joke i came up with after being impressed with [Termux Desktop](https://github.com/sabamdarif/termux-desktop), another Android Linux script.
 
-   This script installs the required Termux packages, bootstraps the patched `xbuild` toolchain, downloads the Android SDK build-tools, and writes the APK to `target/x/release/android/localdesktop.apk`.
+## But why though?
 
-For the simple `cargo run` flow, you can install the APK with `termux-open localdesktop.apk`, but in some cases you may need to `mv localdesktop.apk ~/storage/downloads` and install it from there. Make sure you have run `termux-setup-storage` before moving it outside Termux.
+Because it's fun and silly ~~(Gosh i really am unfunny am i?)~~.
 
-#### Linux/Mac/Windows
+For real though, this has potential for people who wanna try Ubuntu Touch but don't want to commit to a full install, or more likely don't own a compatible device. It's only really useful for the UI, and is not a replacement for a proper port, but those are valid pain points regardless. And with hardware acceleration on a Snapdragon phone, it turned out to be a surprisingly good experience.
 
-The above option is suitable for quick development on Android. However, if you need to build an AAB (for distribution to Google Play), debug with Visual Studio Code, or compile for unsupported targets (like x64 Android), then you need to cross-build it from your PC.
-Along with Rust, please make sure you have these components installed:
+## How do i install?
 
+You need an **arm64** Android phone or tablet, ~8GB of free space, and a decent internet connection.
+
+1. Disable the Phantom Process Killer ([learn how here](https://github.com/sabamdarif/termux-desktop/blob/main/docs/disable-phantom-process-killing.md)), or Android will happily kill your desktop mid-use.
+2. Go to the [releases page](https://github.com/RaySollium99/AndroLomiri/releases) and download your flavor's APK.
+3. Install it, open it, and wait until installation finishes.
+4. Close and reopen the app, and you'll be dropped on a Lomiri desktop. **Complete!**
+
+Be prepared to wait A WHILE. It takes me about an hour on my **200Mbps average** internet from Brazil with **slow eMMC storage**. Mirrors may be far from your region, so your mileage may vary.
+
+### Which APK?
+
+Each one has its own package name, so you can install more than one side by side.
+
+| Flavor | Base | Get this if |
+|---|---|---|
+| **AndroLomiri** | Ubuntu Resolute (26.04) | You want the main one. Start here |
+| **AndroLomiri Debian** | Debian Trixie (13) | You prefer Debian stable |
+| **AndroLomiri Canary** | Debian Testing | You like new things and breakage |
+
+On some non-Snapdragon devices the Ubuntu flavor can crash apps in the software renderer. If that's you, try the Debian one.
+
+## Configuration
+
+Most things can be changed from the **Lomiri Tweak Tool** in your app drawer. The rest lives in `/etc/androlomiri/androlomiri.toml` inside the guest:
+
+```toml
+[session]
+sound = true      # forward audio to Android
+gpu = true        # Turnip + Zink on supported Snapdragon phones
+mode = "auto"     # auto, phone, tablet or desktop
+grid_unit = 0     # UI size in pixels per grid unit, 0 = from your screen density
 ```
-brew install llvm lld gradle@8
-```
 
-Then install our local version of xbuild:
+Restart the app to apply. Prefix a key with `try_` (e.g. `try_grid_unit = 30`) to apply it for one launch only, in case you break something.
 
-```bash
-cargo install --path patches/xbuild/xbuild --force
-x build --release --platform android --arch arm64 --format apk
-```
+Not sure your GPU is actually being used? Run [`scripts/check-turnip.sh`](scripts/check-turnip.sh) in the Terminal app. It changes nothing and tells you.
 
-Alternatively, trigger the default build task by pressing `Ctrl+Shift+B`.
+## Credits
 
-You can find the output APK in:
+- [Local Desktop](https://github.com/localdesktop/localdesktop.github.io) by [MisterTeddy](https://github.com/mister-teddy), which does all the heavy lifting. Go give it a star.
+- [Lomiri](https://lomiri.com) and the [UBports Team](https://ubports.com).
+- [Mesa](https://mesa3d.org), [PRoot](https://proot-me.github.io) and [Smithay](https://github.com/Smithay/smithay).
 
-```bash
-open target/x/release/android/gradle/app/build/outputs/apk/debug/app-debug.apk
-```
+Licensed under [GPL-3.0](LICENSE).
 
-#### Docker
+---
 
-If you have issues setting up your local development environment as detailed above, you can make use of the included Dockerfile to build an APK on a single command. This will take a long time so it's not recommended if you can make use of any of the other methods
+A project brought to you by the autism of [RaySollium99](https://raysollium99.com).
 
-```bash
-make build-docker
-```
-
-You can find the output APK in:
-
-```bash
-open target/x/release/android/localdesktop.apk
-```
-
-### How to develop
-
-#### Termux
-
-We recommend the following setup, but feel free to use your own favorite tools for development:
-
-```
-pkg install helix helix-grammars rust-analyzer
-```
-
-A wonderful thing about developing directly on Android is that an agent like [Codex on Termux](https://github.com/DioNanos/codex-termux) can **test the code for you** by running unit tests, reading the output, understanding what went wrong, and trying again. In my experience, this is not possible when cross-developing on other operating systems, so you have to run the tests yourself.
-
-![Developing on Android](./gh-pages/static/img/dev-from-android.webp)
-
-
-#### Linux/Mac/Windows
-
-Recommended setup:
-
-- **IDE**: Visual Studio Code
-
-- **Extensions**:
-
-  - [Rust Analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
-  - Local Desktop Dev, the project's own extension in [`vscode-extension/`](./vscode-extension)
-  - [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) 1.11.4 or newer
-
-- **Instructions**:
-
-  1. Open Visual Studio Code.
-  2. Press <kbd>F5</kbd> (the `Local Desktop: Debug on Android` configuration). This will:
-     - Build the Rust code into an APK.
-     - Install the APK on the selected device (USB or Wi‑Fi), and launch the app with LLDB attached.
-     - Mirror the app's stdout/stderr into the Debug Console.
-
-![It is easy to debug](./gh-pages/static/img/debugable.webp)
-
-> **Tip**: You can debug the app on either a physical device or a virtual device.
-
-For more instructions on how to work on this project, please visit the [Developer Manual](https://localdesktop.github.io/docs/developer/how-it-works).
+(ɔ) [The Sollium Network](https://sollium.net) // 2026

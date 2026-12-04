@@ -486,6 +486,8 @@ pub struct BuildEnv {
     build_dir: PathBuf,
     cache_dir: PathBuf,
     icon: Option<PathBuf>,
+    icon_background: Option<String>,
+    icon_monochrome: Option<PathBuf>,
     cargo: Cargo,
     config: Config,
     verbose: bool,
@@ -507,10 +509,18 @@ impl BuildEnv {
         let icon = config
             .icon(build_target.platform())
             .map(|icon| cargo.package_root().join(icon));
+        let icon_background = config
+            .icon_background(build_target.platform())
+            .map(str::to_string);
+        let icon_monochrome = config
+            .icon_monochrome(build_target.platform())
+            .map(|icon| cargo.package_root().join(icon));
         Ok(Self {
             name: package.name.clone(),
             build_target,
             icon,
+            icon_background,
+            icon_monochrome,
             cargo,
             config,
             build_dir,

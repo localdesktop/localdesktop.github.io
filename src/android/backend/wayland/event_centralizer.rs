@@ -5,7 +5,7 @@ use crate::android::backend::wayland::{
         WinitTouchMovedEvent, WinitTouchStartedEvent,
     },
     keymap::physicalkey_to_scancode,
-    TouchMode, WaylandBackend,
+    TouchMode, WaylandBackend, NATIVE_TOUCH,
 };
 use crate::android::utils::ndk;
 use smithay::backend::input::InputEvent;
@@ -143,6 +143,16 @@ pub fn centralize(event: WindowEvent, backend: &mut WaylandBackend) -> Centraliz
             ..
         }) => {
             backend.touch_points.insert(id, location);
+            if NATIVE_TOUCH {
+                return CentralizedEvent::Input(InputEvent::TouchDown {
+                    event: WinitTouchStartedEvent {
+                        time,
+                        global_position: location,
+                        position: relative_position(backend, location),
+                        id,
+                    },
+                });
+            }
             backend.scroll_centroid = Some(centroid(&backend.touch_points));
 
             if backend.touch_points.len() >= 2 {
@@ -170,6 +180,16 @@ pub fn centralize(event: WindowEvent, backend: &mut WaylandBackend) -> Centraliz
             ..
         }) => {
             backend.touch_points.insert(id, location);
+            if NATIVE_TOUCH {
+                return CentralizedEvent::Input(InputEvent::TouchMotion {
+                    event: WinitTouchMovedEvent {
+                        time,
+                        position: relative_position(backend, location),
+                        global_position: location,
+                        id,
+                    },
+                });
+            }
 
             if backend.touch_mode == TouchMode::Undecided && travelled_past_slop(backend, location)
             {
@@ -227,6 +247,17 @@ pub fn centralize(event: WindowEvent, backend: &mut WaylandBackend) -> Centraliz
             ..
         }) => {
             backend.touch_points.remove(&id);
+            if NATIVE_TOUCH {
+                return CentralizedEvent::Input(InputEvent::TouchUp {
+                    event: WinitTouchEndedEvent {
+                        time,
+                        id,
+                        mode: TouchMode::Undecided,
+                        x: location.x,
+                        y: location.y,
+                    },
+                });
+            }
             if !backend.touch_points.is_empty() {
                 // Don't forward a stray TouchUp while other fingers are still down; re-anchor
                 // the centroid so the remaining fingers don't jump the scroll.
@@ -252,6 +283,11 @@ pub fn centralize(event: WindowEvent, backend: &mut WaylandBackend) -> Centraliz
             ..
         }) => {
             backend.touch_points.remove(&id);
+            if NATIVE_TOUCH {
+                return CentralizedEvent::Input(InputEvent::TouchCancel {
+                    event: WinitTouchCancelledEvent { time, id },
+                });
+            }
             if !backend.touch_points.is_empty() {
                 backend.scroll_centroid = Some(centroid(&backend.touch_points));
                 return CentralizedEvent::Unsupported;

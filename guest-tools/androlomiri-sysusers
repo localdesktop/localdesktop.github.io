@@ -1,0 +1,121 @@
+#!/usr/bin/python3
+"""Stand-in for systemd-sysusers, which fails under proot ("Failed to read 'x.conf'").
+
+Reads sysusers.d snippets and creates the users and groups they ask for with groupadd and useradd.
+Handles the line types packages actually use: g, u, m. Anything else is ignored.
+
+    androlomiri-sysusers [--root=DIR] [file.conf ...]    (no files: every snippet)
+"""
+
+import glob
+import os
+import shlex
+import subprocess
+import sys
+
+DIRS = ["/etc/sysusers.d", "/run/sysusers.d", "/usr/lib/sysusers.d", "/lib/sysusers.d"]
+
+
+def snippets(root, names):
+    """Paths of the snippets to apply. A name is looked up in DIRS; the first directory wins."""
+    found = {}
+    for directory in DIRS:
+        for path in sorted(glob.glob(os.path.join(root, directory.lstrip("/"), "*.conf"))):
+            found.setdefault(os.path.basename(path), path)
+    if not names:
+        return [found[name] for name in sorted(found)]
+    paths = []
+    for name in names:
+        if "/" in name:
+            paths.append(name)
+        elif name in found:
+            paths.append(found[name])
+        else:
+            print("androlomiri-sysusers: no snippet named %s" % name, file=sys.stderr)
+    return paths
+
+
+def parse(line):
+    """The fields of one snippet line, or None for comments, blanks and unsupported types."""
+    line = line.strip()
+    if not line or line.startswith("#"):
+        return None
+    try:
+        fields = shlex.split(line)
+    except ValueError:
+        return None
+    if len(fields) < 2 or fields[0][0] not in "gum":
+        return None
+    return fields
+
+
+def numeric(field):
+    """An explicit id, or None for `-`, a path, or a `uid:gid` pair's missing half."""
+    return field if field.isdigit() else None
+
+
+def run(command, root):
+    if root:
+        command = [command[0], "--root", root] + command[1:]
+    return subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def exists(kind, name, root):
+    command = ["getent", kind, name]
+    if root:
+        command = ["chroot", root] + command
+    return subprocess.run(command, stdout=subprocess.DEVNULL).returncode == 0
+
+
+def apply(fields, root):
+    kind, name = fields[0][0], fields[1]
+    ident = fields[2] if len(fields) > 2 else "-"
+    if kind == "g":
+        if not exists("group", name, root):
+            gid = numeric(ident)
+            run(["groupadd", "--system"] + (["--gid", gid] if gid else []) + [name], root)
+    elif kind == "u":
+        uid, _, gid = ident.partition(":")
+        if not exists("group", name, root) and not gid:
+            group = ["groupadd", "--system"] + (["--gid", uid] if numeric(uid) else []) + [name]
+            run(group, root)
+        if not exists("passwd", name, root):
+            command = ["useradd", "--system", "--no-create-home"]
+            if numeric(uid):
+                command += ["--uid", uid]
+            command += ["--gid", gid if gid and not numeric(gid) else name] if not numeric(gid) else ["--gid", gid]
+            if len(fields) > 3 and fields[3] != "-":
+                command += ["--comment", fields[3]]
+            command += ["--home-dir", fields[4] if len(fields) > 4 and fields[4] != "-" else "/"]
+            command += ["--shell", fields[5] if len(fields) > 5 and fields[5] != "-" else "/usr/sbin/nologin"]
+            run(command + [name], root)
+    elif kind == "m" and len(fields) > 2:
+        if exists("passwd", name, root) and exists("group", fields[2], root):
+            run(["usermod", "--append", "--groups", fields[2], name], root)
+
+
+def main(argv):
+    root = ""
+    names = []
+    for arg in argv[1:]:
+        if arg.startswith("--root="):
+            root = arg.split("=", 1)[1]
+        elif not arg.startswith("-"):
+            names.append(arg)
+    # Groups first, so a user's primary group exists, and memberships last.
+    entries = []
+    for path in snippets(root, names):
+        try:
+            with open(path) as snippet:
+                entries += [f for f in map(parse, snippet) if f]
+        except OSError as error:
+            print("androlomiri-sysusers: %s" % error, file=sys.stderr)
+    for kind in "gum":
+        for fields in entries:
+            if fields[0][0] == kind:
+                apply(fields, root)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

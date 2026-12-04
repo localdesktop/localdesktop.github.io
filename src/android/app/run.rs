@@ -27,6 +27,13 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
+/// The panel size in millimetres, which clients use to work out the DPI. Reporting the pixel
+/// count here instead makes a phone look like a 25 dpi display.
+fn physical_size_mm(size: (i32, i32), density_dpi: i32) -> smithay::utils::Size<i32, smithay::utils::Raw> {
+    let mm = |px: i32| (px as f64 * 25.4 / density_dpi.max(1) as f64).round() as i32;
+    (mm(size.0), mm(size.1)).into()
+}
+
 fn configure_output(backend: &mut crate::android::backend::wayland::WaylandBackend) {
     let Some(winit) = backend.graphic_renderer.as_ref() else {
         return;
@@ -39,6 +46,7 @@ fn configure_output(backend: &mut crate::android::backend::wayland::WaylandBacke
     let guest_scale_factor = ndk::scale_factor(&backend.android_app);
     backend.guest_scale_factor = guest_scale_factor;
     backend.refresh_millihz = ndk::refresh_rate_millihz(&backend.android_app);
+    let guest_scale = guest_scale_factor.round().max(1.0) as i32;
     backend.compositor.state.size = size.into();
 
     let output = backend
@@ -48,7 +56,7 @@ fn configure_output(backend: &mut crate::android::backend::wayland::WaylandBacke
             Output::new(
                 "Local Desktop Wayland Compositor".into(),
                 PhysicalProperties {
-                    size: size.into(),
+                    size: physical_size_mm(size, ndk::density_dpi(&backend.android_app)),
                     subpixel: Subpixel::HorizontalRgb,
                     make: "Local Desktop".into(),
                     model: config::VERSION.into(),
@@ -72,7 +80,6 @@ fn configure_output(backend: &mut crate::android::backend::wayland::WaylandBacke
         Some((0, 0).into()),
     );
 
-    let guest_scale = guest_scale_factor.round().max(1.0) as i32;
     write_guest_output_state(window_size.w, window_size.h, guest_scale);
 
     for surface in backend.compositor.state.xdg_shell_state.toplevel_surfaces() {

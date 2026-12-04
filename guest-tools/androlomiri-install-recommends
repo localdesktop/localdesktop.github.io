@@ -1,0 +1,100 @@
+#!/usr/bin/python3
+"""Install the recommended packages that apt will not fetch on its own.
+
+`apt-get install foo` installs foo's recommends only when foo itself is being installed. Packages
+that were already there (the rootfs's own, or the ones from an earlier AndroLomiri) never get theirs,
+so turning recommends on cannot reach them. This installs every missing recommend of everything that
+is installed, and writes a marker so the installer knows it has run.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+MARKER = "/var/lib/androlomiri/recommends-installed"
+MAX_PASSES = 4  # each pass can bring in packages that have recommends of their own
+
+
+def parse_status(listing):
+    """(installed names, {name: Recommends field}) from `dpkg-query -W -f '${Package}\\t${db:Status-Abbrev}\\t${Recommends}\\n'`."""
+    installed, recommends = set(), {}
+    for line in listing.splitlines():
+        fields = line.split("\t")
+        if len(fields) < 2 or not fields[1].strip().startswith(("ii", "hi")):
+            continue
+        name = fields[0].split(":")[0]
+        installed.add(name)
+        if len(fields) > 2 and fields[2]:
+            recommends[name] = fields[2]
+    return installed, recommends
+
+
+def missing_recommends(installed, recommends, available):
+    """Names to install: for each recommended clause nothing satisfies, its first available choice."""
+    wanted = set()
+    for field in recommends.values():
+        for clause in field.split(","):
+            choices = [re.split(r"[ (:]", choice.strip())[0] for choice in clause.split("|")]
+            choices = [c for c in choices if c]
+            if not choices or any(c in installed for c in choices):
+                continue
+            first = next((c for c in choices if c in available), None)
+            if first:
+                wanted.add(first)
+    return sorted(wanted)
+
+
+def removals(packages):
+    """Installed packages that installing `packages` would remove, found with a dry run (`-s`)."""
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    command = ["apt-get", "-s", "-y", "install", "--install-recommends", *packages]
+    result = subprocess.run(command, env=env, capture_output=True, text=True)
+    return sorted(line.split()[1] for line in result.stdout.splitlines() if line.startswith("Remv "))
+
+
+def apt_install(packages):
+    """Installs `packages`, unless that would remove anything already installed.
+
+    A recommend is never worth that. On Ubuntu the old `indicator-*` packages (recommended by some
+    packages) conflict with `lomiri`'s `ayatana-indicator-*`, and `pulseaudio` with `pipewire-alsa`.
+    Installing one side removes the other, the next pass sees what was removed as missing and puts
+    it back, and the two undo each other for as long as the loop runs.
+    """
+    removed = removals(packages)
+    if removed:
+        print("Not installing %s: it would remove %s" % (" ".join(packages), " ".join(removed)), flush=True)
+        return False
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    command = ["stdbuf", "-oL", "apt-get", "-y", "install", "--install-recommends", *packages]
+    return subprocess.run(command, env=env).returncode == 0
+
+
+def main():
+    failed = []
+    for _ in range(MAX_PASSES):
+        listing = subprocess.run(
+            ["dpkg-query", "-W", "-f", "${Package}\t${db:Status-Abbrev}\t${Recommends}\n"],
+            capture_output=True, text=True,
+        ).stdout
+        installed, recommends = parse_status(listing)
+        available = set(subprocess.run(["apt-cache", "pkgnames"], capture_output=True, text=True).stdout.split())
+        todo = [p for p in missing_recommends(installed, recommends, available) if p not in failed]
+        if not todo:
+            break
+        print("Installing %d recommended packages..." % len(todo), flush=True)
+        if apt_install(todo):
+            continue
+        # One package that cannot be installed (a conflict, say) must not sink the rest.
+        for package in todo:
+            if not apt_install([package]):
+                print("Skipping %s, it could not be installed" % package, flush=True)
+                failed.append(package)
+    os.makedirs(os.path.dirname(MARKER), exist_ok=True)
+    with open(MARKER, "w") as marker:
+        marker.write("skipped: %s\n" % " ".join(failed) if failed else "ok\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
