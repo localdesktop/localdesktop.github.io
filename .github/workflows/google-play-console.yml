@@ -56,11 +56,11 @@ jobs:
           workload_identity_provider: projects/516615700957/locations/global/workloadIdentityPools/github/providers/github
           service_account: local-desktop-ci-cd@local-desktop.iam.gserviceaccount.com
 
-      - name: Upload to Google Play (closed track)
+      - name: Upload to Google Play (production track)
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
           packageName: io.github.localdesktop
           releaseFiles: target/*.aab
-          track: alpha
+          track: production
           status: draft
