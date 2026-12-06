@@ -27,6 +27,10 @@ pub enum AppUserEvent {
     KeyboardRequested,
     /// The Android keyboard on the phone's screen came up, changed height or went away.
     KeyboardInset,
+    /// Force a compositor redraw (e.g., to push a keyframe into the wireless video encoder).
+    WirelessRedraw,
+    /// The guest requested the Wireless Display pairing UI (via `/tmp/localdesktop-wireless`).
+    WirelessDialogRequested,
 }
 
 #[derive(Clone, Copy, Debug)]

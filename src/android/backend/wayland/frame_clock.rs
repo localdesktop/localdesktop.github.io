@@ -75,8 +75,16 @@ impl FrameClock {
         }
     }
 
+    /// Update the fallback timer period when switching display refresh rates.
+    pub fn set_refresh_millihz(&mut self, refresh_millihz: i32) {
+        self.period = Duration::from_secs_f64(1000.0 / refresh_millihz.max(1000) as f64);
+    }
+
     /// Ask for one `AppUserEvent::Vsync` at the next display refresh.
-    pub fn request(&mut self) {
+    ///
+    /// When `prefer_timer` is true (e.g., streaming wirelessly while the Android activity is in the
+    /// background, where `AChoreographer` may pause), pace directly with the refresh timer instead.
+    pub fn request(&mut self, prefer_timer: bool) {
         let now = Instant::now();
         if self
             .requested_at
@@ -85,6 +93,10 @@ impl FrameClock {
             return;
         }
         self.requested_at = Some(now);
+        if prefer_timer {
+            self.deadline = Some(now + self.period);
+            return;
+        }
         match &self.choreographer {
             Some(choreographer) => unsafe {
                 (choreographer.post)(choreographer.instance, on_frame, std::ptr::null_mut());

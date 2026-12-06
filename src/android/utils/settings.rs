@@ -28,6 +28,14 @@ pub fn load(env: &mut JNIEnv, activity: &JObject) -> LocalConfig {
         put_string(env, &editor, "install", &defaults.command.install)?;
         put_string(env, &editor, "launch", &defaults.command.launch)?;
         put_boolean(env, &editor, "android_keyboard", defaults.android_keyboard)?;
+        put_boolean(env, &editor, "wireless_display", defaults.wireless.enabled)?;
+        put_boolean(env, &editor, "wireless_audio", defaults.wireless.audio)?;
+        put_string(
+            env,
+            &editor,
+            "wireless_port",
+            &defaults.wireless.port.to_string(),
+        )?;
         env.call_method(&editor, "apply", "()V", &[])?;
 
         let settings = preferences(env, activity, PREFERENCES)?;
@@ -46,6 +54,17 @@ pub fn load(env: &mut JNIEnv, activity: &JObject) -> LocalConfig {
         }
         config.android_keyboard =
             get_boolean(env, &settings, "android_keyboard", config.android_keyboard)?;
+        config.wireless.enabled =
+            get_boolean(env, &settings, "wireless_display", config.wireless.enabled)?;
+        config.wireless.audio =
+            get_boolean(env, &settings, "wireless_audio", config.wireless.audio)?;
+        if let Some(port_str) = get_string(env, &settings, "wireless_port")? {
+            if let Ok(port) = port_str.trim().parse::<u16>() {
+                if port >= 1024 {
+                    config.wireless.port = port;
+                }
+            }
+        }
         Ok(config)
     })();
     result.unwrap_or_else(|error| {

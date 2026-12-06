@@ -31,6 +31,7 @@ public final class ExternalDisplay {
     private static DisplayManager displayManager;
     private static DesktopPresentation presentation;
     private static TrackpadControls controls;
+    private static boolean wirelessActive;
 
     private static final DisplayManager.DisplayListener LISTENER = new DisplayManager.DisplayListener() {
         @Override
@@ -59,8 +60,8 @@ public final class ExternalDisplay {
                     displayManager.registerDisplayListener(LISTENER, new Handler(Looper.getMainLooper()));
                 }
                 update();
-                if (presentation != null && controls == null) {
-                    controls = new TrackpadControls(activity);
+                if ((presentation != null || wirelessActive) && controls == null) {
+                    controls = new TrackpadControls(activity, presentation == null && wirelessActive);
                     controls.show();
                 }
             }
@@ -92,6 +93,44 @@ public final class ExternalDisplay {
                     controls.showKeyboard();
                 } else {
                     PhoneKeyboard.show(activity);
+                }
+            }
+        });
+    }
+
+    /** Show or hide the phone's trackpad controls when Wireless Display starts or stops streaming. */
+    static void setWirelessActive(final Activity act, final boolean active) {
+        final Activity target = act != null ? act : activity;
+        if (target == null) {
+            wirelessActive = active;
+            return;
+        }
+        target.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                wirelessActive = active;
+                if (presentation != null) {
+                    return;
+                }
+                if (active) {
+                    PhoneKeyboard.hide();
+                    if (controls != null) {
+                        controls.dismiss();
+                        controls = null;
+                    }
+                    if (!target.isFinishing()) {
+                        controls = new TrackpadControls(target, true);
+                        controls.show();
+                        Toast.makeText(target,
+                                "The desktop is on the wireless display. Use this screen as a trackpad.",
+                                Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    if (controls != null) {
+                        controls.dismiss();
+                        controls = null;
+                    }
+                    target.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 }
             }
         });
@@ -131,7 +170,7 @@ public final class ExternalDisplay {
             return;
         }
         PhoneKeyboard.hide();
-        controls = new TrackpadControls(activity);
+        controls = new TrackpadControls(activity, false);
         controls.show();
         Toast.makeText(activity, "The desktop is on the external display. Use this screen as a trackpad.",
                 Toast.LENGTH_LONG).show();
@@ -149,6 +188,10 @@ public final class ExternalDisplay {
         if (presentation != null) {
             presentation.dismiss();
             presentation = null;
+        }
+        if (wirelessActive && activity != null && !activity.isFinishing()) {
+            controls = new TrackpadControls(activity, true);
+            controls.show();
         }
     }
 
