@@ -168,7 +168,11 @@ impl ArchProcess {
             .arg("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games:/system/bin:/system/xbin")
             .arg("TMPDIR=/tmp")
             .arg(format!("USER={}", user))
-            .arg(format!("LOGNAME={}", user));
+            .arg(format!("LOGNAME={}", user))
+            // Android SELinux blocks open("/proc/self/fd/N", O_RDONLY) on memfd, so Firefox's
+            // parent falls back to /dev/shm while content processes skip that probe and check
+            // memfd seals (F_GET_SEALS), crashing every tab since Mozilla Bug 2045119.
+            .arg("MOZ_SHM_NO_SEALS=1");
 
         // user shell
         if user == "root" {
