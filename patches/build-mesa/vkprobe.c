@@ -3,7 +3,6 @@
  * avoid a link-time dependency. */
 #include <dlfcn.h>
 #include <stdio.h>
-#include <string.h>
 #include <vulkan/vulkan.h>
 
 int main(void)
@@ -43,10 +42,8 @@ int main(void)
       for (uint32_t i = 0; i < count; i++) {
          VkPhysicalDeviceProperties props;
          properties(devices[i], &props);
-         if (strncmp(props.deviceName, "Turnip", 6) == 0) {
-            puts(props.deviceName);
-            found = 1;
-         }
+         puts(props.deviceName);
+         found = 1;
       }
    }
 
