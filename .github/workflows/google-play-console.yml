@@ -64,3 +64,4 @@ jobs:
           releaseFiles: target/*.aab
           track: production
           status: draft
+          changesNotSentForReview: true
