@@ -429,7 +429,6 @@ fn setup_guest_mesa(options: &SetupOptions) -> StageOutput {
     // KGSL is Qualcomm's GPU device and the only one Android lets apps open.
     if fs::OpenOptions::new()
         .read(true)
-        .write(true)
         .open("/dev/kgsl-3d0")
         .is_err()
     {
