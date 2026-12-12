@@ -35,6 +35,8 @@ So, following [@ZhymabekRoman's solution](https://github.com/termux/proot/issues
 
 They are applied with [Firefox AutoConfig](https://support.mozilla.org/en-US/kb/customizing-firefox-using-autoconfig), through `/usr/lib/firefox/localdesktop.cfg`. Local Desktop writes that file again each time it starts, so the settings survive Firefox updates. Local Desktop also hides the "content sandbox disabled" warning, since there's nothing you can do about it.
 
+Local Desktop also sets `MOZ_SHM_NO_SEALS=1` in the Linux environment. Android blocks reopening anonymous memory (`memfd`) read-only through `/proc/self/fd`, so Firefox's main process falls back to `/dev/shm`, while its content processes still expect `memfd` seals and crash every tab unless seal checks are disabled.
+
 These are defaults, not locked settings, so you can change any of them in `about:config`, though tabs may crash if you do.
 
 ## What this means for security
