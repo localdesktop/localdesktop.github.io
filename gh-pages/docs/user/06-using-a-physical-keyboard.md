@@ -19,7 +19,9 @@ The first time you use Local Desktop with a physical keyboard connected, it asks
 
 > **Use Alt+Tab on the desktop?**
 >
-> Android keeps Alt+Tab and the Meta key for itself. The Local Desktop keyboard service passes them to the desktop.
+> Android keeps Alt+Tab and the Meta key for itself. Local Desktop can pass them to the Linux desktop with Android's accessibility service.
+>
+> When it is on, Local Desktop receives the keys you press on a physical keyboard and uses them only while the desktop is on screen. It does not read the screen or other apps, and it does not store or send your keystrokes anywhere. You can turn it off at any time in Android's accessibility settings.
 
 Tap **Turn on**, and Android's Accessibility settings open. Then follow the steps below from step 2.
 

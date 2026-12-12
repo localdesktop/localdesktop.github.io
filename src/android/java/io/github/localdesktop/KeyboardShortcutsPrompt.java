@@ -40,8 +40,12 @@ public final class KeyboardShortcutsPrompt {
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Use Alt+Tab on the desktop?")
             .setMessage(
-                "Android keeps Alt+Tab and the Meta key for itself. The " + app
-                    + " keyboard service passes them to the desktop.\n\n"
+                "Android keeps Alt+Tab and the Meta key for itself. " + app
+                    + " can pass them to the Linux desktop with Android's accessibility service.\n\n"
+                    + "When it is on, " + app + " receives the keys you press on a physical keyboard and uses them "
+                    + "only while the desktop is on screen. It does not read the screen or other apps, and it does "
+                    + "not store or send your keystrokes anywhere. You can turn it off at any time in Android's "
+                    + "accessibility settings.\n\n"
                     + "In the settings that open:\n"
                     + "1. Tap Downloaded apps (or Installed apps)\n"
                     + "2. Tap " + app + " and switch it on\n"
