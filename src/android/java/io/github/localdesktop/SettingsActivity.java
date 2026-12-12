@@ -31,9 +31,11 @@ import android.widget.Toast;
 public final class SettingsActivity extends Activity {
     static final String PREFERENCES = "settings";
     static final String DEFAULTS = "defaults";
-    private static final String[] TEXTS = {"username", "check", "install", "launch"};
+    private static final String[] TEXTS = {"username", "check", "install", "launch", "wireless_port"};
 
     private Switch androidKeyboard;
+    private Switch wirelessDisplay;
+    private Switch wirelessAudio;
     private final EditText[] texts = new EditText[TEXTS.length];
 
     @Override
@@ -62,6 +64,25 @@ public final class SettingsActivity extends Activity {
         texts[0] = field(list, "User", false);
         note(list, "Log in as this user. It has to exist in Linux first.");
 
+        heading(list, "Wireless display");
+        wirelessDisplay = new Switch(this);
+        wirelessDisplay.setText("Wireless display server");
+        wirelessDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        wirelessDisplay.setPadding(0, dp(12), 0, 0);
+        list.addView(wirelessDisplay);
+        note(list, "Stream the Linux desktop to any web browser on Wi-Fi or your phone's hotspot with independent resolution, QR/PIN pairing, and background playback. You can also toggle this from the Wireless Display Quick Settings tile.");
+
+        wirelessAudio = new Switch(this);
+        wirelessAudio.setText("Stream desktop audio");
+        wirelessAudio.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        wirelessAudio.setPadding(0, dp(12), 0, 0);
+        list.addView(wirelessAudio);
+        note(list, "Forward PipeWire audio to the browser over WebRTC Opus (Android 11+). Turn down phone media volume to play audio only on the remote display.");
+
+        texts[4] = field(list, "Port", false);
+        texts[4].setInputType(InputType.TYPE_CLASS_NUMBER);
+        note(list, "Local HTTP server port (1024–65535). Default: 8080.");
+
         heading(list, "Commands");
         note(list, "How Local Desktop checks for, installs and starts the desktop environment.");
         texts[1] = field(list, "Check", true);
@@ -74,9 +95,13 @@ public final class SettingsActivity extends Activity {
             @Override
             public void onClick(View view) {
                 getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-                        .remove("android_keyboard").remove(TEXTS[0]).remove(TEXTS[1])
-                        .remove(TEXTS[2]).remove(TEXTS[3]).commit();
+                        .remove("android_keyboard")
+                        .remove("wireless_display")
+                        .remove("wireless_audio")
+                        .remove(TEXTS[0]).remove(TEXTS[1])
+                        .remove(TEXTS[2]).remove(TEXTS[3]).remove(TEXTS[4]).commit();
                 load();
+                notifyWirelessChanged();
             }
         });
         Button restart = new Button(this);
@@ -128,6 +153,10 @@ public final class SettingsActivity extends Activity {
         SharedPreferences defaults = getSharedPreferences(DEFAULTS, MODE_PRIVATE);
         androidKeyboard.setChecked(preferences.getBoolean("android_keyboard",
                 defaults.getBoolean("android_keyboard", true)));
+        wirelessDisplay.setChecked(preferences.getBoolean("wireless_display",
+                defaults.getBoolean("wireless_display", false)));
+        wirelessAudio.setChecked(preferences.getBoolean("wireless_audio",
+                defaults.getBoolean("wireless_audio", true)));
         for (int i = 0; i < TEXTS.length; i++) {
             texts[i].setText(preferences.getString(TEXTS[i], defaults.getString(TEXTS[i], "")));
         }
@@ -145,6 +174,16 @@ public final class SettingsActivity extends Activity {
         } else {
             editor.putBoolean("android_keyboard", androidKeyboard.isChecked());
         }
+        if (wirelessDisplay.isChecked() == defaults.getBoolean("wireless_display", false)) {
+            editor.remove("wireless_display");
+        } else {
+            editor.putBoolean("wireless_display", wirelessDisplay.isChecked());
+        }
+        if (wirelessAudio.isChecked() == defaults.getBoolean("wireless_audio", true)) {
+            editor.remove("wireless_audio");
+        } else {
+            editor.putBoolean("wireless_audio", wirelessAudio.isChecked());
+        }
         for (int i = 0; i < TEXTS.length; i++) {
             String value = texts[i].getText().toString().trim();
             if (value.isEmpty() || value.equals(defaults.getString(TEXTS[i], null))) {
@@ -155,6 +194,13 @@ public final class SettingsActivity extends Activity {
         }
         // Written before the desktop restarts and reads them.
         editor.commit();
+        notifyWirelessChanged();
+    }
+
+    private void notifyWirelessChanged() {
+        Intent intent = new Intent(WirelessDisplay.ACTION_SETTINGS_CHANGED);
+        intent.setPackage(getPackageName());
+        sendBroadcast(intent);
     }
 
     /** Ends the desktop's process, which takes its Linux processes with it, and starts it again. */

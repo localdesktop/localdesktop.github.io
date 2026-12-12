@@ -1,5 +1,6 @@
 pub mod core {
     pub mod config;
+    pub mod wireless;
 }
 
 #[cfg(target_os = "android")]
@@ -7,6 +8,8 @@ pub mod android {
     pub mod accessibility;
     pub mod clipboard;
     pub mod external_display;
+    pub mod wireless_audio;
+    pub mod wireless_display;
 
     pub mod main;
     pub mod app {

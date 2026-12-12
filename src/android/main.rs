@@ -8,6 +8,7 @@ use crate::{
             fullscreen_immersive::{enable_fullscreen_immersive_mode, keep_screen_on},
             ndk::run_in_jvm,
         },
+        wireless_display,
     },
     core::config,
 };
@@ -70,6 +71,7 @@ fn android_main(android_app: AndroidApp) {
         .expect("Failed to create event loop");
     register_event_loop_proxy(event_loop.create_proxy());
     external_display::register_event_loop_proxy(event_loop.create_proxy());
+    wireless_display::register_event_loop_proxy(event_loop.create_proxy());
 
     // ControlFlow::Poll continuously runs the event loop, even if the OS hasn't
     // dispatched any events. This is ideal for games and similar applications.

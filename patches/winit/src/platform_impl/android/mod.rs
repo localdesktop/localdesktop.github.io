@@ -656,11 +656,12 @@ impl<T: 'static> EventLoop<T> {
 
         self.pending_redraw |= self.redraw_flag.get_and_reset();
 
-        timeout =
-            if self.running && (self.pending_redraw || self.user_events_receiver.has_incoming()) {
-                // If we already have work to do then we don't want to block on the next poll
-                Some(Duration::ZERO)
-            } else {
+        timeout = if (self.running && self.pending_redraw)
+            || self.user_events_receiver.has_incoming()
+        {
+            // If we already have work to do then we don't want to block on the next poll
+            Some(Duration::ZERO)
+        } else {
                 let control_flow_timeout = match self.control_flow() {
                     ControlFlow::Wait => None,
                     ControlFlow::Poll => Some(Duration::ZERO),
@@ -683,12 +684,11 @@ impl<T: 'static> EventLoop<T> {
                     // re-checking for pending events (assuming they cover all
                     // valid reasons for a wake up).
                     //
-                    // For now, user_events and redraw_requests are the only reasons to expect
-                    // a wake up here so we can ignore the wake up if there are no events/requests.
-                    // We also ignore wake ups while suspended.
+                    // Allow user events to wake the loop even while suspended (e.g., rendering to
+                    // an external or wireless display while the phone activity is in the background).
                     self.pending_redraw |= self.redraw_flag.get_and_reset();
-                    if !self.running
-                        || (!self.pending_redraw && !self.user_events_receiver.has_incoming())
+                    if !(self.running && self.pending_redraw)
+                        && !self.user_events_receiver.has_incoming()
                     {
                         return;
                     }

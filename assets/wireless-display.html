@@ -1,0 +1,1137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Local Desktop — Wireless Display</title>
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --surface: #161a22;
+      --surface-2: #1f2530;
+      --border: #2c3444;
+      --text: #eef2f8;
+      --muted: #9aa6bc;
+      --accent: #4c8dff;
+      --accent-hover: #679eff;
+      --danger: #e55353;
+      --ok: #38c976;
+      --warn: #f0b429;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Pairing screen */
+    #pair-view {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at 50% 0%, #182236 0%, var(--bg) 65%);
+      overflow-y: auto;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .brand-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .subtitle {
+      margin: 0 0 22px 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .pin-input {
+      width: 100%;
+      font-size: 28px;
+      letter-spacing: 0.35em;
+      text-align: center;
+      padding: 14px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      outline: none;
+      margin-bottom: 16px;
+    }
+    .pin-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(76, 141, 255, 0.25);
+    }
+    .row {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    select, button {
+      font: inherit;
+      color: var(--text);
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      padding: 10px 14px;
+      cursor: pointer;
+    }
+    select {
+      width: 100%;
+    }
+    select:focus, button:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 14px 0 20px;
+      font-size: 14px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .check-row input {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+    }
+    .btn-primary {
+      width: 100%;
+      padding: 13px 16px;
+      font-size: 16px;
+      font-weight: 600;
+      background: var(--accent);
+      border-color: transparent;
+      color: #fff;
+      transition: background 0.15s;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: default; }
+    .error-box {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(229, 83, 83, 0.14);
+      border: 1px solid rgba(229, 83, 83, 0.4);
+      color: #ff9c9c;
+      font-size: 13px;
+      display: none;
+    }
+    .info-foot {
+      margin-top: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Live desktop stage */
+    #stage-view {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      display: none;
+      touch-action: none;
+    }
+    #stage-view.active { display: block; }
+    #stage-view.hide-cursor { cursor: none; }
+    #screen {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+      background: #000;
+      pointer-events: none;
+    }
+
+    /* Floating auto-hiding HUD */
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%) translateY(0);
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: rgba(18, 22, 30, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      max-width: calc(100vw - 24px);
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    #hud.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(-50%) translateY(-16px);
+    }
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warn);
+    }
+    .status-dot.live { background: var(--ok); }
+    .status-dot.err { background: var(--danger); }
+    .hud-btn {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .hud-btn:hover { background: rgba(255, 255, 255, 0.16); }
+    .hud-btn.active {
+      background: rgba(76, 141, 255, 0.32);
+      border-color: rgba(76, 141, 255, 0.7);
+    }
+    .hud-btn.danger {
+      background: rgba(229, 83, 83, 0.24);
+      border-color: rgba(229, 83, 83, 0.5);
+      color: #ffb8b8;
+    }
+    .hud-select {
+      width: auto;
+      padding: 4px 8px;
+      font-size: 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    /* Subtle hover/tap reveal tab when HUD is hidden */
+    #hud-reveal {
+      position: fixed;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 120px;
+      height: 16px;
+      z-index: 19;
+      display: none;
+      align-items: flex-start;
+      justify-content: center;
+      cursor: pointer;
+    }
+    #hud-reveal::after {
+      content: "";
+      margin-top: 4px;
+      width: 40px;
+      height: 4px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.25);
+    }
+
+    /* Unmute toast */
+    #unmute-banner {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 25;
+      display: none;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(76, 141, 255, 0.94);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      border: none;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+
+    /* Overlay message (connecting / reconnecting) */
+    #stage-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(8, 10, 14, 0.78);
+    }
+    #stage-overlay.visible { display: flex; }
+    .overlay-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 26px;
+      text-align: center;
+      max-width: 360px;
+    }
+    .overlay-box p {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .overlay-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <main id="pair-view">
+    <section class="card">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>Local Desktop</h1>
+      </div>
+      <p class="subtitle">
+        Enter the 6-digit pairing PIN shown on your phone to display the Linux desktop in this browser.
+      </p>
+
+      <form id="pair-form" autocomplete="off">
+        <label for="pin-input">Pairing PIN</label>
+        <input
+          id="pin-input"
+          class="pin-input"
+          type="text"
+          inputmode="numeric"
+          maxlength="7"
+          placeholder="000 000"
+          autofocus
+        />
+
+        <label for="res-preset">Desktop resolution</label>
+        <select id="res-preset">
+          <option value="auto" selected>Auto (match browser window)</option>
+          <option value="1280x720">1280 × 720 (HD)</option>
+          <option value="1920x1080">1920 × 1080 (Full HD)</option>
+          <option value="2560x1440">2560 × 1440 (QHD)</option>
+          <option value="3840x2160">3840 × 2160 (4K)</option>
+        </select>
+
+        <label class="check-row" id="audio-opt-row">
+          <input id="audio-opt" type="checkbox" checked />
+          <span>Stream desktop audio</span>
+        </label>
+
+        <button id="connect-btn" class="btn-primary" type="submit">Connect</button>
+      </form>
+
+      <div id="pair-error" class="error-box" role="alert"></div>
+
+      <div class="info-foot">
+        <span id="server-version">Local network WebRTC</span>
+        <span>Encrypted (DTLS-SRTP)</span>
+      </div>
+    </section>
+  </main>
+
+  <div id="stage-view" tabindex="0">
+    <video id="screen" autoplay playsinline></video>
+    <div id="hud-reveal" title="Show controls"></div>
+
+    <div id="hud">
+      <span class="hud-pill">
+        <span id="status-dot" class="status-dot"></span>
+        <span id="status-text">Connecting…</span>
+      </span>
+      <select id="hud-res" class="hud-select" title="Resolution">
+        <option value="auto">Auto</option>
+        <option value="1280x720">720p</option>
+        <option value="1920x1080">1080p</option>
+        <option value="2560x1440">1440p</option>
+        <option value="3840x2160">4K</option>
+      </select>
+      <button id="btn-audio" class="hud-btn" type="button">Sound: On</button>
+      <button id="btn-lock" class="hud-btn" type="button" title="Capture mouse cursor for relative movement">Lock Mouse</button>
+      <button id="btn-fullscreen" class="hud-btn" type="button">Fullscreen</button>
+      <button id="btn-disconnect" class="hud-btn danger" type="button">Disconnect</button>
+    </div>
+
+    <button id="unmute-banner" type="button">Click or press any key to enable sound</button>
+
+    <div id="stage-overlay">
+      <div class="overlay-box">
+        <p id="overlay-msg">Connection lost.</p>
+        <div class="overlay-actions">
+          <button id="btn-reconnect" class="btn-primary" type="button" style="width:auto;padding:10px 18px;font-size:14px;">Reconnect</button>
+          <button id="btn-back-pair" type="button">Pairing</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const pairView = $("pair-view");
+      const pairForm = $("pair-form");
+      const pinInput = $("pin-input");
+      const resPreset = $("res-preset");
+      const audioOpt = $("audio-opt");
+      const audioOptRow = $("audio-opt-row");
+      const connectBtn = $("connect-btn");
+      const pairError = $("pair-error");
+      const serverVersion = $("server-version");
+
+      const stageView = $("stage-view");
+      const video = $("screen");
+      const hud = $("hud");
+      const hudReveal = $("hud-reveal");
+      const hudRes = $("hud-res");
+      const statusDot = $("status-dot");
+      const statusText = $("status-text");
+      const btnAudio = $("btn-audio");
+      const btnLock = $("btn-lock");
+      const btnFullscreen = $("btn-fullscreen");
+      const btnDisconnect = $("btn-disconnect");
+      const unmuteBanner = $("unmute-banner");
+      const stageOverlay = $("stage-overlay");
+      const overlayMsg = $("overlay-msg");
+      const btnReconnect = $("btn-reconnect");
+      const btnBackPair = $("btn-back-pair");
+
+      let sessionToken = sessionStorage.getItem("ld_wireless_session") || "";
+      let serverAudioAvailable = true;
+      let pc = null;
+      let dc = null;
+      let streamWidth = 1920;
+      let streamHeight = 1080;
+      let lastRttMs = null;
+      let pingTimer = null;
+      let hudHideTimer = null;
+      let resizeTimer = null;
+      let isConnected = false;
+      let wantAudio = true;
+      let currentButtons = 0;
+
+      // Touch gesture tracking for tablets/touchscreen browsers
+      let activeTouches = new Map();
+      let twoFingerStartY = 0;
+      let twoFingerStartX = 0;
+      let twoFingerMoved = false;
+
+      function showError(msg) {
+        pairError.textContent = msg;
+        pairError.style.display = msg ? "block" : "none";
+      }
+
+      function setStatus(state, text) {
+        statusDot.className = "status-dot" + (state === "live" ? " live" : state === "err" ? " err" : "");
+        statusText.textContent = text;
+      }
+
+      function updateStatusLine() {
+        if (!isConnected) return;
+        const w = video.videoWidth || streamWidth;
+        const h = video.videoHeight || streamHeight;
+        const rtt = lastRttMs != null ? ` • ${Math.round(lastRttMs)} ms` : "";
+        setStatus("live", `${w}×${h}${rtt}`);
+      }
+
+      function align8(n) {
+        return Math.max(240, Math.floor(n / 8) * 8);
+      }
+
+      function align16(n) {
+        return Math.max(320, Math.floor(n / 16) * 16);
+      }
+
+      function computeDesiredResolution(mode) {
+        const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
+        if (mode && mode !== "auto") {
+          const [w, h] = mode.split("x").map(Number);
+          return { width: align16(w), height: align8(h), dpr: w >= 2560 ? 2.0 : 1.0 };
+        }
+        // Auto: match physical viewport pixels, capped to 2560x1440 for crisp low-latency encoding
+        let rawW = Math.round(window.innerWidth * Math.min(dpr, 2));
+        let rawH = Math.round(window.innerHeight * Math.min(dpr, 2));
+        const maxW = 2560;
+        const maxH = 1440;
+        if (rawW > maxW || rawH > maxH) {
+          const scale = Math.min(maxW / rawW, maxH / rawH);
+          rawW = Math.round(rawW * scale);
+          rawH = Math.round(rawH * scale);
+        }
+        return {
+          width: align16(Math.max(rawW, 640)),
+          height: align8(Math.max(rawH, 360)),
+          dpr: Math.min(dpr, 2)
+        };
+      }
+
+      function showHudTemporarily() {
+        hud.classList.remove("hidden");
+        hudReveal.style.display = "none";
+        clearTimeout(hudHideTimer);
+        if (isConnected) {
+          hudHideTimer = setTimeout(() => {
+            if (!hud.matches(":hover")) {
+              hud.classList.add("hidden");
+              hudReveal.style.display = "flex";
+            }
+          }, 2600);
+        }
+      }
+
+      function sendMsg(obj) {
+        if (dc && dc.readyState === "open") {
+          try {
+            dc.send(JSON.stringify(obj));
+          } catch (_) {}
+        }
+      }
+
+      function updateAudioButton() {
+        if (!wantAudio || !serverAudioAvailable) {
+          btnAudio.textContent = "Sound: Off";
+          btnAudio.classList.remove("active");
+          return;
+        }
+        if (video.muted) {
+          btnAudio.textContent = "Sound: Muted";
+          btnAudio.classList.remove("active");
+        } else {
+          btnAudio.textContent = "Sound: On";
+          btnAudio.classList.add("active");
+        }
+      }
+
+      async function tryStartPlayback() {
+        video.muted = !wantAudio;
+        try {
+          await video.play();
+          unmuteBanner.style.display = "none";
+        } catch (_) {
+          // Autoplay with sound blocked before a user gesture; start muted and offer unmute pill.
+          video.muted = true;
+          try { await video.play(); } catch (_) {}
+          if (wantAudio && serverAudioAvailable) {
+            unmuteBanner.style.display = "block";
+          }
+        }
+        updateAudioButton();
+      }
+
+      function unlockAudioFromGesture() {
+        if (wantAudio && serverAudioAvailable && video.muted && unmuteBanner.style.display === "block") {
+          video.muted = false;
+          video.play().catch(() => {});
+          unmuteBanner.style.display = "none";
+          updateAudioButton();
+        }
+      }
+
+      function preferH264(transceiver) {
+        if (!transceiver || typeof transceiver.setCodecPreferences !== "function") return;
+        const caps = RTCRtpReceiver.getCapabilities ? RTCRtpReceiver.getCapabilities("video") : null;
+        if (!caps || !caps.codecs) return;
+        const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === "video/h264");
+        const rest = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== "video/h264");
+        if (h264.length > 0) {
+          try {
+            transceiver.setCodecPreferences([...h264, ...rest]);
+          } catch (_) {}
+        }
+      }
+
+      function waitForIceGathering(peer, timeoutMs) {
+        return new Promise((resolve) => {
+          if (peer.iceGatheringState === "complete") {
+            resolve();
+            return;
+          }
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            peer.removeEventListener("icegatheringstatechange", onState);
+            resolve();
+          };
+          const onState = () => {
+            if (peer.iceGatheringState === "complete") finish();
+          };
+          peer.addEventListener("icegatheringstatechange", onState);
+          setTimeout(finish, timeoutMs);
+        });
+      }
+
+      function cleanupPeer() {
+        clearInterval(pingTimer);
+        pingTimer = null;
+        isConnected = false;
+        currentButtons = 0;
+        if (document.pointerLockElement === stageView && document.exitPointerLock) {
+          document.exitPointerLock();
+        }
+        if (dc) {
+          try { dc.close(); } catch (_) {}
+          dc = null;
+        }
+        if (pc) {
+          try { pc.close(); } catch (_) {}
+          pc = null;
+        }
+        video.srcObject = null;
+        stageView.classList.remove("hide-cursor");
+      }
+
+      async function startWebRtc() {
+        cleanupPeer();
+        pairView.style.display = "none";
+        stageView.classList.add("active");
+        stageOverlay.classList.remove("visible");
+        showHudTemporarily();
+        setStatus("connecting", "Connecting…");
+
+        const preset = hudRes.value || resPreset.value || "auto";
+        const desired = computeDesiredResolution(preset);
+        streamWidth = desired.width;
+        streamHeight = desired.height;
+
+        try {
+          pc = new RTCPeerConnection({ iceServers: [] });
+          const remoteStream = new MediaStream();
+          video.srcObject = remoteStream;
+
+          const videoTransceiver = pc.addTransceiver("video", { direction: "recvonly" });
+          preferH264(videoTransceiver);
+
+          if (wantAudio && serverAudioAvailable) {
+            pc.addTransceiver("audio", { direction: "recvonly" });
+          }
+
+          pc.ontrack = (ev) => {
+            if (!remoteStream.getTrackById(ev.track.id)) {
+              remoteStream.addTrack(ev.track);
+            }
+            if (video.srcObject !== remoteStream) {
+              video.srcObject = remoteStream;
+            }
+            tryStartPlayback();
+          };
+
+          pc.oniceconnectionstatechange = () => {
+            if (!pc) return;
+            const st = pc.iceConnectionState;
+            if (st === "connected" || st === "completed") {
+              isConnected = true;
+              stageOverlay.classList.remove("visible");
+              stageView.classList.add("hide-cursor");
+              updateStatusLine();
+              showHudTemporarily();
+            } else if (st === "disconnected" || st === "failed" || st === "closed") {
+              isConnected = false;
+              stageView.classList.remove("hide-cursor");
+              setStatus("err", "Disconnected");
+              overlayMsg.textContent = "Wireless display disconnected.";
+              stageOverlay.classList.add("visible");
+              hud.classList.remove("hidden");
+            }
+          };
+
+          dc = pc.createDataChannel("input", { ordered: true });
+          dc.onopen = () => {
+            isConnected = true;
+            sendMsg({ t: "kf" });
+            clearInterval(pingTimer);
+            pingTimer = setInterval(() => {
+              sendMsg({ t: "ping", ts: performance.now() });
+            }, 3000);
+          };
+          dc.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.t === "pong" && typeof msg.ts === "number") {
+                lastRttMs = Math.max(0, performance.now() - msg.ts);
+                updateStatusLine();
+              } else if (msg.t === "res" && msg.w && msg.h) {
+                streamWidth = msg.w;
+                streamHeight = msg.h;
+                updateStatusLine();
+              }
+            } catch (_) {}
+          };
+
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await waitForIceGathering(pc, 900);
+
+          const res = await fetch("/api/offer", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": "Bearer " + sessionToken
+            },
+            body: JSON.stringify({
+              sdp: pc.localDescription.sdp,
+              width: desired.width,
+              height: desired.height,
+              dpr: desired.dpr,
+              audio: wantAudio && serverAudioAvailable
+            })
+          });
+
+          if (res.status === 401) {
+            sessionToken = "";
+            sessionStorage.removeItem("ld_wireless_session");
+            cleanupPeer();
+            stageView.classList.remove("active");
+            pairView.style.display = "flex";
+            showError("Session expired. Please enter the pairing PIN shown on your phone.");
+            return;
+          }
+
+          if (!res.ok) {
+            const txt = await res.text();
+            throw new Error(txt || ("Server returned " + res.status));
+          }
+
+          const answer = await res.json();
+          if (answer.width && answer.height) {
+            streamWidth = answer.width;
+            streamHeight = answer.height;
+          }
+          await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
+          stageView.focus();
+        } catch (err) {
+          setStatus("err", "Failed");
+          overlayMsg.textContent = "Could not connect: " + (err && err.message ? err.message : err);
+          stageOverlay.classList.add("visible");
+          hud.classList.remove("hidden");
+        }
+      }
+
+      async function pairAndConnect(payload) {
+        showError("");
+        connectBtn.disabled = true;
+        connectBtn.textContent = "Connecting…";
+        try {
+          const res = await fetch("/api/pair", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || ("Pairing failed (" + res.status + ")"));
+          }
+          sessionToken = data.session;
+          sessionStorage.setItem("ld_wireless_session", sessionToken);
+          if (typeof data.audio === "boolean") {
+            serverAudioAvailable = data.audio;
+          }
+          wantAudio = audioOpt.checked && serverAudioAvailable;
+          hudRes.value = resPreset.value;
+          await startWebRtc();
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        } finally {
+          connectBtn.disabled = false;
+          connectBtn.textContent = "Connect";
+        }
+      }
+
+      // Compute letterboxed video rectangle for pixel-accurate mouse coordinates
+      function videoPoint(clientX, clientY) {
+        const rect = video.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const vw = video.videoWidth || streamWidth;
+        const vh = video.videoHeight || streamHeight;
+        const videoRatio = vw / vh;
+        const rectRatio = rect.width / rect.height;
+        let rw, rh, ox, oy;
+        if (rectRatio > videoRatio) {
+          rh = rect.height;
+          rw = rh * videoRatio;
+          ox = (rect.width - rw) / 2;
+          oy = 0;
+        } else {
+          rw = rect.width;
+          rh = rw / videoRatio;
+          ox = 0;
+          oy = (rect.height - rh) / 2;
+        }
+        const nx = Math.min(1, Math.max(0, (clientX - rect.left - ox) / rw));
+        const ny = Math.min(1, Math.max(0, (clientY - rect.top - oy) / rh));
+        return { x: nx, y: ny };
+      }
+
+      function isHudEvent(ev) {
+        return hud.contains(ev.target) || stageOverlay.contains(ev.target)
+          || unmuteBanner.contains(ev.target) || hudReveal.contains(ev.target);
+      }
+
+      // Pointer / Mouse events
+      stageView.addEventListener("mousemove", (ev) => {
+        if (!isConnected) return;
+        if (ev.clientY <= 14 && document.pointerLockElement !== stageView) {
+          showHudTemporarily();
+        }
+        if (isHudEvent(ev)) return;
+        currentButtons = ev.buttons & 7;
+        if (document.pointerLockElement === stageView) {
+          sendMsg({ t: "mr", dx: ev.movementX, dy: ev.movementY, b: currentButtons });
+        } else {
+          const pt = videoPoint(ev.clientX, ev.clientY);
+          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: currentButtons });
+        }
+      });
+
+      stageView.addEventListener("mousedown", (ev) => {
+        if (!isConnected || isHudEvent(ev)) return;
+        unlockAudioFromGesture();
+        ev.preventDefault();
+        stageView.focus();
+        currentButtons = ev.buttons & 7;
+        if (document.pointerLockElement === stageView) {
+          sendMsg({ t: "mr", dx: 0, dy: 0, b: currentButtons });
+        } else {
+          const pt = videoPoint(ev.clientX, ev.clientY);
+          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: currentButtons });
+        }
+      });
+
+      stageView.addEventListener("mouseup", (ev) => {
+        if (!isConnected || isHudEvent(ev)) return;
+        ev.preventDefault();
+        currentButtons = ev.buttons & 7;
+        if (document.pointerLockElement === stageView) {
+          sendMsg({ t: "mr", dx: 0, dy: 0, b: currentButtons });
+        } else {
+          const pt = videoPoint(ev.clientX, ev.clientY);
+          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: currentButtons });
+        }
+      });
+
+      stageView.addEventListener("contextmenu", (ev) => {
+        if (isConnected) ev.preventDefault();
+      });
+
+      stageView.addEventListener("wheel", (ev) => {
+        if (!isConnected || isHudEvent(ev)) return;
+        ev.preventDefault();
+        let scale = 1 / 100;
+        if (ev.deltaMode === 1) scale = 1 / 3;
+        else if (ev.deltaMode === 2) scale = 3;
+        const sx = ev.deltaX * scale;
+        const sy = -ev.deltaY * scale;
+        sendMsg({ t: "w", dx: sx, dy: sy });
+      }, { passive: false });
+
+      // Touch support on tablets / touchscreens
+      stageView.addEventListener("touchstart", (ev) => {
+        if (!isConnected || isHudEvent(ev)) return;
+        unlockAudioFromGesture();
+        ev.preventDefault();
+        for (const t of ev.changedTouches) {
+          activeTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
+        }
+        if (activeTouches.size === 1) {
+          const t = ev.touches[0];
+          const pt = videoPoint(t.clientX, t.clientY);
+          if (pt) {
+            currentButtons = 1;
+            sendMsg({ t: "m", x: pt.x, y: pt.y, b: 1 });
+          }
+        } else if (activeTouches.size === 2) {
+          if (currentButtons !== 0) {
+            currentButtons = 0;
+            const t0 = ev.touches[0];
+            const pt = videoPoint(t0.clientX, t0.clientY);
+            if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: 0 });
+          }
+          twoFingerStartX = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
+          twoFingerStartY = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
+          twoFingerMoved = false;
+        }
+      }, { passive: false });
+
+      stageView.addEventListener("touchmove", (ev) => {
+        if (!isConnected || isHudEvent(ev)) return;
+        ev.preventDefault();
+        if (ev.touches.length === 1) {
+          const t = ev.touches[0];
+          const pt = videoPoint(t.clientX, t.clientY);
+          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: 1 });
+        } else if (ev.touches.length === 2) {
+          const cx = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
+          const cy = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
+          const dx = cx - twoFingerStartX;
+          const dy = cy - twoFingerStartY;
+          if (Math.hypot(dx, dy) > 6) {
+            twoFingerMoved = true;
+            sendMsg({ t: "w", dx: -dx / 40, dy: dy / 40 });
+            twoFingerStartX = cx;
+            twoFingerStartY = cy;
+          }
+        }
+      }, { passive: false });
+
+      stageView.addEventListener("touchend", (ev) => {
+        if (!isConnected || isHudEvent(ev)) return;
+        ev.preventDefault();
+        const prevCount = activeTouches.size;
+        for (const t of ev.changedTouches) {
+          activeTouches.delete(t.identifier);
+        }
+        if (prevCount === 2 && !twoFingerMoved && activeTouches.size === 0) {
+          const t = ev.changedTouches[0];
+          const pt = videoPoint(t.clientX, t.clientY);
+          if (pt) {
+            sendMsg({ t: "m", x: pt.x, y: pt.y, b: 2 });
+            sendMsg({ t: "m", x: pt.x, y: pt.y, b: 0 });
+          }
+        } else if (activeTouches.size === 0 && currentButtons !== 0) {
+          const t = ev.changedTouches[0];
+          const pt = videoPoint(t.clientX, t.clientY);
+          currentButtons = 0;
+          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: 0 });
+        }
+      }, { passive: false });
+
+      // Keyboard forwarding
+      window.addEventListener("keydown", (ev) => {
+        if (!isConnected) return;
+        unlockAudioFromGesture();
+        if (hud.contains(document.activeElement) && document.activeElement.tagName === "SELECT") {
+          return;
+        }
+        if (ev.ctrlKey && ev.altKey && ev.shiftKey && ev.code === "KeyM") {
+          showHudTemporarily();
+          return;
+        }
+        ev.preventDefault();
+        if (ev.repeat) return;
+        sendMsg({ t: "k", c: ev.code, d: true });
+      });
+
+      window.addEventListener("keyup", (ev) => {
+        if (!isConnected) return;
+        if (hud.contains(document.activeElement) && document.activeElement.tagName === "SELECT") {
+          return;
+        }
+        ev.preventDefault();
+        sendMsg({ t: "k", c: ev.code, d: false });
+      });
+
+      window.addEventListener("blur", () => {
+        if (!isConnected) return;
+        currentButtons = 0;
+        sendMsg({ t: "blur" });
+      });
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && isConnected) {
+          sendMsg({ t: "kf" });
+        }
+      });
+
+      // Dynamic resolution negotiation
+      function scheduleResize() {
+        if (!isConnected) return;
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          const desired = computeDesiredResolution(hudRes.value);
+          if (desired.width !== streamWidth || desired.height !== streamHeight) {
+            streamWidth = desired.width;
+            streamHeight = desired.height;
+            sendMsg({ t: "r", w: desired.width, h: desired.height, dpr: desired.dpr });
+          }
+        }, 400);
+      }
+
+      window.addEventListener("resize", () => {
+        if (hudRes.value === "auto") scheduleResize();
+      });
+
+      video.addEventListener("resize", updateStatusLine);
+      video.addEventListener("loadeddata", updateStatusLine);
+
+      // HUD controls
+      hudReveal.addEventListener("click", showHudTemporarily);
+      hudReveal.addEventListener("mouseenter", showHudTemporarily);
+      hud.addEventListener("mouseenter", () => clearTimeout(hudHideTimer));
+      hud.addEventListener("mouseleave", showHudTemporarily);
+
+      hudRes.addEventListener("change", () => {
+        resPreset.value = hudRes.value;
+        scheduleResize();
+        stageView.focus();
+      });
+
+      btnAudio.addEventListener("click", () => {
+        if (!serverAudioAvailable) return;
+        if (!wantAudio) {
+          wantAudio = true;
+          startWebRtc();
+          return;
+        }
+        video.muted = !video.muted;
+        unmuteBanner.style.display = "none";
+        updateAudioButton();
+        stageView.focus();
+      });
+
+      unmuteBanner.addEventListener("click", () => {
+        unlockAudioFromGesture();
+        stageView.focus();
+      });
+
+      btnLock.addEventListener("click", () => {
+        if (document.pointerLockElement === stageView) {
+          document.exitPointerLock();
+        } else if (stageView.requestPointerLock) {
+          stageView.requestPointerLock();
+        }
+      });
+
+      document.addEventListener("pointerlockchange", () => {
+        const locked = document.pointerLockElement === stageView;
+        btnLock.classList.toggle("active", locked);
+        btnLock.textContent = locked ? "Unlock Mouse" : "Lock Mouse";
+      });
+
+      btnFullscreen.addEventListener("click", () => {
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else if (stageView.requestFullscreen) {
+          stageView.requestFullscreen().catch(() => {});
+        }
+      });
+
+      document.addEventListener("fullscreenchange", () => {
+        btnFullscreen.textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen";
+        if (hudRes.value === "auto") scheduleResize();
+      });
+
+      async function disconnectNow() {
+        cleanupPeer();
+        if (sessionToken) {
+          fetch("/api/disconnect", {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + sessionToken }
+          }).catch(() => {});
+        }
+        stageView.classList.remove("active");
+        stageOverlay.classList.remove("visible");
+        pairView.style.display = "flex";
+        pinInput.focus();
+      }
+
+      btnDisconnect.addEventListener("click", disconnectNow);
+      btnReconnect.addEventListener("click", () => startWebRtc());
+      btnBackPair.addEventListener("click", disconnectNow);
+
+      // PIN formatting & submit
+      pinInput.addEventListener("input", () => {
+        const digits = pinInput.value.replace(/\D/g, "").slice(0, 6);
+        pinInput.value = digits.length > 3 ? digits.slice(0, 3) + " " + digits.slice(3) : digits;
+      });
+
+      pairForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const digits = pinInput.value.replace(/\D/g, "");
+        if (digits.length !== 6) {
+          showError("Please enter all 6 digits of the pairing PIN.");
+          return;
+        }
+        pairAndConnect({ pin: digits });
+      });
+
+      // Boot: fetch server capabilities and handle QR ?token=... auto-pairing
+      async function boot() {
+        try {
+          const res = await fetch("/api/info");
+          if (res.ok) {
+            const info = await res.json();
+            if (info.version) {
+              serverVersion.textContent = `Local Desktop v${info.version}`;
+            }
+            serverAudioAvailable = !!info.audio;
+            if (!serverAudioAvailable) {
+              audioOpt.checked = false;
+              audioOpt.disabled = true;
+              audioOptRow.style.opacity = "0.55";
+            }
+          }
+        } catch (_) {}
+
+        const params = new URLSearchParams(window.location.search);
+        const qrToken = params.get("token");
+        if (qrToken) {
+          // Strip token from URL bar so it isn't left in browser history
+          try {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          } catch (_) {}
+          pairAndConnect({ token: qrToken });
+          return;
+        }
+
+        if (sessionToken) {
+          wantAudio = audioOpt.checked && serverAudioAvailable;
+          hudRes.value = resPreset.value;
+          startWebRtc();
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

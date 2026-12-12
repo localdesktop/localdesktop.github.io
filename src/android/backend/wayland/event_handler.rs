@@ -645,7 +645,7 @@ pub fn on_vsync(backend: &mut WaylandBackend) {
         clock.ticked();
     }
     backend.rendered_since_vsync = false;
-    if backend.graphic_renderer.is_none() {
+    if !backend.can_render() {
         return;
     }
 
@@ -694,18 +694,19 @@ pub fn idle(backend: &mut WaylandBackend, event_loop: &ActiveEventLoop) {
 /// Draw new content right away unless a frame already went out for this refresh, and keep
 /// vsync ticking while anything is left for it.
 fn schedule_frame(backend: &mut WaylandBackend) {
-    // While hidden, clients get no frame callbacks and stop drawing until we are visible again.
-    if backend.graphic_renderer.is_none() {
+    // While hidden without an external/wireless display, clients get no frame callbacks and stop drawing.
+    if !backend.can_render() {
         return;
     }
     if backend.compositor.state.render_pending && !backend.rendered_since_vsync {
         render_frame(backend);
     }
 
+    let prefer_timer = !backend.window_visible();
     let state = &backend.compositor.state;
     if state.render_pending || state.frame_pending {
         if let Some(clock) = backend.frame_clock.as_mut() {
-            clock.request();
+            clock.request(prefer_timer);
         }
     }
 }

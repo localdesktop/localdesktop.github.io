@@ -45,6 +45,18 @@ android:
           meta_data:
             - name: android.accessibilityservice
               resource: "@xml/keyboard_accessibility_service"
+        - name: io.github.localdesktop.WirelessDisplayService
+          enabled: true
+          exported: false
+          foreground_service_type: connectedDevice
+        - name: io.github.localdesktop.WirelessDisplayTileService
+          label: "@string/wireless_display_tile_label"
+          permission: android.permission.BIND_QUICK_SETTINGS_TILE
+          enabled: true
+          exported: true
+          intent_filters:
+            - actions:
+                - android.service.quicksettings.action.QS_TILE
       providers:
         - name: io.github.localdesktop.ClipboardProvider
           authorities: io.github.localdesktop.clipboard
@@ -62,6 +74,12 @@ android:
     uses_permission:
       - name: android.permission.INTERNET
       - name: android.permission.ACCESS_NETWORK_STATE
+      - name: android.permission.ACCESS_WIFI_STATE
+      - name: android.permission.CHANGE_NETWORK_STATE
+      - name: android.permission.CHANGE_WIFI_MULTICAST_STATE
+      - name: android.permission.FOREGROUND_SERVICE
+      - name: android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE
+      - name: android.permission.WAKE_LOCK
       - name: android.permission.POST_NOTIFICATIONS
       - name: android.permission.MANAGE_EXTERNAL_STORAGE
       - name: android.permission.READ_EXTERNAL_STORAGE
