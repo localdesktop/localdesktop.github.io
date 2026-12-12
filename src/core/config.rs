@@ -67,6 +67,30 @@ pub const PIPEWIRE_GUEST_RUNTIME_DIR: &str = "/tmp";
 /// PipeWire-Pulse socket as seen from inside the proot guest.
 pub const PULSE_GUEST_SERVER: &str = "unix:/tmp/pulse/native";
 
+/// Default TCP port for the Wireless Display local HTTP/signaling server.
+pub const DEFAULT_WIRELESS_PORT: u16 = 8080;
+
+/// Settings for the browser-based Wireless Display mode.
+#[derive(Debug, Clone)]
+pub struct WirelessDisplayConfig {
+    /// Start the wireless display server automatically when Local Desktop opens.
+    pub enabled: bool,
+    /// Forward PipeWire desktop audio to the browser over WebRTC Opus.
+    pub audio: bool,
+    /// TCP port for the local pairing & WebRTC signaling server.
+    pub port: u16,
+}
+
+impl Default for WirelessDisplayConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            audio: true,
+            port: DEFAULT_WIRELESS_PORT,
+        }
+    }
+}
+
 /// Settings from "Additional settings in the app" in Android's App info (see `utils::settings`).
 #[derive(Debug, Clone)]
 pub struct LocalConfig {
@@ -74,6 +98,7 @@ pub struct LocalConfig {
     pub command: CommandConfig,
     /// The Android keyboard types into the desktop, instead of Squeekboard.
     pub android_keyboard: bool,
+    pub wireless: WirelessDisplayConfig,
 }
 
 impl Default for LocalConfig {
@@ -82,6 +107,7 @@ impl Default for LocalConfig {
             user: UserConfig::default(),
             command: CommandConfig::default(),
             android_keyboard: true,
+            wireless: WirelessDisplayConfig::default(),
         }
     }
 }

@@ -42,7 +42,7 @@ extern "C" {
     fn ANativeWindow_release(window: *mut ANativeWindow);
 }
 
-/// The surface of the `Presentation` shown on an external monitor.
+/// The surface of an external monitor (`Presentation`) or a wireless display (`MediaCodec`).
 #[derive(Debug)]
 pub struct ExternalSurface {
     window: NonNull<ANativeWindow>,
@@ -50,12 +50,35 @@ pub struct ExternalSurface {
     pub height: i32,
     pub density_dpi: i32,
     pub refresh_millihz: i32,
+    /// True when backed by `MediaCodec.createInputSurface()` rather than a physical `Display`.
+    pub recordable: bool,
 }
 
 unsafe impl Send for ExternalSurface {}
 unsafe impl Sync for ExternalSurface {}
 
 impl ExternalSurface {
+    pub fn from_java_surface(
+        env: &JNIEnv,
+        surface: &JObject,
+        width: i32,
+        height: i32,
+        density_dpi: i32,
+        refresh_rate: f32,
+        recordable: bool,
+    ) -> Option<Arc<Self>> {
+        let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
+        let window = NonNull::new(window)?;
+        Some(Arc::new(Self {
+            window,
+            width,
+            height,
+            density_dpi,
+            refresh_millihz: (refresh_rate.max(1.0) * 1000.0).round() as i32,
+            recordable,
+        }))
+    }
+
     pub fn native_window(&self) -> NonNull<c_void> {
         self.window.cast()
     }
@@ -85,9 +108,10 @@ pub struct PointerEvent {
 #[derive(Default)]
 struct Bridge {
     proxy: Option<EventLoopProxy<AppUserEvent>>,
-    surface: Option<Arc<ExternalSurface>>,
-    /// The event loop holds an EGL surface on `surface`.
-    in_use: bool,
+    physical_surface: Option<Arc<ExternalSurface>>,
+    wireless_surface: Option<Arc<ExternalSurface>>,
+    /// The exact surface the event loop currently holds an EGL surface on, if any.
+    in_use_surface: Option<Arc<ExternalSurface>>,
     pointer_events: VecDeque<PointerEvent>,
     /// How much of the phone's screen the Android keyboard covers, in pixels.
     keyboard_inset: i32,
@@ -125,17 +149,53 @@ fn watch_keyboard_requests(proxy: EventLoopProxy<AppUserEvent>) {
     });
 }
 
-/// The external monitor's surface, if one is connected.
+/// The external monitor's surface, or the wireless display encoder surface if no physical monitor is connected.
 pub fn surface() -> Option<Arc<ExternalSurface>> {
-    bridge().0.lock().unwrap().surface.clone()
+    let bridge = bridge().0.lock().unwrap();
+    bridge
+        .physical_surface
+        .clone()
+        .or_else(|| bridge.wireless_surface.clone())
 }
 
-/// Called by the event loop when it starts or stops rendering to `surface()`.
-pub fn set_in_use(in_use: bool) {
+/// True when the active external surface is a wireless browser display (not a physical monitor).
+pub fn is_wireless_active() -> bool {
+    let bridge = bridge().0.lock().unwrap();
+    bridge.physical_surface.is_none() && bridge.wireless_surface.is_some()
+}
+
+/// Called by the event loop when it changes which external surface holds an EGL surface.
+pub fn set_in_use_surface(surface: Option<Arc<ExternalSurface>>) {
     let (lock, released) = bridge();
-    lock.lock().unwrap().in_use = in_use;
-    if !in_use {
-        released.notify_all();
+    lock.lock().unwrap().in_use_surface = surface;
+    released.notify_all();
+}
+
+/// Publish a `MediaCodec` input surface for Wireless Display.
+pub fn set_wireless_surface(surface: Arc<ExternalSurface>) {
+    let mut bridge = bridge().0.lock().unwrap();
+    bridge.wireless_surface = Some(surface);
+    notify(&bridge, AppUserEvent::ExternalDisplayChanged);
+}
+
+/// Clear the wireless display surface and wait until EGL has released it.
+pub fn clear_wireless_surface() {
+    let (lock, released) = bridge();
+    let mut bridge = lock.lock().unwrap();
+    let old = bridge.wireless_surface.take();
+    if let Some(old) = old {
+        notify(&bridge, AppUserEvent::ExternalDisplayChanged);
+        let (_bridge, timeout) = released
+            .wait_timeout_while(bridge, Duration::from_secs(1), |bridge| {
+                bridge
+                    .in_use_surface
+                    .as_ref()
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &old))
+            })
+            .unwrap();
+        if timeout.timed_out() {
+            log::warn!("Timed out waiting for the renderer to release the wireless display surface");
+        }
     }
 }
 
@@ -224,21 +284,22 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeSurface
     density_dpi: jint,
     refresh_rate: jfloat,
 ) {
-    let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
-    let Some(window) = NonNull::new(window) else {
+    let Some(ext_surface) = ExternalSurface::from_java_surface(
+        &env,
+        &surface,
+        width,
+        height,
+        density_dpi,
+        refresh_rate,
+        false,
+    ) else {
         log::warn!("The external display's surface has no native window");
         return;
     };
     log::info!("External display surface {width}x{height} at {density_dpi} dpi");
 
     let mut bridge = bridge().0.lock().unwrap();
-    bridge.surface = Some(Arc::new(ExternalSurface {
-        window,
-        width,
-        height,
-        density_dpi,
-        refresh_millihz: (refresh_rate.max(1.0) * 1000.0).round() as i32,
-    }));
+    bridge.physical_surface = Some(ext_surface);
     notify(&bridge, AppUserEvent::ExternalDisplayChanged);
 }
 
@@ -250,14 +311,21 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeSurface
     log::info!("External display surface destroyed");
     let (lock, released) = bridge();
     let mut bridge = lock.lock().unwrap();
-    bridge.surface = None;
+    let old = bridge.physical_surface.take();
     notify(&bridge, AppUserEvent::ExternalDisplayChanged);
-    // The surface must not be drawn to once this returns.
-    let (_bridge, timeout) = released
-        .wait_timeout_while(bridge, Duration::from_secs(1), |bridge| bridge.in_use)
-        .unwrap();
-    if timeout.timed_out() {
-        log::warn!("Timed out waiting for the renderer to release the external display");
+    if let Some(old) = old {
+        // The surface must not be drawn to once this returns.
+        let (_bridge, timeout) = released
+            .wait_timeout_while(bridge, Duration::from_secs(1), |bridge| {
+                bridge
+                    .in_use_surface
+                    .as_ref()
+                    .is_some_and(|cur| Arc::ptr_eq(cur, &old))
+            })
+            .unwrap();
+        if timeout.timed_out() {
+            log::warn!("Timed out waiting for the renderer to release the external display");
+        }
     }
 }
 
@@ -306,7 +374,7 @@ pub extern "system" fn Java_io_github_localdesktop_TrackpadControls_nativeOnMous
     });
 }
 
-fn push_pointer_event(event: PointerEvent) {
+pub fn push_pointer_event(event: PointerEvent) {
     let mut bridge = bridge().0.lock().unwrap();
     let wake = bridge.pointer_events.is_empty();
     bridge.pointer_events.push_back(event);

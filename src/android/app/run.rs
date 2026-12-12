@@ -19,6 +19,7 @@ use crate::android::{
         ndk::{self, run_in_jvm},
         webview::show_webview_popup,
     },
+    wireless_display,
 };
 use crate::core::config;
 use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
@@ -51,6 +52,9 @@ fn configure_output(backend: &mut WaylandBackend) {
     };
     backend.guest_scale_factor = guest_scale_factor;
     backend.refresh_millihz = refresh_millihz;
+    if let Some(clock) = backend.frame_clock.as_mut() {
+        clock.set_refresh_millihz(refresh_millihz);
+    }
     backend.compositor.state.size = size.into();
 
     let output = backend
@@ -108,20 +112,21 @@ fn apply_external_display(backend: &mut WaylandBackend) {
     if unchanged {
         return;
     }
-    let attached = match surface {
-        Some(surface) => match winit.attach_external(surface) {
-            Ok(()) => true,
+    let attached_surface = match surface {
+        Some(surface) => match winit.attach_external(Arc::clone(&surface)) {
+            Ok(()) => Some(surface),
             Err(error) => {
                 log::error!("{error}");
-                false
+                None
             }
         },
-        None => false,
+        None => None,
     };
+    let attached = attached_surface.is_some();
     if !attached {
         winit.detach_external();
     }
-    external_display::set_in_use(attached);
+    external_display::set_in_use_surface(attached_surface);
 
     backend.reset_touch_state();
     configure_output(backend);
@@ -195,6 +200,7 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                 clipboard::start(self.frontend.android_app.clone());
                 // Start the standalone-client PipeWire/AAudio backend.
                 pipewire_standalone_aaudio::spawn_after_ready(self.frontend.android_app.clone());
+                wireless_display::on_resumed(self.frontend.android_app.clone());
             }
         }
     }
@@ -239,6 +245,14 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
             AppUserEvent::KeyboardInset => {
                 set_keyboard_inset(backend, external_display::keyboard_inset());
             }
+            AppUserEvent::WirelessRedraw => {
+                handle(CentralizedEvent::Redraw, backend, event_loop);
+            }
+            AppUserEvent::WirelessDialogRequested => {
+                if backend.window_visible() {
+                    wireless_display::show_pairing_dialog(self.frontend.android_app.clone());
+                }
+            }
         }
     }
 
@@ -279,8 +293,8 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
             backend.reset_touch_state();
             backend.pointer_pressed = false;
 
-            if backend.is_trackpad() {
-                // The monitor stays a desktop display, for a mouse and keyboard on it.
+            if backend.is_trackpad() || wireless_display::is_running() {
+                // Keep the desktop alive on the external/wireless display while the phone runs other apps.
                 if let Some(winit) = backend.graphic_renderer.as_mut() {
                     winit.suspend_window();
                 }
@@ -292,7 +306,7 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
             }
 
             backend.graphic_renderer = None;
-            external_display::set_in_use(false);
+            external_display::set_in_use_surface(None);
             run_in_jvm(external_display::stop, self.frontend.android_app.clone());
             // Kill the standalone-client PipeWire/AAudio backend if it was started.
             pipewire_standalone_aaudio::shutdown();

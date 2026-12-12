@@ -489,7 +489,7 @@ impl EGLDisplay {
         let desired_swap_interval = i32::from(attributes.vsync);
         // try to select a config with the desired_swap_interval
         // (but don't fail, as the margin might be very small on some cards and most configs are fine)
-        let config_id = config_ids
+        let matching_configs = config_ids
             .iter()
             .copied()
             .map(|config| unsafe {
@@ -527,7 +527,34 @@ impl EGLDisplay {
             .map_err(Error::ConfigFailed)?
             .into_iter()
             .flatten()
-            .next()
+            .collect::<Vec<_>>();
+
+        // On Android, prefer a config that also advertises EGL_RECORDABLE_ANDROID (0x3142)
+        // so the same EGLContext can render both to windows and to MediaCodec input surfaces.
+        #[cfg(target_os = "android")]
+        let recordable_pick = {
+            const EGL_RECORDABLE_ANDROID: ffi::egl::types::EGLint = 0x3142;
+            let pool = if matching_configs.is_empty() {
+                &config_ids
+            } else {
+                &matching_configs
+            };
+            pool.iter().copied().find(|&config| unsafe {
+                let mut recordable = 0;
+                ffi::egl::GetConfigAttrib(
+                    **self.display,
+                    config,
+                    EGL_RECORDABLE_ANDROID,
+                    &mut recordable,
+                ) == ffi::egl::TRUE
+                    && recordable == ffi::egl::TRUE as ffi::egl::types::EGLint
+            })
+        };
+        #[cfg(not(target_os = "android"))]
+        let recordable_pick: Option<ffi::egl::types::EGLConfig> = None;
+
+        let config_id = recordable_pick
+            .or_else(|| matching_configs.first().copied())
             .unwrap_or_else(|| config_ids[0]);
 
         // return the format that was selected for our config
