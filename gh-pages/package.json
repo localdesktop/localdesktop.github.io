@@ -21,15 +21,14 @@
     "@docusaurus/preset-classic": "3.7.0",
     "@docusaurus/theme-common": "3.7.0",
     "@docusaurus/theme-mermaid": "3.7.0",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/silkscreen": "^5.3.1",
     "@gracefullight/docusaurus-plugin-microsoft-clarity": "^1.0.0",
     "@mdx-js/react": "^3.0.0",
-    "@tailwindcss/postcss": "^4.1.10",
     "clsx": "^2.0.0",
-    "postcss": "^8.5.5",
     "prism-react-renderer": "^2.3.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "tailwindcss": "^4.1.10"
+    "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "3.7.0",

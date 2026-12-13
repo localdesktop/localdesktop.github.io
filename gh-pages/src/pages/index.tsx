@@ -4,6 +4,10 @@ import Link from "@docusaurus/Link";
 import Layout from "@theme/Layout";
 import Heading from "@theme/Heading";
 import config from "@site/docusaurus.config";
+import NewsTicker from "@site/src/components/news-ticker";
+import PixelIcon, { type PixelIconName } from "@site/src/components/pixel-icon";
+import VoxelScene from "@site/src/components/voxel-scene";
+import styles from "./index.module.css";
 
 const DESCRIPTION =
   "Local Desktop is a free, open-source Android app that runs a full Arch Linux desktop on phones and tablets, without root.";
@@ -11,29 +15,50 @@ const DESCRIPTION =
 const FEATURES = [
   {
     title: "No root required",
+    icon: "lock" as PixelIconName,
+    color: "green",
     body: "Local Desktop runs Linux inside the app's own storage with proot, so your phone keeps its warranty, its banking apps and its security updates. Nothing on the Android side is modified.",
   },
   {
     title: "One app, one tap",
+    icon: "download" as PixelIconName,
+    color: "blue",
     body: "There is no second app to install, no VNC viewer and no X server to configure. The first launch downloads Arch Linux ARM, installs the Xfce desktop and opens it, all from a single APK.",
   },
   {
     title: "Native Wayland compositor",
+    icon: "window" as PixelIconName,
+    color: "yellow",
     body: "The desktop is drawn by a Wayland compositor written in Rust with Smithay and running inside the Android activity. Windows reach the screen without a network protocol in between, which keeps input latency low.",
   },
   {
     title: "GPU acceleration",
+    icon: "chip" as PixelIconName,
+    color: "purple",
     body: "On Snapdragon devices, Vulkan runs on Mesa's Turnip driver and OpenGL runs on Zink, so Firefox, WebGL, games and 3D tools use the real GPU instead of software rendering.",
   },
   {
     title: "External display and trackpad",
+    icon: "monitor" as PixelIconName,
+    color: "red",
     body: "Plug the phone into a monitor or TV and the Linux desktop moves to the big screen while the phone becomes a trackpad, much like a desktop mode, on any Android device.",
   },
   {
     title: "Sound, keyboards and mice",
+    icon: "keyboard" as PixelIconName,
+    color: "cyan",
     body: "PipeWire plays audio through Android's AAudio, physical keyboards and mice work with the usual shortcuts, and the Android keyboard can type straight into Linux apps.",
   },
 ];
+
+const FACTS = [
+  { value: "0", label: "root access needed" },
+  { value: "1", label: "APK, nothing else to install" },
+  { value: "arm64", label: "Android 7 or newer" },
+  { value: "Free", label: "and open source" },
+];
+
+const STEP_COLORS = ["green", "blue", "yellow", "purple"];
 
 const STEPS = [
   {
@@ -135,116 +160,191 @@ export default function Home(): ReactNode {
         </script>
       </Head>
 
-      <main className="container home">
-        <section className="home__hero">
-          <p className="site-label">Free and open source</p>
-          <Heading as="h1">Run a real Linux desktop on your Android phone</Heading>
-          <p className="home__lead">
-            Local Desktop turns an Android phone or tablet into a Linux computer. It installs Arch Linux ARM
-            with the Xfce desktop and shows it on your screen through its own Wayland compositor. You get
-            desktop Firefox, VS Code, GIMP, LibreOffice and the whole Arch package collection. It needs no root,
-            no extra apps and no computer to set up.
-          </p>
-          <div className="home__actions">
-            <Link className="button button--primary button--lg" to={downloadUrl}>
-              Download the APK
-            </Link>
-            <Link className="button button--secondary button--lg" to="/docs/user/getting-started">
-              Read the user manual
-            </Link>
+      <header className={styles.hero}>
+        <div className={`container ${styles.heroGrid}`}>
+          <div className={styles.heroText}>
+            <p className={styles.chip}>Free &middot; Open source &middot; No root</p>
+            <Heading as="h1" className={styles.headline}>
+              Run a real Linux desktop on <span className={styles.accent}>Android.</span>
+            </Heading>
+            <p className={styles.lead}>
+              Local Desktop turns an Android phone or tablet into a Linux computer. It installs Arch Linux ARM
+              with the Xfce desktop and shows it on your screen through its own Wayland compositor. You get
+              desktop Firefox, VS Code, GIMP, LibreOffice and the whole Arch package collection. It needs no root,
+              no extra apps and no computer to set up.
+            </p>
+            <div className={styles.actions}>
+              <Link className="button button--primary button--lg" to={downloadUrl}>
+                <PixelIcon name="download" size={2} />
+                Download the APK
+              </Link>
+              <Link className="button button--secondary button--lg" to="/docs/user/getting-started">
+                <PixelIcon name="book" size={2} />
+                Read the manual
+              </Link>
+            </div>
           </div>
-        </section>
-
-        <section>
-          <Heading as="h2">Why Local Desktop</Heading>
-          <p>
-            Phones and tablets now have more memory and faster processors than many laptops from a few years
-            ago, and more of them connect to keyboards and monitors. What they lack is desktop software. Local
-            Desktop fills that gap with an ordinary Linux distribution, so the tools you already know work the
-            same way they do on a PC.
-          </p>
-          <div className="home__grid">
-            {FEATURES.map((f) => (
-              <article key={f.title} className="home__card">
-                <Heading as="h3">{f.title}</Heading>
-                <p>{f.body}</p>
-              </article>
-            ))}
+          <div className={styles.stage}>
+            <span className={`${styles.cloud} ${styles.cloudOne}`} />
+            <span className={`${styles.cloud} ${styles.cloudTwo}`} />
+            <VoxelScene className={styles.scene} />
           </div>
-        </section>
+        </div>
+      </header>
 
-        <section>
-          <Heading as="h2">How it works</Heading>
-          <p>
-            Android already runs on the Linux kernel, but it has a different filesystem, different libraries and
-            a different graphics stack. Local Desktop adds the missing pieces in four steps.
-          </p>
-          <ol className="home__steps">
-            {STEPS.map((s) => (
-              <li key={s.title}>
-                <strong>{s.title}.</strong> {s.body}
+      <NewsTicker />
+
+      <main className={styles.home}>
+        <div className="container">
+          <ul className={styles.facts}>
+            {FACTS.map((f) => (
+              <li key={f.label}>
+                <strong>{f.value}</strong>
+                <span>{f.label}</span>
               </li>
             ))}
-          </ol>
-          <p>
-            The app itself is written in Rust and runs as native code. The{" "}
-            <Link to="/docs/developer/understanding-the-architecture">developer manual</Link> covers each part in detail, and the
-            code is on <Link to={repositoryUrl}>GitHub</Link>.
-          </p>
-        </section>
-
-        <section>
-          <Heading as="h2">What you can do with it</Heading>
-          <ul>
-            {USES.map((u) => (
-              <li key={u}>{u}</li>
-            ))}
           </ul>
-          <p>
-            Installing software works like on any Arch system. <code>pacman -Syu libreoffice-fresh</code> installs
-            LibreOffice, and an AUR helper such as <code>yay</code> adds apps like Google Chrome or Visual Studio Code. See{" "}
-            <Link to="/docs/user/installing-apps">Installing apps</Link>, and the{" "}
-            <Link to="/docs/user/app-compatibility/firefox">app guides</Link> for tested apps and the tweaks they
-            need.
-          </p>
-        </section>
 
-        <section>
-          <Heading as="h2">Guides</Heading>
-          <div className="home__grid">
-            {GUIDES.map((g) => (
-              <Link key={g.to} to={g.to} className="home__card home__card--link">
-                <Heading as="h3">{g.title}</Heading>
-                <p>{g.body}</p>
+          <section className={styles.section}>
+            <p className="ld-label">Why Local Desktop</p>
+            <Heading as="h2">A desktop in your pocket</Heading>
+            <p className={styles.intro}>
+              Phones and tablets now have more memory and faster processors than many laptops from a few years
+              ago, and more of them connect to keyboards and monitors. What they lack is desktop software. Local
+              Desktop fills that gap with an ordinary Linux distribution, so the tools you already know work the
+              same way they do on a PC.
+            </p>
+            <div className={styles.features}>
+              {FEATURES.map((f) => (
+                <article key={f.title} className={`ld-panel ld-${f.color} ${styles.feature}`}>
+                  <span className="ld-tile">
+                    <PixelIcon name={f.icon} color="#08080a" />
+                  </span>
+                  <Heading as="h3">{f.title}</Heading>
+                  <p>{f.body}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section className={styles.section}>
+            <p className="ld-label">Under the hood</p>
+            <Heading as="h2">How it works</Heading>
+            <p className={styles.intro}>
+              Android already runs on the Linux kernel, but it has a different filesystem, different libraries and
+              a different graphics stack. Local Desktop adds the missing pieces in four steps.
+            </p>
+            <ol className={styles.steps}>
+              {STEPS.map((s, i) => (
+                <li key={s.title} className={`ld-panel ld-${STEP_COLORS[i]}`}>
+                  <span className={`ld-tile ${styles.stepNumber}`}>{i + 1}</span>
+                  <Heading as="h3">{s.title}</Heading>
+                  <p>{s.body}</p>
+                </li>
+              ))}
+            </ol>
+            <p className={styles.note}>
+              The app itself is written in Rust and runs as native code. The{" "}
+              <Link to="/docs/developer/understanding-the-architecture">developer manual</Link> covers each part in
+              detail, and the code is on <Link to={repositoryUrl}>GitHub</Link>.
+            </p>
+          </section>
+
+          <section className={`${styles.section} ${styles.split}`}>
+            <div>
+              <p className="ld-label">Use cases</p>
+              <Heading as="h2">What you can do with it</Heading>
+              <ul className={styles.uses}>
+                {USES.map((u) => (
+                  <li key={u}>
+                    <PixelIcon name="arrow" size={2} color="var(--ld-green)" />
+                    <span>{u}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className={`ld-panel ${styles.terminal}`}>
+              <div className={styles.terminalBar}>
+                <span />
+                <span />
+                <span />
+                <b>root@localdesktop</b>
+              </div>
+              <pre>
+                <span className={styles.prompt}>#</span> pacman -Syu libreoffice-fresh{"\n"}
+                <span className={styles.dim}>resolving dependencies...</span>
+                {"\n"}
+                <span className={styles.dim}>:: Proceed with installation? [Y/n]</span> y{"\n"}
+                <span className={styles.ok}>installing libreoffice-fresh...</span>
+                {"\n"}
+                <span className={styles.prompt}>#</span> yay -S visual-studio-code-bin{"\n"}
+                <span className={styles.prompt}>#</span> <span className={styles.cursor} />
+              </pre>
+              <p>
+                Installing software works like on any Arch system. See{" "}
+                <Link to="/docs/user/installing-apps">Installing apps</Link>, and the{" "}
+                <Link to="/docs/user/app-compatibility/firefox">app guides</Link> for tested apps and the tweaks
+                they need.
+              </p>
+            </div>
+          </section>
+
+          <section className={styles.section}>
+            <p className="ld-label">Read next</p>
+            <Heading as="h2">Guides</Heading>
+            <div className={styles.guides}>
+              {GUIDES.map((g) => (
+                <Link key={g.to} to={g.to} className={`ld-panel ${styles.guide}`}>
+                  <Heading as="h3">{g.title}</Heading>
+                  <p>{g.body}</p>
+                  <span className={styles.more}>Read &rarr;</span>
+                </Link>
+              ))}
+            </div>
+          </section>
+
+          <section className={styles.section}>
+            <p className="ld-label">FAQ</p>
+            <Heading as="h2">Frequently asked questions</Heading>
+            <div className={styles.faq}>
+              {FAQ.map(({ q, a }) => (
+                <details key={q} className="ld-panel">
+                  <summary>{q}</summary>
+                  <p>{a}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+
+          <section className={`ld-panel ${styles.follow}`}>
+            <span className={`ld-tile ld-red ${styles.followTile}`}>
+              <PixelIcon name="bear" color="#08080a" />
+            </span>
+            <div>
+              <Heading as="h2">Follow the project</Heading>
+              <p>
+                Local Desktop is built in the open by <Link to="/about">a small team of volunteers</Link>. Release
+                notes, deep dives and community milestones are published in the <Link to="/blog">news</Link>. Bug
+                reports and feature requests go to <Link to={`${repositoryUrl}/issues`}>GitHub issues</Link>, and
+                other questions can be sent through the <Link to="/contact">contact page</Link>.
+              </p>
+              <p>
+                Want a break? <a href="/bear-war/">Bear War</a> is a small real-time strategy game made by the same
+                team. It runs in the browser and works offline.
+              </p>
+            </div>
+            <div className={styles.followActions}>
+              <Link className="button button--secondary" to={repositoryUrl}>
+                <PixelIcon name="star" size={2} />
+                Star on GitHub
               </Link>
-            ))}
-          </div>
-        </section>
-
-        <section>
-          <Heading as="h2">Frequently asked questions</Heading>
-          {FAQ.map(({ q, a }) => (
-            <details key={q} className="home__faq" open>
-              <summary>{q}</summary>
-              <p>{a}</p>
-            </details>
-          ))}
-        </section>
-
-        <section>
-          <Heading as="h2">Follow the project</Heading>
-          <p>
-            Local Desktop is built in the open by <Link to="/about">a small team of volunteers</Link>. Release
-            notes, deep dives and community milestones are published in the <Link to="/blog">news</Link>. Bug
-            reports and feature requests go to{" "}
-            <Link to={`${repositoryUrl}/issues`}>GitHub issues</Link>, and other questions can be sent through
-            the <Link to="/contact">contact page</Link>.
-          </p>
-          <p>
-            Want a break? <a href="/bear-war/">Bear War</a> is a small real-time strategy game made by the
-            same team. It runs in the browser and works offline.
-          </p>
-        </section>
+              <Link className="button button--outline" to="/support-us">
+                <PixelIcon name="heart" size={2} />
+                Support us
+              </Link>
+            </div>
+          </section>
+        </div>
       </main>
     </Layout>
   );

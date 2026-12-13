@@ -44,7 +44,7 @@ Fun fact:
 
 | The typical Rust code when you jot down your thought | The typical C++ code when you jot down your thought |
 | - | - |
-| <img src="/img/blog/mini-map-errors-rust.webp" className="block m-auto !max-w-[100px]" alt="Rust source code mini map" /> | <img src="/img/blog/mini-map-errors-cpp.webp" className="block m-auto !max-w-[100px]" alt="C++ source code mini map" /> |
+| <img src="/img/blog/mini-map-errors-rust.webp" style={{ display: "block", margin: "0 auto", maxWidth: 100 }} alt="Rust source code mini map" /> | <img src="/img/blog/mini-map-errors-cpp.webp" style={{ display: "block", margin: "0 auto", maxWidth: 100 }} alt="C++ source code mini map" /> |
 
 There are a lot of compiler errors to fix, but when a Rust program is compiled, things usually work flawlessly! This contradicts C++, where changes are usually compilable, but when I hit run, waiting for like 5 minutes on my mediocre laptop, the app crashed. I have to trace the whole code with the logic inside my head to figure out why it crashed, fix it, then wait for another 5 minutes to rerun. My app didn't crash immediately anymore, but when I click on the black screen, it crashes. This cycle repeated n times. It took me like 1/4 hour to fix Rust compiler errors, but it saved me hours (or days) to trace what went wrong.
 
