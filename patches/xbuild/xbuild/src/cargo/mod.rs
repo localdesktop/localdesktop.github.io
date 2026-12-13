@@ -159,6 +159,15 @@ impl Cargo {
         )
     }
 
+    pub fn build_in(
+        &self,
+        root_dir: &Path,
+        target: CompileTarget,
+        target_dir: &Path,
+    ) -> Result<CargoBuild> {
+        CargoBuild::new("build", target, &[], root_dir, target_dir, self.offline)
+    }
+
     pub fn test(&self, target: CompileTarget, target_dir: &Path) -> Result<CargoBuild> {
         CargoBuild::new(
             "test",

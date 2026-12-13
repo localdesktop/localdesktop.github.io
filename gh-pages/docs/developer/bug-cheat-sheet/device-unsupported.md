@@ -32,10 +32,6 @@ or `Bad address`.
 
 ## Solution
 
-Build PRoot for API 23, so it uses `process_vm_readv` ([#331](https://github.com/localdesktop/localdesktop.github.io/pull/331)). See `patches/build-proot-android/config`. To check a build:
-
-```sh
-adb shell run-as io.github.localdesktop sh -c '$(dirname $(pm path io.github.localdesktop | head -1 | cut -d: -f2))/lib/arm64/libproot.so -V'
-```
+This was first fixed by building PRoot for API 23 ([#331](https://github.com/localdesktop/localdesktop.github.io/pull/331)). Our Rust PRoot (`proot/`) no longer depends on a build flag: it checks at startup whether `process_vm_readv` works, and otherwise reads the guest's memory through `/proc/<pid>/mem`.
 
 If you still see "Device Unsupported" with a current version, the other usual reasons are the app installed on an SD card (adoptable storage), or a rooted ROM or kernel that blocks `ptrace`. If neither applies, please [open an issue](https://github.com/localdesktop/localdesktop.github.io/issues) with the PRoot error from the logcat.

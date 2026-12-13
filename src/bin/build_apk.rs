@@ -44,6 +44,14 @@ pub mod apk {
         dependencies: Vec<String>,
         #[serde(default)]
         wry: bool,
+        #[serde(default)]
+        runtime_bins: Vec<RuntimeBins>,
+    }
+
+    #[derive(Clone, Debug, Deserialize)]
+    struct RuntimeBins {
+        manifest: PathBuf,
+        bins: Vec<String>,
     }
 
     #[derive(Clone, Debug, Default, Deserialize)]
@@ -337,6 +345,7 @@ pub mod apk {
         let wry = android.wry;
         let assets = std::mem::take(&mut android.assets);
         let icon = android.generic.icon.take().or(config.generic.icon);
+        let runtime_bins = std::mem::take(&mut android.runtime_bins);
         let mut runtime_libs = android.generic.runtime_libs;
         runtime_libs.extend(config.generic.runtime_libs);
 
@@ -490,6 +499,39 @@ pub mod apk {
             bail!("Expected cdylib not found at `{}`", cdylib_path.display());
         }
 
+        let runtime_bins_dir = target_dir.join("runtime-bins");
+        let runtime_bins_out = match std::env::var("CARGO_BUILD_TARGET") {
+            Ok(triple) => runtime_bins_dir.join(triple),
+            Err(_) => runtime_bins_dir.clone(),
+        }
+        .join("release");
+        let mut runtime_bin_libs = Vec::new();
+        for entry in &runtime_bins {
+            let manifest = root.join(&entry.manifest);
+            let mut cargo = Command::new("cargo");
+            cargo
+                .arg("build")
+                .arg("--release")
+                .arg("--target-dir")
+                .arg(&runtime_bins_dir);
+            for bin in &entry.bins {
+                cargo.arg("--bin").arg(bin);
+            }
+            let status = cargo
+                .current_dir(manifest.parent().unwrap_or(&root))
+                .status()
+                .with_context(|| format!("Running `cargo build` for `{}`", manifest.display()))?;
+            if !status.success() {
+                bail!("`cargo build` failed for `{}`", manifest.display());
+            }
+            for bin in &entry.bins {
+                let lib = runtime_bins_dir.join(format!("lib{}.so", bin.replace('-', "_")));
+                fs::copy(runtime_bins_out.join(bin), &lib)
+                    .with_context(|| format!("Copying runtime bin `{bin}`"))?;
+                runtime_bin_libs.push(lib);
+            }
+        }
+
         let apk_target = match std::env::consts::ARCH {
             "aarch64" => Target::Arm64V8a,
             "arm" => Target::ArmV7a,
@@ -530,6 +572,7 @@ pub mod apk {
 
         let mut libraries = Vec::new();
         libraries.push(cdylib_path);
+        libraries.extend(runtime_bin_libs);
         for runtime_root in runtime_libs {
             let abi_dir = root.join(runtime_root).join(apk_target.as_str());
             let entries = fs::read_dir(&abi_dir)

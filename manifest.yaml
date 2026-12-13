@@ -8,6 +8,11 @@ android:
     - assets/guest-mesa.tar.xz
   runtime_libs:
     - assets/libs
+  runtime_bins:
+    - manifest: proot/Cargo.toml
+      bins:
+        - localdesktop-proot
+        - localdesktop-proot-loader
   gradle: true
   manifest:
     package: io.github.localdesktop

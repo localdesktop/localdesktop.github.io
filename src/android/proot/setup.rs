@@ -197,6 +197,15 @@ fn simulate_linux_sysdata_stage(options: &SetupOptions) -> StageOutput {
         let _ = fs::write(&pci_devices, "");
     }
 
+    // The rootfs tarball ships proc/ and sys/ as 0555.
+    let selinux_empty = fs_root.join("sys/.empty");
+    if fs_root.is_dir() && !selinux_empty.exists() {
+        let _ = fs::create_dir_all(fs_root.join("sys"));
+        let _ = fs::set_permissions(fs_root.join("sys"), fs::Permissions::from_mode(0o700));
+        let _ = fs::create_dir(&selinux_empty);
+        let _ = fs::set_permissions(&selinux_empty, fs::Permissions::from_mode(0o700));
+    }
+
     if !fs_root.join("proc/.version").exists() {
         return Some(thread::spawn(move || {
             mpsc_sender
@@ -205,23 +214,8 @@ fn simulate_linux_sysdata_stage(options: &SetupOptions) -> StageOutput {
                 ))
                 .expect(&format!("Failed to send log message"));
 
-            // Create necessary directories - don't fail if they already exist
             let _ = fs::create_dir_all(fs_root.join("proc"));
-            let _ = fs::create_dir_all(fs_root.join("sys"));
-            let _ = fs::create_dir_all(fs_root.join("sys/.empty"));
-
-            // Set permissions - only try to set permissions if we're on Unix and have the capability
-            #[cfg(unix)]
-            {
-                // Try to set permissions, but don't fail if we can't
-                let _ =
-                    fs::set_permissions(fs_root.join("proc"), fs::Permissions::from_mode(0o700));
-                let _ = fs::set_permissions(fs_root.join("sys"), fs::Permissions::from_mode(0o700));
-                let _ = fs::set_permissions(
-                    fs_root.join("sys/.empty"),
-                    fs::Permissions::from_mode(0o700),
-                );
-            }
+            let _ = fs::set_permissions(fs_root.join("proc"), fs::Permissions::from_mode(0o700));
 
             // Create fake proc files
             let proc_files = [

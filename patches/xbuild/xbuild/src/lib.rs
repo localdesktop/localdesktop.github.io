@@ -654,7 +654,23 @@ impl BuildEnv {
     }
 
     pub fn cargo_build(&self, target: CompileTarget, target_dir: &Path) -> Result<CargoBuild> {
-        let mut cargo = self.cargo.build(target, target_dir)?;
+        self.configure_cargo_build(self.cargo.build(target, target_dir)?, target)
+    }
+
+    pub fn cargo_build_in(
+        &self,
+        root_dir: &Path,
+        target: CompileTarget,
+        target_dir: &Path,
+    ) -> Result<CargoBuild> {
+        self.configure_cargo_build(self.cargo.build_in(root_dir, target, target_dir)?, target)
+    }
+
+    fn configure_cargo_build(
+        &self,
+        mut cargo: CargoBuild,
+        target: CompileTarget,
+    ) -> Result<CargoBuild> {
         if target.platform() == Platform::Linux {
             cargo.add_link_arg("-Wl,-rpath");
             cargo.add_link_arg("-Wl,$ORIGIN/lib");

@@ -15,7 +15,6 @@ Local Desktop's own code is Rust and Java, so it builds for any target Rust supp
 
 | What | Where | How it's built |
 |---|---|---|
-| PRoot and its loader | `assets/libs/arm64-v8a/libproot.so`, `libproot_loader.so` | `patches/build-proot-android/` |
 | libxkbcommon | `assets/libs/arm64-v8a/libxkbcommon.so` | `patches/build-libxkbcommon/` (Docker) |
 | PipeWire, WirePlumber and their modules | `assets/libs/arm64-v8a/` (see `PIPEWIRE_ASSETS_MANIFEST.txt`) | Taken from Termux packages |
 | The PipeWire AAudio sink | `assets/libs/arm64-v8a/` | `scripts/build-pipewire-aaudio-sink.sh` |
@@ -26,19 +25,9 @@ On top of that, `build.rs` links against `./assets/libs/arm64-v8a`, and the Arch
 
 ## Rebuild the libraries
 
-### libproot.so and libproot_loader.so
+### PRoot
 
-1. Set `$ANDROID_NDK_HOME` to your Android NDK.
-2. In `patches/build-proot-android/config`, change `ARCHS='aarch64'` to your target architecture.
-3. In `patches/build-proot-android/make-proot-assets.sh`, change the `assets/libs/arm64-v8a` folder to your target's [ABI folder](https://developer.android.com/ndk/guides/abis) (for example `x86_64`).
-4. Build:
-
-   ```bash
-   cd patches/build-proot-android/
-   ./build.sh
-   ```
-
-The script copies and strips `libproot.so` and `libproot_loader.so` into the assets folder for you. On Android, executables inside an APK have to be named `lib*.so`, or the system won't extract them, which is why PRoot is called `libproot.so`.
+PRoot (`proot/`) is Rust, and `x build` builds it for the target you pass with `--arch`. It only implements arm64 today (see `proot/tracer/src/arch.rs`), so it needs porting first. On Android, executables inside an APK have to be named `lib*.so`, or the system won't extract them, which is why PRoot is called `liblocaldesktop_proot.so`.
 
 ### libxkbcommon.so
 

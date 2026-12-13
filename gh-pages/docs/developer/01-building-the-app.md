@@ -51,6 +51,8 @@ The APKs are in:
 | Debug | `target/x/debug/android/gradle/app/build/outputs/apk/debug/app-debug.apk` |
 | Release | `target/x/release/android/gradle/app/build/outputs/apk/release/app-release.apk` |
 
+`x build` also builds our PRoot (the `proot/` workspace) in release, even for a debug APK, and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`. That's the `runtime_bins` entry in `manifest.yaml`.
+
 For a debug build, the unstripped `.so` files (with symbols, for a debugger or a crash report) are in `target/x/debug/android/gradle/app/src/main/jniLibs/arm64-v8a/`.
 
 Install it with `adb install -r <apk>`. Only arm64 devices are supported.
@@ -87,7 +89,7 @@ pkg i rust
 cargo run
 ```
 
-This uses our own small APK builder (`src/bin/build_apk.rs`) instead of xbuild and Gradle, and writes `localdesktop.apk` in the project root. It packages the prebuilt `src/android/dex/classes.dex` instead of compiling the Java code, so if you change a `.java` file, rebuild the dex first (see `src/android/dex/README.md`).
+This uses our own small APK builder (`src/bin/build_apk.rs`) instead of xbuild and Gradle, and writes `localdesktop.apk` in the project root. It builds PRoot from `proot/` too. It packages the prebuilt `src/android/dex/classes.dex` instead of compiling the Java code, so if you change a `.java` file, rebuild the dex first (see `src/android/dex/README.md`).
 
 If you want the same patched xbuild pipeline as CI, run:
 

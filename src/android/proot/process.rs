@@ -43,9 +43,11 @@ impl ArchProcess {
 
     fn try_proot_probe(rootfs: &Path, guest_program: &str, args: &[&str]) -> bool {
         let context = get_application_context();
-        let proot_loader = context.native_library_dir.join("libproot_loader.so");
+        let proot_loader = context
+            .native_library_dir
+            .join("liblocaldesktop_proot_loader.so");
 
-        let mut process = Command::new(context.native_library_dir.join("libproot.so"));
+        let mut process = Command::new(context.native_library_dir.join("liblocaldesktop_proot.so"));
         process
             .env("PROOT_LOADER", &proot_loader)
             .env("PROOT_TMP_DIR", &context.data_dir);
@@ -103,11 +105,13 @@ impl ArchProcess {
         let context = get_application_context();
         let user = self.user.as_deref().unwrap_or("root");
 
-        let mut process = Command::new(context.native_library_dir.join("libproot.so"));
+        let mut process = Command::new(context.native_library_dir.join("liblocaldesktop_proot.so"));
         process
             .env(
                 "PROOT_LOADER",
-                context.native_library_dir.join("libproot_loader.so"),
+                context
+                    .native_library_dir
+                    .join("liblocaldesktop_proot_loader.so"),
             )
             .env("PROOT_TMP_DIR", context.data_dir);
 

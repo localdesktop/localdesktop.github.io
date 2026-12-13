@@ -1,7 +1,7 @@
 use crate::cargo::CrateType;
 use crate::download::DownloadManager;
 use crate::task::TaskRunner;
-use crate::{BuildEnv, Format, Opt, Platform};
+use crate::{BuildEnv, CompileTarget, Format, Opt, Platform};
 use anyhow::{ensure, Context, Result};
 use apk::Apk;
 use appbundle::AppBundle;
@@ -123,6 +123,7 @@ pub fn build(env: &BuildEnv) -> Result<()> {
                 ];
 
                 let mut explicit_libs = vec![lib];
+                explicit_libs.extend(build_runtime_bins(env, target, &arch_dir)?);
 
                 // Collect the libraries the user wants to include
                 for runtime_lib_path in env.config().runtime_libs(env.target().platform()) {
@@ -326,4 +327,40 @@ pub fn build(env: &BuildEnv) -> Result<()> {
     runner.end_task();
 
     Ok(())
+}
+
+fn build_runtime_bins(
+    env: &BuildEnv,
+    target: CompileTarget,
+    arch_dir: &Path,
+) -> Result<Vec<std::path::PathBuf>> {
+    let release = CompileTarget::new(target.platform(), target.arch(), Opt::Release);
+    let target_dir = arch_dir.join("runtime-bins");
+    let out_dir = if release.is_host()? {
+        target_dir.join("release")
+    } else {
+        target_dir.join(release.rust_triple()?).join("release")
+    };
+    let lib_dir = target_dir.join("libs");
+    std::fs::create_dir_all(&lib_dir)?;
+    let mut libs = vec![];
+    for entry in &env.config().android().runtime_bins {
+        let manifest = env.cargo().package_root().join(&entry.manifest);
+        let root_dir = manifest
+            .parent()
+            .with_context(|| format!("Invalid runtime_bins manifest `{}`", manifest.display()))?;
+        let mut cargo = env.cargo_build_in(root_dir, release, &target_dir)?;
+        for bin in &entry.bins {
+            cargo.arg("--bin");
+            cargo.arg(bin);
+        }
+        cargo.exec()?;
+        for bin in &entry.bins {
+            let lib = lib_dir.join(format!("lib{}.so", bin.replace('-', "_")));
+            std::fs::copy(out_dir.join(bin), &lib)
+                .with_context(|| format!("Copying runtime bin `{bin}`"))?;
+            libs.push(lib);
+        }
+    }
+    Ok(libs)
 }

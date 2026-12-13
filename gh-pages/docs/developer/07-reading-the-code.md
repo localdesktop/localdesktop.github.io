@@ -12,8 +12,9 @@ The `src` folder is the most important one. It contains all the Rust code, and t
 Other important files and folders:
 
 - `manifest.yaml`: The Android manifest and build config for xbuild: package name, permissions, activities, services and assets. **The package name comes from here**, so don't hard-code it anywhere else.
-- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (PRoot, libxkbcommon, PipeWire, the guest's GPU drivers) for the APK to pick up.
-- `patches`: Our patched copies of upstream projects, like `smithay`, `winit`, `xbuild` and PRoot. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
+- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (libxkbcommon, PipeWire, the guest's GPU drivers) for the APK to pick up.
+- `patches`: Our patched copies of upstream projects, like `smithay`, `winit` and `xbuild`. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
+- `proot` (at the root): Our PRoot, written in Rust. `x build` builds it and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`.
 - `scripts`: The 16 KB ELF alignment check, the [Termux build script](/docs/developer/building-the-app#can-i-build-on-termux), and the PipeWire AAudio sink build.
 - `build.rs`: Tells Cargo where the prebuilt native libraries are, so the crate can link against them.
 - `Makefile`, `Dockerfile`: Build shortcuts, see [Building the app](/docs/developer/building-the-app).

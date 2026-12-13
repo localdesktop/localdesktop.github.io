@@ -441,9 +441,19 @@ pub struct AndroidConfig {
     pub wry: bool,
     #[serde(default)]
     pub assets: Vec<AssetPath>,
+    /// Executables from other cargo workspaces, built in release and packaged as `lib<bin>.so`
+    #[serde(default)]
+    pub runtime_bins: Vec<RuntimeBins>,
     /// Debug configuration for `x run`
     #[serde(default)]
     pub debug: AndroidDebugConfig,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeBins {
+    pub manifest: PathBuf,
+    pub bins: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
