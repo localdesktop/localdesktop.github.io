@@ -139,16 +139,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Setup Gradle 8.14.3
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.3"
+      - name: Add the Android Rust target
+        run: rustup target add aarch64-linux-android
 
       - name: Extract version
         id: extract_version
@@ -196,57 +188,21 @@ jobs:
           git log -1 --pretty=%B > "${{ steps.release_notes.outputs.path }}"
 
       - name: Setup signing keystore
+        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release-key.jks"
+
+      - name: Download Android NDK r28
         run: |
-          mkdir -p target/x/release/android/gradle/app
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > target/x/release/android/gradle/app/release-key.jks
-          # Verify keystore
-          keytool -list -v -keystore target/x/release/android/gradle/app/release-key.jks -storepass "$ANDROID_KEYSTORE_PASSWORD"
-
-      - name: Update manifest.yaml to target API 35
-        run: |
-          sed -i 's/target_sdk_version: 33/target_sdk_version: 35/' manifest.yaml
-
-      - name: Install LLVM
-        run: sudo apt-get update && sudo apt-get install -y llvm
-
-      - name: Download Android NDK r28 # Xbuild does this automatically, but at the moment it does not yet support NDK r28, and we need it for 16 KB ELF alignment.
-        run: |
-          curl -o android-ndk-r28-linux.zip https://dl.google.com/android/repository/android-ndk-r28-linux.zip
-          unzip android-ndk-r28-linux.zip
-          rm android-ndk-r28-linux.zip
-
-      - name: Prepare Android.ndk # Replicate these steps from Xbuild's release workflow, so a fully compatible Android.ndk folder with NDK r28 is available offline in the working directory where Xbuild proceeds.
-        run: |
-          TOOLCHAIN=android-ndk-r28/toolchains/llvm/prebuilt/linux-x86_64
-          CLANG_VERSION=$(find "$TOOLCHAIN/lib/clang" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | head -n 1)
-          CLANG="$TOOLCHAIN/lib/clang/$CLANG_VERSION"
-
-          mkdir Android.ndk
-          cp -r "$TOOLCHAIN/sysroot/usr" Android.ndk/
-          cp -r "$CLANG/lib/linux/aarch64"/* Android.ndk/usr/lib/aarch64-linux-android/
-          cp -r "$CLANG/lib/linux/arm"/* Android.ndk/usr/lib/arm-linux-androideabi/
-          cp -r "$CLANG/lib/linux/x86_64"/* Android.ndk/usr/lib/x86_64-linux-android/
-          cp -r "$CLANG/lib/linux/i386"/* Android.ndk/usr/lib/i686-linux-android/
-
-          echo "INPUT(-lunwind)" > Android.ndk/usr/lib/aarch64-linux-android/libgcc.a
-          echo "INPUT(-lunwind)" > Android.ndk/usr/lib/arm-linux-androideabi/libgcc.a
-          echo "INPUT(-lunwind)" > Android.ndk/usr/lib/x86_64-linux-android/libgcc.a
-          echo "INPUT(-lunwind)" > Android.ndk/usr/lib/i686-linux-android/libgcc.a
-
-          mkdir -p ~/.cache/x/
-          mv Android.ndk ~/.cache/x/
-
-      - name: Build xbuild
-        working-directory: patches/xbuild
-        run: cargo install --path xbuild
+          curl -sSfLo "$RUNNER_TEMP/android-ndk-r28-linux.zip" https://dl.google.com/android/repository/android-ndk-r28-linux.zip
+          unzip -q "$RUNNER_TEMP/android-ndk-r28-linux.zip" -d "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/android-ndk-r28-linux.zip"
+          echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r28" >> "$GITHUB_ENV"
 
       - name: Build APK
-        run: x build --release --platform=android --arch=arm64 --format=apk
-
-      - name: Rename APK
+        env:
+          VERSION: ${{ steps.extract_version.outputs.version }}
         run: |
-          mv target/x/release/android/gradle/app/build/outputs/apk/debug/app-debug.apk target/x/localdesktop-${{ steps.extract_version.outputs.version }}-debug.apk
-          mv target/x/release/android/gradle/app/build/outputs/apk/release/app-release.apk target/x/localdesktop-${{ steps.extract_version.outputs.version }}.apk
+          cargo apk --release --keystore "$RUNNER_TEMP/release-key.jks" -o "target/localdesktop-$VERSION.apk"
+          cargo apk --release --debuggable -o "target/localdesktop-$VERSION-debug.apk"
 
       - name: Prepare APK artifacts
         id: apk_artifact
@@ -264,13 +220,13 @@ jobs:
           fi
           SHORT_SHA="${HEAD_SHA:0:7}"
           BASE="localdesktop-${VERSION}-${SAFE_REF}-${SHORT_SHA}"
-          ARTIFACT_PATH="target/x/${BASE}-release.apk"
-          cp "target/x/localdesktop-${VERSION}.apk" "$ARTIFACT_PATH"
+          ARTIFACT_PATH="target/${BASE}-release.apk"
+          cp "target/localdesktop-${VERSION}.apk" "$ARTIFACT_PATH"
           echo "base=${BASE}" >> "$GITHUB_OUTPUT"
           echo "path=${ARTIFACT_PATH}" >> "$GITHUB_OUTPUT"
           if [ "$INCLUDE_DEBUG" = "true" ]; then
-            DEBUG_PATH="target/x/${BASE}-debug.apk"
-            cp "target/x/localdesktop-${VERSION}-debug.apk" "$DEBUG_PATH"
+            DEBUG_PATH="target/${BASE}-debug.apk"
+            cp "target/localdesktop-${VERSION}-debug.apk" "$DEBUG_PATH"
             echo "debug_path=${DEBUG_PATH}" >> "$GITHUB_OUTPUT"
           fi
 
@@ -292,13 +248,11 @@ jobs:
 
       - name: Build AAB
         if: github.ref_type == 'tag' || inputs.include_aab
-        run: x build --release --platform=android --arch=arm64 --format=aab
-
-      - name: Rename AAB
-        if: github.ref_type == 'tag' || inputs.include_aab
+        env:
+          VERSION: ${{ steps.extract_version.outputs.version }}
         run: |
-          mv target/x/release/android/gradle/app/build/outputs/bundle/debug/app-debug.aab target/x/localdesktop-${{ steps.extract_version.outputs.version }}-debug.aab
-          mv target/x/release/android/gradle/app/build/outputs/bundle/release/app-release.aab target/x/localdesktop-${{ steps.extract_version.outputs.version }}.aab
+          cargo apk --release --aab --keystore "$RUNNER_TEMP/release-key.jks" -o "target/localdesktop-$VERSION.aab"
+          cargo apk --release --aab --debuggable -o "target/localdesktop-$VERSION-debug.aab"
 
       - name: Prepare AAB artifact
         id: aab_artifact
@@ -307,8 +261,8 @@ jobs:
           BASE: ${{ steps.apk_artifact.outputs.base }}
           VERSION: ${{ steps.extract_version.outputs.version }}
         run: |
-          AAB_PATH="target/x/${BASE}-release.aab"
-          cp "target/x/localdesktop-${VERSION}.aab" "$AAB_PATH"
+          AAB_PATH="target/${BASE}-release.aab"
+          cp "target/localdesktop-${VERSION}.aab" "$AAB_PATH"
           echo "path=${AAB_PATH}" >> "$GITHUB_OUTPUT"
 
       - name: Upload AAB
@@ -350,10 +304,10 @@ jobs:
           tag_name: v${{ steps.extract_version.outputs.version }}
           body_path: ${{ steps.release_notes.outputs.path }}
           files: |
-            target/x/localdesktop-${{ steps.extract_version.outputs.version }}.apk
-            target/x/localdesktop-${{ steps.extract_version.outputs.version }}-debug.apk
-            target/x/localdesktop-${{ steps.extract_version.outputs.version }}.aab
-            target/x/localdesktop-${{ steps.extract_version.outputs.version }}-debug.aab
+            target/localdesktop-${{ steps.extract_version.outputs.version }}.apk
+            target/localdesktop-${{ steps.extract_version.outputs.version }}-debug.apk
+            target/localdesktop-${{ steps.extract_version.outputs.version }}.aab
+            target/localdesktop-${{ steps.extract_version.outputs.version }}-debug.aab
             manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual.pdf
             manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Dark.pdf
             manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Fold.pdf

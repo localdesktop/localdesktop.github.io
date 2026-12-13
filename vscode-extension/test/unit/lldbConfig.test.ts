@@ -6,7 +6,7 @@ const base = {
   name: "Local Desktop native (Pixel 7, pid 4242)",
   pid: 4242,
   socketPath: "/io.github.localdesktop-1a2b3c4d/platform.sock",
-  symbolDirs: ["/repo/target/x/debug/android/gradle/app/src/main/jniLibs/arm64-v8a", "/repo/assets/libs/arm64-v8a"],
+  symbolDirs: ["/repo/target/aarch64-linux-android/debug", "/repo/assets/libs/arm64-v8a"],
   rust: { commitHash: "48a229ce0123456789abcdef0123456789abcdef", sysroot: "/home/u/.rustup/toolchains/stable-aarch64-apple-darwin" },
 };
 
@@ -21,7 +21,7 @@ describe("buildLldbAttachConfig", () => {
         "platform select remote-android",
         "platform connect unix-abstract-connect://[R58M12345ABC]/io.github.localdesktop-1a2b3c4d/platform.sock",
         "settings set plugin.jit-loader.gdb.enable off",
-        'settings append target.exec-search-paths "/repo/target/x/debug/android/gradle/app/src/main/jniLibs/arm64-v8a" "/repo/assets/libs/arm64-v8a"',
+        'settings append target.exec-search-paths "/repo/target/aarch64-linux-android/debug" "/repo/assets/libs/arm64-v8a"',
         "process handle SIGBUS SIGSEGV --pass true --stop false --notify false",
         "breakpoint set --shlib libart.so --name art_sigsegv_fault",
         "breakpoint set --shlib libart.so --name art_sigbus_fault",

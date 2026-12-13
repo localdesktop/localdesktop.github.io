@@ -9,7 +9,6 @@ function serverEnv(s: Services): Record<string, string> {
   if (s.root) env.LOCALDESKTOP_ROOT = s.root;
   const p = s.toolPaths();
   if (p.adbPath) env.LOCALDESKTOP_ADB = p.adbPath;
-  if (p.xPath) env.LOCALDESKTOP_X = p.xPath;
   if (p.androidHome) env.LOCALDESKTOP_ANDROID_HOME = p.androidHome;
   if (p.lldbServerPath) env.LOCALDESKTOP_LLDB_SERVER = p.lldbServerPath;
   if (p.scrcpyPath) env.LOCALDESKTOP_SCRCPY = p.scrcpyPath;

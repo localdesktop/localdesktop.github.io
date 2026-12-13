@@ -22,7 +22,7 @@ export async function getPackageDump(adb: Adb, pkg: string): Promise<PackageDump
   return parseDumpsysPackage(out);
 }
 
-/** The launcher activity (falls back to NativeActivity, which xbuild always declares). */
+/** The launcher activity (falls back to NativeActivity, which the manifest always declares). */
 export async function resolveActivity(adb: Adb, pkg: string): Promise<string> {
   const out = await adb.shell(["cmd", "package", "resolve-activity", "--brief", pkg], { allowFailure: true });
   const last = out.trim().split(/\r?\n/).pop()?.trim() ?? "";

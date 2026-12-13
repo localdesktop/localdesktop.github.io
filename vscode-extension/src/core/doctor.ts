@@ -1,9 +1,8 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { findAdb, findLldbServer, findNdkTool, findScrcpy, findX, resolveAndroidHome, which, type ToolPaths } from "./env";
+import { findAdb, findCargoTool, findLldbServer, findNdkRoots, findNdkTool, findScrcpy, resolveAndroidHome, type ToolPaths } from "./env";
 import { errorMessage } from "./errors";
 import { execFile } from "./exec";
-import { isXbuildStale } from "./build";
 
 export type CheckStatus = "ok" | "warn" | "error";
 
@@ -41,34 +40,17 @@ export async function runDoctor(root: string, paths: ToolPaths = {}, extra: Chec
   push(
     sdk
       ? { id: "android-home", label: "Android SDK", status: "ok", detail: sdk + (process.env.ANDROID_HOME ? "" : " (ANDROID_HOME unset; injected into builds)") }
-      : { id: "android-home", label: "Android SDK", status: "error", detail: "Not found.", fix: "Install Android Studio or the command-line tools and set ANDROID_HOME." },
+      : { id: "android-home", label: "Android SDK", status: "warn", detail: "Not found. Only needed for adb and `cargo apk dex` (after Java changes)." },
   );
 
-  const x = findX(paths);
-  if (!x) {
-    push({ id: "xbuild", label: "xbuild (x)", status: "error", detail: "Not installed.", fix: "cargo install --path patches/xbuild/xbuild --force" });
-  } else if (await isXbuildStale(root, paths)) {
-    push({ id: "xbuild", label: "xbuild (x)", status: "warn", detail: `${x} is older than patches/xbuild.`, fix: "cargo install --path patches/xbuild/xbuild --force" });
-  } else {
-    push({ id: "xbuild", label: "xbuild (x)", status: "ok", detail: x });
-  }
-
-  const gradle = which("gradle");
+  const cargo = findCargoTool("cargo");
   push(
-    gradle
-      ? { id: "gradle", label: "Gradle", status: "ok", detail: gradle }
-      : { id: "gradle", label: "Gradle", status: "error", detail: "Not on PATH (xbuild runs `gradle`).", fix: process.platform === "darwin" ? "brew install gradle@8" : "Install Gradle 8." },
+    cargo
+      ? { id: "cargo", label: "cargo", status: "ok", detail: `${cargo} (${(await version(cargo, ["--version"])) ?? "unknown version"})` }
+      : { id: "cargo", label: "cargo", status: "error", detail: "Not found.", fix: "Install Rust with rustup: https://rustup.rs" },
   );
 
-  const java = which("java");
-  const javaVersion = java ? await version(java, ["-version"]) : undefined;
-  push(
-    java
-      ? { id: "java", label: "Java", status: "ok", detail: javaVersion ?? java }
-      : { id: "java", label: "Java", status: "error", detail: "Not on PATH.", fix: process.platform === "darwin" ? "brew install openjdk@17" : "Install JDK 17." },
-  );
-
-  const rustup = which("rustup");
+  const rustup = findCargoTool("rustup");
   if (rustup) {
     const targets = await execFile(rustup, ["target", "list", "--installed"], { timeoutMs: 15_000 }).catch(() => undefined);
     const has = targets?.stdout.toString("utf8").includes("aarch64-linux-android");
@@ -78,8 +60,21 @@ export async function runDoctor(root: string, paths: ToolPaths = {}, extra: Chec
         : { id: "rust-target", label: "Rust target", status: "error", detail: "aarch64-linux-android missing.", fix: "rustup target add aarch64-linux-android" },
     );
   } else {
-    push({ id: "rust-target", label: "Rust", status: "warn", detail: "rustup not found; can't check the aarch64-linux-android target." });
+    push({ id: "rust-target", label: "Rust target", status: "warn", detail: "rustup not found; can't check the aarch64-linux-android target." });
   }
+
+  const ndk = findNdkRoots(paths).find((d) => fs.existsSync(path.join(d, "toolchains", "llvm", "prebuilt")));
+  push(
+    ndk
+      ? { id: "ndk", label: "Android NDK", status: "ok", detail: ndk }
+      : {
+          id: "ndk",
+          label: "Android NDK",
+          status: "error",
+          detail: "Not found (`cargo apk` links with it).",
+          fix: process.platform === "darwin" ? "brew install android-ndk, or set ANDROID_NDK_HOME" : 'sdkmanager "ndk;28.2.13676358", or set ANDROID_NDK_HOME',
+        },
+  );
 
   try {
     push({ id: "lldb-server", label: "lldb-server (arm64)", status: "ok", detail: findLldbServer(paths) });

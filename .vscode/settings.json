@@ -8,8 +8,7 @@
     "PROOT",
     "smithay",
     "Wgpu",
-    "winit",
-    "xbuild"
+    "winit"
   ],
   "rust-analyzer.cargo.target": "aarch64-linux-android",
   "rust-analyzer.runnables.extraTestBinaryArgs": [

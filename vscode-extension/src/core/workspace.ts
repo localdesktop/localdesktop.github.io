@@ -1,14 +1,15 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parse as parseYaml } from "yaml";
+import { findCargoTool } from "./env";
 import { LdError } from "./errors";
 
 export type Profile = "debug" | "release";
 
 export interface AppInfo {
-  /** Repository root (contains manifest.yaml and Cargo.toml). */
+  /** Repository root (contains Cargo.toml and src/android/AndroidManifest.xml). */
   root: string;
-  /** Android package name, read from manifest.yaml (never hardcoded: it was renamed once already). */
+  /** Android package name, read from AndroidManifest.xml (never hardcoded: it was renamed once already). */
   packageName: string;
   /** Cargo package version (also the Android versionName). */
   version?: string;
@@ -16,11 +17,13 @@ export interface AppInfo {
   libName: string;
 }
 
-/** Walks up from `start` to the directory holding manifest.yaml and Cargo.toml. */
+export const ANDROID_MANIFEST = path.join("src", "android", "AndroidManifest.xml");
+
+/** Walks up from `start` to the directory holding Cargo.toml and src/android/AndroidManifest.xml. */
 export function findRepoRoot(start: string): string | undefined {
   let dir = path.resolve(start);
   for (;;) {
-    if (fs.existsSync(path.join(dir, "manifest.yaml")) && fs.existsSync(path.join(dir, "Cargo.toml"))) return dir;
+    if (fs.existsSync(path.join(dir, "Cargo.toml")) && fs.existsSync(path.join(dir, ANDROID_MANIFEST))) return dir;
     const parent = path.dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
@@ -32,17 +35,18 @@ export function requireRepoRoot(start: string): string {
   if (!root) {
     throw new LdError(
       "WORKSPACE_NOT_FOUND",
-      `Not inside the Local Desktop repository (no manifest.yaml + Cargo.toml above ${start}).`,
+      `Not inside the Local Desktop repository (no Cargo.toml + ${ANDROID_MANIFEST} above ${start}).`,
       "Run from a checkout of localdesktop/localdesktop.github.io, or pass --root.",
     );
   }
   return root;
 }
 
-export function parseManifestPackage(yamlText: string): string | undefined {
-  const doc = parseYaml(yamlText) as { android?: { manifest?: { package?: unknown } } } | null;
-  const pkg = doc?.android?.manifest?.package;
-  return typeof pkg === "string" && pkg ? pkg : undefined;
+/** The `package` attribute of `<manifest>` in AndroidManifest.xml. */
+export function parseManifestPackage(xml: string): string | undefined {
+  const tag = /<manifest\b[^>]*>/.exec(xml.replace(/<!--[\s\S]*?-->/g, ""));
+  const m = tag && /\spackage\s*=\s*(["'])([^"']*)\1/.exec(tag[0]);
+  return m?.[2] || undefined;
 }
 
 /** Reads `[package]` name/version and `[lib]` name from Cargo.toml without a TOML parser. */
@@ -68,15 +72,34 @@ export function parseCargoToml(text: string): { name?: string; version?: string;
 }
 
 export function readAppInfo(root: string): AppInfo {
-  const manifestPath = path.join(root, "manifest.yaml");
+  const manifestPath = path.join(root, ANDROID_MANIFEST);
   const pkg = parseManifestPackage(fs.readFileSync(manifestPath, "utf8"));
-  if (!pkg) throw new LdError("WORKSPACE_NOT_FOUND", `No android.manifest.package in ${manifestPath}`);
+  if (!pkg) throw new LdError("WORKSPACE_NOT_FOUND", `No <manifest package="..."> in ${manifestPath}`);
   const cargo = parseCargoToml(fs.readFileSync(path.join(root, "Cargo.toml"), "utf8"));
   const libName = (cargo.libName ?? cargo.name ?? "localdesktop").replace(/-/g, "_");
   return { root, packageName: pkg, version: cargo.version, libName };
 }
 
+const targetDirs = new Map<string, string>();
+
+/** Cargo's target directory as `cargo metadata` reports it (honours CARGO_TARGET_DIR and cargo config). */
 export function targetDir(root: string, env: NodeJS.ProcessEnv = process.env): string {
+  const key = `${root}\0${env.CARGO_TARGET_DIR ?? ""}`;
+  const cached = targetDirs.get(key);
+  if (cached) return cached;
+  const cargo = findCargoTool("cargo", env);
+  if (cargo) {
+    try {
+      const out = execFileSync(cargo, ["metadata", "--format-version", "1", "--no-deps"], { cwd: root, env, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20 });
+      const dir = (JSON.parse(out.toString("utf8")) as { target_directory?: unknown }).target_directory;
+      if (typeof dir === "string" && dir) {
+        targetDirs.set(key, dir);
+        return dir;
+      }
+    } catch {
+      // no cargo or a broken Cargo.toml: fall back to the default
+    }
+  }
   const t = env.CARGO_TARGET_DIR;
   return t ? path.resolve(root, t) : path.join(root, "target");
 }
@@ -88,23 +111,19 @@ export interface BuildArtifacts {
   symbolDirs: string[];
 }
 
+/** Where `cargo apk` writes the package and cargo leaves the app library (unstripped in debug). */
 export function buildArtifacts(root: string, profile: Profile, env: NodeJS.ProcessEnv = process.env): BuildArtifacts {
-  const x = path.join(targetDir(root, env), "x", profile, "android");
-  const gradleApp = path.join(x, "gradle", "app");
-  // Without a keystore the release variant is unsigned (not installable); gradle always builds the
-  // debug-signed variant too, so prefer that for local installs.
-  const apkCandidates = [
-    path.join(gradleApp, "build", "outputs", "apk", "debug", "app-debug.apk"),
-    ...(profile === "release" ? [path.join(gradleApp, "build", "outputs", "apk", "release", "app-release.apk")] : []),
-    path.join(x, "localdesktop.apk"),
-  ];
-  const symbolDirs = [
-    // xbuild copies every packaged .so here unstripped (patches/xbuild/xbuild/src/gradle/mod.rs).
-    path.join(gradleApp, "src", "main", "jniLibs", "arm64-v8a"),
-    path.join(x, "arm64", "cargo", "aarch64-linux-android", profile),
-    path.join(root, "assets", "libs", "arm64-v8a"),
-  ];
-  return { apkCandidates, symbolDirs };
+  const target = targetDir(root, env);
+  let name = "localdesktop";
+  try {
+    name = parseCargoToml(fs.readFileSync(path.join(root, "Cargo.toml"), "utf8")).name ?? name;
+  } catch {
+    // keep the default
+  }
+  return {
+    apkCandidates: [path.join(target, "apk", profile, `${name}.apk`)],
+    symbolDirs: [path.join(target, "aarch64-linux-android", profile), path.join(root, "assets", "libs", "arm64-v8a")],
+  };
 }
 
 /** Newest existing APK among the candidates (optionally only those modified after `since`). */

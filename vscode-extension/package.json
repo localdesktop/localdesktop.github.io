@@ -36,7 +36,7 @@
     "localdesktop-mcp": "./bin/localdesktop-mcp.cjs"
   },
   "activationEvents": [
-    "workspaceContains:manifest.yaml",
+    "workspaceContains:src/android/AndroidManifest.xml",
     "onDebugResolve:localdesktop",
     "onDebugDynamicConfigurations:localdesktop"
   ],
@@ -209,11 +209,6 @@
       {
         "command": "localdesktop.build.release",
         "title": "Build Release APK",
-        "category": "Local Desktop"
-      },
-      {
-        "command": "localdesktop.build.installXbuild",
-        "title": "Install Patched xbuild",
         "category": "Local Desktop"
       },
       {
@@ -883,11 +878,6 @@
           "default": "",
           "markdownDescription": "Path to `adb`. Empty = `$ANDROID_HOME/platform-tools/adb`, then `adb` on `PATH`."
         },
-        "localdesktop.xPath": {
-          "type": "string",
-          "default": "",
-          "markdownDescription": "Path to the patched xbuild binary `x`. Empty = `~/.cargo/bin/x`, then `x` on `PATH`."
-        },
         "localdesktop.androidHome": {
           "type": "string",
           "default": "",
@@ -967,8 +957,7 @@
           "command": {
             "type": "string",
             "enum": [
-              "build",
-              "installXbuild"
+              "build"
             ],
             "description": "What to run."
           },
@@ -987,6 +976,10 @@
               "aab"
             ],
             "default": "apk"
+          },
+          "debuggable": {
+            "type": "boolean",
+            "description": "Mark the app debuggable (run-as, lldb). Default: on unless release."
           }
         }
       }
@@ -1039,7 +1032,7 @@
               "build": {
                 "type": "boolean",
                 "default": true,
-                "description": "Build the APK with xbuild before installing."
+                "description": "Build the APK with `cargo apk` before installing."
               },
               "profile": {
                 "type": "string",

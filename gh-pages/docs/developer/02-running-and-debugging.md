@@ -15,13 +15,13 @@ Recommended setup:
   - **Local Desktop Dev**, the project's own extension. Its source lives in [`vscode-extension/`](https://github.com/localdesktop/localdesktop.github.io/tree/main/vscode-extension). Install it from [Open VSX](https://open-vsx.org/extension/mister-teddy/localdesktop-dev) (in VS Code, download the `.vsix` and use Install from VSIX), or run it from source: open the `vscode-extension/` folder and press F5 (see [Using the maintainer tools](/docs/developer/using-the-maintainer-tools#working-on-the-extension)).
   - [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) 1.11.4 or newer, which Local Desktop Dev uses for breakpoints.
 
-Run **Local Desktop: Check Environment** from the Command Palette once. It checks adb, the Android SDK, Gradle, Java, the patched xbuild, the Rust target, lldb-server and scrcpy, and tells you how to fix anything that's missing.
+Run **Local Desktop: Check Environment** from the Command Palette once. It checks adb, the Android SDK, cargo, the Rust target, the NDK, lldb-server and scrcpy, and tells you how to fix anything that's missing.
 
 ### How to debug
 
 1. Connect a phone with USB debugging enabled, or pair one over Wi‑Fi (see below). The device shows up in the **Local Desktop** sidebar under **Devices**, and in the status bar. Click either to choose a device when several are connected.
 2. Press <kbd>F5</kbd> (or launch `Local Desktop: Debug on Android` from the Run and Debug panel). This will:
-   - Build the debug APK with xbuild. Compile errors land in the Problems view.
+   - Build the debug APK with `cargo apk`. Compile errors land in the Problems view.
    - Install it on the selected device (skipped when the APK hasn't changed).
    - Launch the app waiting for the debugger, attach LLDB inside the app's sandbox, then let the app continue.
    - Mirror the app's stdout/stderr, warnings and errors into the Debug Console.
