@@ -6,7 +6,8 @@
 //! The syscall never ran. The id syscalls, SysV IPC and `statx` (Android 8 and 9) go through the
 //! pipeline: an answer is written to x0, and a syscall the pipeline replaced (SysV IPC runs
 //! `ppoll`, `openat`, `mmap`... in the guest, `statx` runs `newfstatat`) is restarted from the
-//! `svc` with the new number, its exit handled as usual. The
+//! `svc` with the new number, its exit handled as usual. `accept`, which bionic never uses and
+//! glibc calls with no fallback, is restarted the same way as `accept4` without flags. The
 //! rest get what PRoot answers, `ENOSYS` by default, which makes libc fall back to an older
 //! syscall the policy allows.
 
@@ -43,7 +44,15 @@ pub fn on_sigsys(ctx: &mut Ctx, t: &mut Tracee, nr: i64) -> bool {
     let mut sc = Syscall::from_regs(&t.regs);
     sc.nr = nr;
     sc.new_nr = nr;
-    if EMULATED.contains(&nr) || sysvipc::TRAPPED.contains(&nr) || nr == nr::STATX {
+    if nr == nr::ACCEPT {
+        sc.new_nr = nr::ACCEPT4;
+        sc.new_args[3] = 0;
+    }
+    if EMULATED.contains(&nr)
+        || sysvipc::TRAPPED.contains(&nr)
+        || nr == nr::STATX
+        || nr == nr::ACCEPT
+    {
         syscall::emulate(ctx, t, &mut sc);
     }
     if nr == nr::STATX && sc.result.is_none() {
