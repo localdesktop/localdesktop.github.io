@@ -21,6 +21,7 @@ required-features = ["pipewire-sink"]
 assets = [
     "assets/setup-progress.html",
     "assets/unsupported.html",
+    "assets/ui",
     "assets/ld-linux-aarch64.so.1",
     "assets/wireplumber-share.tar",
     "assets/guest-mesa.tar.xz",

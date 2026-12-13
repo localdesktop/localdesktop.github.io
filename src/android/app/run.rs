@@ -13,11 +13,11 @@ use crate::android::{
         webview::ErrorVariant,
     },
     clipboard, external_display,
-    proot::launch::launch,
+    proot::{launch::launch, setup::wayland_backend},
     utils::{
         application_context::get_application_context,
         ndk::{self, run_in_jvm},
-        webview::show_webview_popup,
+        webview::{hide_webview_popup, show_webview_popup},
     },
     wireless_display,
 };
@@ -147,10 +147,6 @@ fn configure_toplevel(surface: &ToplevelSurface, width: i32, height: i32) {
 
 impl ApplicationHandler<AppUserEvent> for PolarBearApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        run_in_jvm(
-            accessibility::show_keyboard_shortcuts_prompt,
-            self.frontend.android_app.clone(),
-        );
         match self.backend {
             PolarBearBackend::WebView(ref mut backend) => {
                 accessibility::set_runtime_active(false);
@@ -172,6 +168,10 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                 );
             }
             PolarBearBackend::Wayland(ref mut backend) => {
+                run_in_jvm(
+                    accessibility::show_keyboard_shortcuts_prompt,
+                    self.frontend.android_app.clone(),
+                );
                 if backend.graphic_renderer.is_none() {
                     match bind(event_loop) {
                         Ok(winit) => backend.graphic_renderer = Some(winit),
@@ -206,6 +206,16 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppUserEvent) {
+        if let AppUserEvent::SetupFinished = event {
+            if let PolarBearBackend::WebView(_) = self.backend {
+                let android_app = self.frontend.android_app.clone();
+                self.backend = PolarBearBackend::Wayland(wayland_backend(android_app.clone()));
+                run_in_jvm(hide_webview_popup, android_app);
+                self.resumed(event_loop);
+            }
+            return;
+        }
+
         let PolarBearBackend::Wayland(backend) = &mut self.backend else {
             accessibility::drain_pending_events();
             return;
@@ -253,6 +263,7 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                     wireless_display::show_pairing_dialog(self.frontend.android_app.clone());
                 }
             }
+            AppUserEvent::SetupFinished => {}
         }
     }
 

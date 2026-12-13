@@ -5,9 +5,9 @@ description: Fixes for the most common Local Desktop problems, from "Device Unsu
 
 Most problems in Local Desktop come from a handful of causes. Find what you see below. If it's not here, see [Report a bug](#report-a-bug) at the end.
 
-## "Device Unsupported!"
+## "This device can't run Linux"
 
-When it starts, Local Desktop first checks that it can run Linux with PRoot on your device. If that test fails, you see **Device Unsupported!** instead of the installer.
+When it starts, Local Desktop first checks that it can run Linux with PRoot on your device. If that test fails, you see **This device can't run Linux** instead of the setup screen.
 
 This is rare on a normal phone. It usually means something special about the device:
 
@@ -17,23 +17,17 @@ This is rare on a normal phone. It usually means something special about the dev
 
 If [Termux](https://termux.dev/) with `proot-distro` works on the same phone, please [open an issue](https://github.com/localdesktop/localdesktop.github.io/issues) with your phone model and Android version. That means Local Desktop should work too, and we want to fix it.
 
-## The installer is stuck or fails
+## The setup is stuck or fails
 
-The first run downloads about 150 MB and then installs the desktop with `pacman`, so it needs a working internet connection the whole time.
+The first run downloads Arch Linux (about 150 MB) and then installs the desktop with `pacman` (a few hundred MB more), so it needs a working internet connection the whole time.
 
-- **The bar doesn't move for a long time.** Tap the bar to open the log. If the last lines are still changing, it's just slow. Downloading and installing several hundred packages can take 10 minutes or more on a slow connection. Keep the app open in front, with the screen on.
-- **The page is blank, or the docs don't load.** The installer page itself needs the internet to show up. Check your connection (and turn off a VPN or private DNS that blocks sites), then close and open the app.
-- **"Retrying installation... (attempt 2/10)".** Something failed (usually a download). Local Desktop tries again by itself, up to 10 times.
-- **"Failed to install desktop dependencies after 10 attempts."** Check your connection, then close the app completely (swipe it away from the recent apps) and open it again. Packages that were already downloaded are kept, so the next try is faster.
-- **The download is broken.** If extracting Arch Linux fails, Local Desktop deletes the file and downloads it again by itself.
-
-## "Installation finished, please restart the app!"
-
-That's not an error, it's good news 🎉. The app doesn't restart by itself, so close it (swipe it away from the recent apps) and open it again. Your desktop starts in a few seconds.
+- **The percentage doesn't move for a long time.** Look at the line under the step name: while it downloads, it shows how many MB are done and how fast. Tap **Show the log** to see what `pacman` is doing right now. If the last lines are still changing, it's just slow. Keep the app open in front, with the screen on.
+- **"Setup stopped".** Something failed, usually the connection. Local Desktop already tried a few times by itself. The reason is on the screen and in red in the log. Check your connection (and turn off a VPN or private DNS that blocks downloads), then tap **Try again**. What was already downloaded is kept, so it picks up where it stopped.
+- **The download is broken.** If unpacking Arch Linux fails, Local Desktop deletes the file, and **Try again** downloads it from the start.
 
 ## Black screen
 
-If you see a black screen after the installer, or after you changed a setting:
+If you see a black screen after the setup, or after you changed a setting:
 
 1. Wait 30 seconds. The very first start of the desktop takes longer than the next ones.
 2. Open [Local Desktop settings](/docs/user/changing-settings) from **App info**, tap **Restore defaults**, then **Restart Local Desktop**. This undoes any change to the commands or the user.

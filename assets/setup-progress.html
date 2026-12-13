@@ -2,186 +2,593 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Welcome to Local Desktop</title>
-    <script src="https://cdn.jsdelivr.net/npm/vue@2/dist/vue.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Setting up Local Desktop</title>
+    <link rel="stylesheet" href="ui/theme.css" />
     <style>
-      ::selection {
-        background-color: rgba(144, 238, 144, 0.5);
+      /* Everything fits the screen: only the log scrolls, and only inside its own panel. */
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+      }
+      .bar {
+        flex: none;
+      }
+      .page {
+        flex: 1;
+        min-height: 0;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        padding: 20px 16px 18px;
+        overflow: hidden;
+      }
+      body:not(.is-log-open) .page {
+        overflow-y: auto;
+      }
+      .page > * {
+        flex: none;
+      }
+
+      .headline {
+        font-size: clamp(26px, 7.2vw, 52px);
+      }
+      .lead {
+        margin: 0;
+      }
+
+      .progress {
+        display: flex;
+        flex-direction: column;
+        padding: 16px;
+      }
+      .progress__top {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 10px;
+      }
+      .progress__title {
+        min-width: 0;
+      }
+      .progress__title .label {
+        color: var(--muted);
+      }
+      .progress__step {
+        margin-top: 8px;
+        font: 700 18px/1.15 var(--pixel);
+        text-transform: uppercase;
+      }
+      .progress__percent {
+        flex: none;
+        font: 700 38px/0.9 var(--pixel);
+        color: var(--green);
+        text-shadow: 3px 3px 0 var(--black);
+      }
+      .progress__percent small {
+        margin-left: 2px;
+        font: 600 22px/1 var(--mono);
+        text-shadow: none;
+      }
+      .is-failed .progress__percent {
+        color: var(--red);
+      }
+      .progress__detail {
+        min-height: 1.55em;
+        margin: 0 0 12px;
+        overflow-wrap: anywhere;
+      }
+
+      /* Blocky bar: green cells on black */
+      .meter {
+        height: 30px;
+        padding: 4px;
+        background: var(--black);
+        border: 3px solid var(--black);
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .meter__fill {
+        height: 100%;
+        width: 0;
+        background: repeating-linear-gradient(90deg, var(--green) 0 14px, transparent 14px 18px);
+        transition: width 0.4s steps(6, end);
+      }
+      .is-failed .meter__fill {
+        background: repeating-linear-gradient(90deg, var(--red) 0 14px, transparent 14px 18px);
+      }
+
+      .steps {
+        list-style: none;
+        margin: 14px 0 0;
+        padding: 0;
+        display: grid;
+        gap: 2px;
+      }
+      .steps li {
+        display: grid;
+        grid-template-columns: 22px 1fr auto;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 10px;
+        background: var(--panel-raised);
+        color: var(--muted);
+      }
+      .steps li.is-active {
+        color: var(--text);
+        box-shadow: inset 3px 0 0 var(--green);
+      }
+      .steps li.is-done {
+        color: var(--text);
+      }
+      .steps li.is-failed {
+        color: var(--text);
+        box-shadow: inset 3px 0 0 var(--red);
+      }
+      .step__name {
+        font: 700 12px/1.2 var(--pixel);
+        text-transform: uppercase;
+      }
+      .step__value {
+        font: 600 12px/1 var(--mono);
+        color: var(--green);
+      }
+
+      .progress__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 14px;
+      }
+      .button[hidden] {
+        display: none;
+      }
+
+      /* The space under the progress: tips while it runs, the log when asked for */
+      .aside {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        container: aside / size;
+      }
+      .is-log-open .tips,
+      .logpanel {
+        display: none;
+      }
+      .is-log-open .logpanel {
+        display: flex;
+      }
+
+      .tips {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 0;
+      }
+      .tips__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: var(--muted);
+      }
+      .tips__dots {
+        display: flex;
+        gap: 6px;
+      }
+      .tips__dots button {
+        width: 10px;
+        height: 10px;
+        padding: 0;
+        border: 0;
+        background: var(--line);
+        cursor: pointer;
+      }
+      .tips__dots button.is-current {
+        background: var(--text);
+      }
+      .tip {
+        display: none;
+      }
+      .tip.is-current {
+        display: flex;
+      }
+      @container aside (max-height: 120px) {
+        .tips {
+          display: none;
+        }
+      }
+      @container aside (min-height: 560px) {
+        .tip {
+          display: flex;
+        }
+        .tips__dots {
+          display: none;
+        }
+      }
+
+      .logpanel {
+        flex: 1;
+        min-height: 0;
+        flex-direction: column;
+        background: var(--black);
+      }
+      .logpanel__bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 12px;
+        background: var(--panel-raised);
+        border-bottom: 3px solid var(--black);
+        color: var(--muted);
+      }
+      .logpanel__bar i {
+        width: 9px;
+        height: 9px;
+        background: var(--red);
+      }
+      .logpanel__bar i:nth-child(2) {
+        background: var(--yellow);
+      }
+      .logpanel__bar i:nth-child(3) {
+        background: var(--green);
+      }
+      .logpanel__bar .label {
+        margin-left: 8px;
+        font-size: 11px;
+      }
+      .log {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        padding: 10px 12px;
+        font: 400 12px/1.5 var(--mono);
+        overscroll-behavior: contain;
+      }
+      .log div {
+        display: grid;
+        grid-template-columns: 64px 1fr;
+        gap: 10px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .log time {
+        color: #5d6070;
+      }
+      .log .is-error {
+        color: #ff7b72;
+      }
+
+      .cursor {
+        display: inline-block;
+        width: 0.6em;
+        height: 1em;
+        margin-left: 4px;
+        vertical-align: -0.12em;
+        background: var(--green);
+        animation: blink 1s steps(2, start) infinite;
+      }
+
+      /* One column: the log takes the room of the step list */
+      .is-log-open .steps {
+        display: none;
+      }
+
+      /* Shorter screens */
+      @media (max-height: 800px) {
+        .is-log-open .lead {
+          display: none;
+        }
+      }
+      @media (max-height: 700px) {
+        .page {
+          gap: 12px;
+          padding-block: 14px 12px;
+        }
+        .progress {
+          padding: 12px;
+        }
+        .steps {
+          margin-top: 10px;
+        }
+        .steps li {
+          padding-block: 6px;
+        }
+        .progress__actions {
+          margin-top: 10px;
+        }
+      }
+      @media (max-height: 560px) {
+        .page {
+          gap: 12px;
+          padding-top: 14px;
+        }
+        .headline {
+          font-size: 24px;
+        }
+        .lead,
+        .steps {
+          display: none;
+        }
+        .progress {
+          padding: 12px;
+        }
+      }
+
+      /* Landscape: progress on the left, tips or the log on the right */
+      @media (orientation: landscape) and (min-width: 760px) {
+        .page {
+          max-width: 1180px;
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr);
+          grid-template-areas: "intro aside" "progress aside";
+          column-gap: 28px;
+          padding: 24px 28px;
+        }
+        .intro {
+          grid-area: intro;
+        }
+        .progress {
+          grid-area: progress;
+          align-self: start;
+        }
+        .aside {
+          grid-area: aside;
+        }
+        .is-log-open .steps {
+          display: grid;
+        }
+      }
+      @media (orientation: landscape) and (min-width: 760px) and (max-height: 560px) {
+        .is-log-open .steps {
+          display: none;
+        }
       }
     </style>
   </head>
 
-  <body style="margin: 0">
-    <div
-      style="display: flex; flex-direction: column; height: 100vh; width: 100vw"
-    >
-      <div style="flex: 1; position: relative">
-        <iframe
-          sandbox="allow-same-origin allow-popups allow-top-navigation-by-user-activation"
-          src="https://localdesktop.github.io/docs/user/getting-started"
-          style="border: none; width: 100%; height: 100%"
-        ></iframe>
-        <div
-          v-if="showFullLog"
-          style="
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            overflow-y: auto;
-            background-color: rgba(30, 30, 30);
-            color: white;
-            font-family: monospace;
-            padding: 10px;
-            z-index: 1;
-            display: flex;
-            flex-direction: column-reverse; /* Reverse the order of logs */
-          "
-        >
-          <div
-            v-for="log in logs"
-            :key="log.id"
-            :style="{
-              display: 'flex',
-              flex: 'none',
-              marginBottom: '5px',
-              color: log.isError ? '#ff0000' : 'white'
-            }"
-          >
-            <div
-              style="
-                color: gray;
-                font-weight: bold;
-                margin-right: 10px;
-                flex-shrink: 0;
-              "
-            >
-              {{ new Date(log.timestamp).toLocaleTimeString() }}
-            </div>
-            <!-- Prettier may append line breaks/indents before and after the message. And white-space: pre-wrap will show all these line breaks/indents to the user. So we must turn it off for the next line -->
-            <!-- prettier-ignore -->
-            <div style="flex: 1; white-space: pre-wrap">{{ log.message }}</div>
+  <body>
+    <header class="bar">
+      <img src="ui/logo.png" alt="" />
+      <b>Local Desktop</b>
+      <span class="tag"><span id="dot" class="dot is-busy"></span><span id="status">Installing</span></span>
+    </header>
+
+    <main class="page">
+      <div class="intro">
+        <h1 class="headline" id="headline">Setting up<br />your <span class="accent">desktop.</span></h1>
+        <p class="lead" id="lead">
+          Local Desktop is installing Arch Linux and the Xfce desktop into its own storage. It takes a few
+          minutes, and it only happens once.
+        </p>
+      </div>
+
+      <section class="panel progress" id="progress">
+        <div class="progress__top">
+          <div class="progress__title">
+            <div class="label">Now</div>
+            <div class="progress__step" id="step">Connecting<span class="cursor"></span></div>
           </div>
+          <div class="progress__percent"><span id="percent">0</span><small>%</small></div>
         </div>
-      </div>
-      <div
-        @click="toggleView"
-        style="
-          position: relative;
-          flex: none;
-          padding: 10px;
-          background-color: black;
-          font-family: monospace;
-          display: flex;
-          justify-content: space-between;
-          color: white;
-          cursor: pointer;
-          -webkit-tap-highlight-color: transparent;
-          user-select: none;
-        "
-      >
-        <div
-          :style="{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            height: '100%',
-            width: progress + '%',
-            backgroundColor: progressBarColor,
-            zIndex: 0
-          }"
-        ></div>
-        <span
-          style="
-            flex: 1;
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            position: relative;
-            z-index: 1;
-            padding-right: 12px;
-          "
-        >
-          {{ message }}
-        </span>
-        <span style="flex: none; position: relative; z-index: 1"
-          ><span>{{ progress }}</span>%
-        </span>
-      </div>
-    </div>
+        <p class="progress__detail" id="detail"></p>
+        <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="meter">
+          <div class="meter__fill" id="fill"></div>
+        </div>
+        <ol class="steps" id="steps"></ol>
+        <div class="progress__actions">
+          <button class="button button--red" id="retry" hidden>Try again</button>
+          <button class="button button--ghost" id="toggle-log">Show the log</button>
+        </div>
+      </section>
+
+      <section class="aside">
+        <div class="tips">
+          <div class="tips__head">
+            <span class="label">While you wait</span>
+            <span class="tips__dots" id="dots"></span>
+          </div>
+          <article class="panel card tip">
+            <span class="tile tile--green" data-icon="phone"></span>
+            <div>
+              <h3 class="text--green">Keep this screen open</h3>
+              <p>Setup runs while Local Desktop is on screen. In the background, Android may pause it.</p>
+            </div>
+          </article>
+          <article class="panel card tip">
+            <span class="tile tile--yellow" data-icon="alert"></span>
+            <div>
+              <h3 class="text--yellow">Android 12 or newer?</h3>
+              <p>Android may close apps that start many processes, like a Linux desktop. Turn that off once.</p>
+              <a class="text--yellow" href="https://localdesktop.github.io/docs/user/getting-started#read-this-if-you-use-android-12-or-newer">Show me how &rarr;</a>
+            </div>
+          </article>
+          <article class="panel card tip">
+            <span class="tile tile--blue" data-icon="lock"></span>
+            <div>
+              <h3 class="text--blue">No root needed</h3>
+              <p>Linux lives in the app's own storage. Nothing else on your phone changes.</p>
+            </div>
+          </article>
+          <article class="panel card tip">
+            <span class="tile tile--purple" data-icon="book"></span>
+            <div>
+              <h3 class="text--purple">The user manual</h3>
+              <p>Gestures, keyboards, sound and installing apps. A copy lands on your desktop too.</p>
+              <a class="text--purple" href="https://localdesktop.github.io/docs/user/getting-started">Read it &rarr;</a>
+            </div>
+          </article>
+        </div>
+
+        <div class="panel logpanel">
+          <div class="logpanel__bar"><i></i><i></i><i></i><span class="label">Setup log</span></div>
+          <div class="log" id="log"></div>
+        </div>
+      </section>
+    </main>
 
     <script>
-      new Vue({
-        el: "body > div",
-        data() {
-          return {
-            showFullLog: false,
-            progress: 0,
-            logs: [],
-            logCounter: 0,
-            hasError: false,
-          };
-        },
-        computed: {
-          message() {
-            return this.logs.length > 0
-              ? this.logs[0].message
-              : "Installing...";
-          },
-          progressBarColor() {
-            return this.hasError ? "#ff0000" : "#006400";
-          },
-        },
-        methods: {
-          toggleView() {
-            this.showFullLog = !this.showFullLog;
-          },
-          handleWebSocketMessage(data) {
-            this.progress = data.progress;
+      const ICONS = {
+        check: ["......##", ".....###", "##..###.", "######..", ".####...", "..##...."],
+        arrow: ["##....", "####..", "######", "######", "####..", "##...."],
+        dot: ["##", "##"],
+        cross: ["##..##", "######", ".####.", ".####.", "######", "##..##"],
+        phone: ["#######", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#######", "###.###", "#######"],
+        alert: ["..##..", "..##..", "..##..", "..##..", "..##..", "......", "..##..", "..##.."],
+        lock: ["..####..", ".##..##.", ".#....#.", "########", "###..###", "###..###", "########", "########"],
+        book: ["###.###", "#..#..#", "#..#..#", "#..#..#", "#..#..#", "###.###"],
+      };
 
-            const isError = data.isError || false;
-            this.hasError = isError;
+      function icon(name, color, cell) {
+        const rows = ICONS[name];
+        const w = Math.max(...rows.map((r) => r.length));
+        let d = "";
+        rows.forEach((row, y) =>
+          [...row].forEach((c, x) => {
+            if (c === "#") d += `M${x} ${y}h1v1h-1z`;
+          })
+        );
+        return `<svg class="icon" width="${w * cell}" height="${rows.length * cell}" viewBox="0 0 ${w} ${rows.length}" aria-hidden="true"><path fill="${color}" d="${d}"/></svg>`;
+      }
 
-            if (this.progress === 100 && !this.hasError) {
-              alert("Installation finished, please restart the app!");
-            }
-
-            this.logs.unshift({
-              id: this.logCounter++,
-              timestamp: Date.now(),
-              message: data.message,
-              isError: isError,
-            });
-            if (this.logs.length > 100) {
-              this.logs.pop();
-            }
-          },
-        },
-        mounted() {
-          const params = new URLSearchParams(window.location.search);
-          const port = params.get("port");
-          const ws = new WebSocket(`ws://127.0.0.1:${port}`, "rust-websocket");
-
-          ws.onopen = () => {
-            console.log("WebSocket connection established");
-          };
-
-          ws.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            this.handleWebSocketMessage(data);
-          };
-
-          ws.onclose = () => {
-            console.log("WebSocket connection closed");
-          };
-
-          ws.onerror = (error) => {
-            console.error("WebSocket error:", error);
-          };
-        },
+      document.querySelectorAll("[data-icon]").forEach((el) => {
+        el.innerHTML = icon(el.dataset.icon, "#08080a", 4);
       });
+
+      const $ = (id) => document.getElementById(id);
+
+      const tips = [...document.querySelectorAll(".tip")];
+      let tip = 0;
+      $("dots").innerHTML = tips.map((_, i) => `<button aria-label="Tip ${i + 1}"></button>`).join("");
+      const dots = [...$("dots").children];
+      function showTip(i) {
+        tip = (i + tips.length) % tips.length;
+        tips.forEach((t, j) => t.classList.toggle("is-current", j === tip));
+        dots.forEach((d, j) => d.classList.toggle("is-current", j === tip));
+      }
+      dots.forEach((d, i) => d.addEventListener("click", () => showTip(i)));
+      showTip(0);
+      setInterval(() => showTip(tip + 1), 8000);
+
+      let state = null;
+      let socket = null;
+
+      function render() {
+        if (!state) return;
+        const stick = atBottom();
+        const percent = Math.floor(state.progress * 100);
+        const active = state.steps.find((s) => s.status === "active" || s.status === "failed");
+        const failed = !!state.error;
+
+        $("progress").classList.toggle("is-failed", failed);
+        $("percent").textContent = percent;
+        $("fill").style.width = `${state.progress * 100}%`;
+        $("meter").setAttribute("aria-valuenow", percent);
+
+        if (state.finished) {
+          $("headline").innerHTML = 'All set.<br /><span class="accent">Welcome.</span>';
+          $("lead").textContent = "Your Linux desktop is ready. Starting it now.";
+          $("step").innerHTML = 'Starting the desktop<span class="cursor"></span>';
+          $("detail").textContent = "";
+          $("status").textContent = "Ready";
+          $("dot").className = "dot";
+        } else if (failed) {
+          $("headline").innerHTML = 'Setup<br /><span class="accent">stopped.</span>';
+          $("lead").textContent = "Nothing is lost: trying again picks up where it stopped.";
+          $("step").textContent = active ? active.title : "Setup";
+          $("detail").textContent = state.error;
+          $("status").textContent = "Stopped";
+          $("dot").className = "dot is-error";
+        } else {
+          $("headline").innerHTML = 'Setting up<br />your <span class="accent">desktop.</span>';
+          $("step").innerHTML = `${active ? active.title : "Getting ready"}<span class="cursor"></span>`;
+          $("detail").textContent = active ? active.detail : "";
+          $("status").textContent = "Installing";
+          $("dot").className = "dot is-busy";
+        }
+        $("retry").hidden = !failed;
+        if (failed && !logOpen()) toggleLog();
+
+        $("steps").innerHTML = state.steps
+          .map((s) => {
+            const mark =
+              s.status === "done"
+                ? icon("check", "#3fd052", 2.5)
+                : s.status === "active"
+                ? icon("arrow", "#3fd052", 2.5)
+                : s.status === "failed"
+                ? icon("cross", "#ec3b30", 2.5)
+                : icon("dot", "#5d6070", 3);
+            const value = s.status === "active" ? `${Math.floor(s.fraction * 100)}%` : "";
+            return `<li class="is-${s.status}">${mark}<span class="step__name">${escape(s.title)}</span><span class="step__value">${value}</span></li>`;
+          })
+          .join("");
+        if (stick) $("log").scrollTop = $("log").scrollHeight;
+      }
+
+      function escape(text) {
+        return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      }
+
+      function addLines(newLines) {
+        const log = $("log");
+        const stick = atBottom();
+        for (const line of newLines) {
+          const row = document.createElement("div");
+          if (line.error) row.className = "is-error";
+          const time = new Date(line.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+          row.innerHTML = `<time>${time}</time><span>${escape(line.text)}</span>`;
+          log.appendChild(row);
+        }
+        while (log.childElementCount > 600) log.removeChild(log.firstChild);
+        if (stick) log.scrollTop = log.scrollHeight;
+      }
+
+      function atBottom() {
+        const log = $("log");
+        return !logOpen() || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      }
+
+      const logOpen = () => document.body.classList.contains("is-log-open");
+
+      function toggleLog() {
+        const open = document.body.classList.toggle("is-log-open");
+        $("toggle-log").textContent = open ? "Hide the log" : "Show the log";
+        if (open) $("log").scrollTop = $("log").scrollHeight;
+      }
+
+      $("toggle-log").addEventListener("click", toggleLog);
+      $("retry").addEventListener("click", () => {
+        if (socket && socket.readyState === WebSocket.OPEN) socket.send("retry");
+      });
+
+      function connect() {
+        const port = new URLSearchParams(location.search).get("port");
+        socket = new WebSocket(`ws://127.0.0.1:${port}`, "rust-websocket");
+        socket.onopen = () => {
+          $("log").textContent = "";
+        };
+        socket.onmessage = (event) => {
+          const message = JSON.parse(event.data);
+          if (message.type === "state") {
+            state = message;
+            render();
+          } else if (message.type === "log") {
+            addLines(message.lines);
+          }
+        };
+        socket.onclose = () => setTimeout(connect, 1000);
+      }
+      connect();
     </script>
   </body>
 </html>

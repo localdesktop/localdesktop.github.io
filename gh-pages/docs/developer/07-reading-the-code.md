@@ -70,7 +70,7 @@ So `android/main.rs` is the genesis of all the spaghetti code. In case you get l
 | `backend/wayland/input.rs` | The winit input types, wrapped for Smithay |
 | `backend/wayland/bind.rs` | Creates the `wayland-0` socket in the guest's `/tmp` |
 | `backend/pipewire_standalone_aaudio.rs` | Starts and watches PipeWire, WirePlumber and pipewire-pulse on the Android side |
-| `proot/setup.rs` | The 13 setup stages, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
+| `proot/setup.rs`, `proot/setup/` | The first-run setup and the fixes applied on every start, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
 | `proot/process.rs` | Builds the `proot` command line: binds, environment, user |
 | `proot/launch.rs` | Runs the **Launch** command once the compositor is ready |
 | `AndroidManifest.xml`, `res/` | The Android manifest (package name, permissions, activities, services) and resources (strings, icons). **The package name comes from here**, so don't hard-code it anywhere else |
@@ -119,9 +119,9 @@ flowchart TD
         Backend --> Webview["🌐 WebviewBackend"]
         Backend --> Wayland["🎨 WaylandBackend"]
 
-        WebviewTasks["📘 Show setup-progress.html, with the docs in an iframe"]
+        WebviewTasks["📘 Show setup-progress.html"]
         WebviewProgress["⏳ Send progress over a local WebSocket"]
-        WebviewBg["⚙️ Run the 13 setup stages in the background"]
+        WebviewBg["⚙️ Download, unpack and install in the background"]
 
         WaylandStart["🖼️ Start the Smithay compositor with EGL, listen on /tmp/wayland-0"]
         Audio["🔊 Start PipeWire and the AAudio sink"]

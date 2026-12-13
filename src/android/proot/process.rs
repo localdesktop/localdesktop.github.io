@@ -201,9 +201,9 @@ impl ArchProcess {
                 .expect("Failed to run command");
 
             let reader = BufReader::new(child.stdout.take().unwrap());
-            for line in reader.lines() {
-                let line = line.unwrap();
-                log(line);
+            for line in reader.split(b'\n') {
+                let Ok(line) = line else { break };
+                log(String::from_utf8_lossy(&line).trim_end_matches('\r').to_string());
             }
 
             child

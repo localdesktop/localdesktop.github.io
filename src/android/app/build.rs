@@ -29,7 +29,7 @@ pub enum PolarBearBackend {
 impl PolarBearApp {
     pub fn build(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> Self {
         Self {
-            backend: setup(android_app.clone()),
+            backend: setup(android_app.clone(), proxy.clone()),
             frontend: PolarBearFrontend { android_app, proxy },
         }
     }
