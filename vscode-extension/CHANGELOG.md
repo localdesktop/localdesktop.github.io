@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Build with `cargo apk` instead of xbuild and Gradle.
+
 ## 0.2.1
 
 - Support :emoji: shortcodes in chat messages, with suggestions as you type.

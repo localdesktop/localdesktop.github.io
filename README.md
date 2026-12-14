@@ -18,63 +18,37 @@ _Proof of Concept: A Pixel Tablet running the XFCE desktop environment inside a 
 
 ### How to build an APK
 
+One command builds the APK, from the repository root:
+
+```bash
+cargo apk            # debug APK
+cargo apk --release  # release APK
+cargo apk run        # build, install with adb and start the app
+```
+
+The APK is written to `target/apk/<debug|release>/localdesktop.apk`. Only arm64 devices are supported.
+
 #### Termux
 
-You can build the Local Desktop APK directly on your Android device. This is simple because no cross-compilation is needed. However, we only ship prebuilt libs for arm64, so this option only works on ARM64.
+You can build the APK directly on your Android device. No NDK, SDK or JDK is needed:
 
-For Termux, there are two supported approaches:
+```
+pkg i rust
+cargo apk --release
+```
 
-1. **Simple build (no `xbuild`)**
-
-   Install Rust:
-
-   ```
-   pkg i rust
-   ```
-
-   Then run:
-
-   ```bash
-   cargo run
-   ```
-
-   This uses the built-in Rust APK builder and writes `localdesktop.apk` in the project root.
-
-2. **`xbuild`-based build**
-
-   This matches the desktop cross-build pipeline more closely and is better for repeated APK builds:
-
-   ```bash
-   bash scripts/build-termux.sh
-   ```
-
-   This script installs the required Termux packages, bootstraps the patched `xbuild` toolchain, downloads the Android SDK build-tools, and writes the APK to `target/x/release/android/localdesktop.apk`.
-
-For the simple `cargo run` flow, you can install the APK with `termux-open localdesktop.apk`, but in some cases you may need to `mv localdesktop.apk ~/storage/downloads` and install it from there. Make sure you have run `termux-setup-storage` before moving it outside Termux.
+`bash scripts/build-termux.sh` does the same. Install the APK with `termux-open target/apk/release/localdesktop.apk`, but in some cases you may need to `mv` it to `~/storage/downloads` and install it from there. Make sure you have run `termux-setup-storage` before moving it outside Termux.
 
 #### Linux/Mac/Windows
 
-The above option is suitable for quick development on Android. However, if you need to build an AAB (for distribution to Google Play), debug with Visual Studio Code, or compile for unsupported targets (like x64 Android), then you need to cross-build it from your PC.
-Along with Rust, please make sure you have these components installed:
-
-```
-brew install llvm lld gradle@8
-```
-
-Then install our local version of xbuild:
+Along with Rust, you need the Android target and the Android NDK:
 
 ```bash
-cargo install --path patches/xbuild/xbuild --force
-x build --release --platform android --arch arm64 --format apk
+rustup target add aarch64-linux-android
+brew install android-ndk # or the NDK from Android Studio's SDK Manager, or set ANDROID_NDK_HOME
 ```
 
-Alternatively, trigger the default build task by pressing `Ctrl+Shift+B`.
-
-You can find the output APK in:
-
-```bash
-open target/x/release/android/gradle/app/build/outputs/apk/debug/app-debug.apk
-```
+Then run `cargo apk`, or trigger the default build task by pressing `Ctrl+Shift+B`. `cargo apk --aab` builds an Android App Bundle for Google Play.
 
 #### Docker
 
@@ -84,11 +58,7 @@ If you have issues setting up your local development environment as detailed abo
 make build-docker
 ```
 
-You can find the output APK in:
-
-```bash
-open target/x/release/android/localdesktop.apk
-```
+The APK is copied to `localdesktop.apk` in the project root.
 
 ### How to develop
 

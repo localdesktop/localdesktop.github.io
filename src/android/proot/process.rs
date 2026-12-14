@@ -43,9 +43,11 @@ impl ArchProcess {
 
     fn try_proot_probe(rootfs: &Path, guest_program: &str, args: &[&str]) -> bool {
         let context = get_application_context();
-        let proot_loader = context.native_library_dir.join("libproot_loader.so");
+        let proot_loader = context
+            .native_library_dir
+            .join("liblocaldesktop_proot_loader.so");
 
-        let mut process = Command::new(context.native_library_dir.join("libproot.so"));
+        let mut process = Command::new(context.native_library_dir.join("liblocaldesktop_proot.so"));
         process
             .env("PROOT_LOADER", &proot_loader)
             .env("PROOT_TMP_DIR", &context.data_dir);
@@ -103,11 +105,13 @@ impl ArchProcess {
         let context = get_application_context();
         let user = self.user.as_deref().unwrap_or("root");
 
-        let mut process = Command::new(context.native_library_dir.join("libproot.so"));
+        let mut process = Command::new(context.native_library_dir.join("liblocaldesktop_proot.so"));
         process
             .env(
                 "PROOT_LOADER",
-                context.native_library_dir.join("libproot_loader.so"),
+                context
+                    .native_library_dir
+                    .join("liblocaldesktop_proot_loader.so"),
             )
             .env("PROOT_TMP_DIR", context.data_dir);
 
@@ -197,9 +201,9 @@ impl ArchProcess {
                 .expect("Failed to run command");
 
             let reader = BufReader::new(child.stdout.take().unwrap());
-            for line in reader.lines() {
-                let line = line.unwrap();
-                log(line);
+            for line in reader.split(b'\n') {
+                let Ok(line) = line else { break };
+                log(String::from_utf8_lossy(&line).trim_end_matches('\r').to_string());
             }
 
             child

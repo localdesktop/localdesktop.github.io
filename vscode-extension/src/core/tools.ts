@@ -155,7 +155,7 @@ export const TOOLS: ToolDef<any>[] = [
   tool({
     name: "doctor",
     title: "Check environment",
-    description: "Check the build/debug toolchain (adb, Android SDK, xbuild, Gradle, Java, Rust target, lldb-server, symbolizer, scrcpy).",
+    description: "Check the build/debug toolchain (adb, Android SDK, cargo, Rust target, NDK, lldb-server, symbolizer, scrcpy).",
     input: {},
     annotations: { readOnlyHint: true },
     async run(_args, rt) {
@@ -223,7 +223,7 @@ export const TOOLS: ToolDef<any>[] = [
   tool({
     name: "build_apk",
     title: "Build APK",
-    description: "Build the APK with the patched xbuild (arm64). Takes minutes. Returns rustc errors and the APK path.",
+    description: "Build the APK with `cargo apk` (arm64). Takes minutes. Returns rustc errors and the APK path.",
     input: { profile: z.enum(["debug", "release"]).default("debug") },
     async run(args, rt) {
       let lines = 0;
@@ -232,7 +232,7 @@ export const TOOLS: ToolDef<any>[] = [
         signal: rt.signal,
         onLine: (line) => {
           lines++;
-          if (lines % 25 === 0 || /Compiling localdesktop|Running gradle|BUILD SUCCESSFUL/i.test(line)) rt.progress?.(line.slice(0, 200));
+          if (lines % 25 === 0 || /Compiling localdesktop|Packaging|Finished/.test(line)) rt.progress?.(line.slice(0, 200));
         },
       });
       const diag = result.diagnostics.filter((d) => d.severity === "error");

@@ -7,18 +7,21 @@ Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in pr
 | Path | What |
 |---|---|
 | `src/android/` | The app: `main.rs` (`android_main`), compositor backend, proot, PipeWire/AAudio, accessibility keyboard (Java under `src/android/java/`) |
-| `src/bin/` | `build_apk` (on-device builder), `build_docs` (PDF manuals), the PipeWire AAudio sink |
-| `manifest.yaml` | Android manifest/config for xbuild. **The package name comes from here**; don't hard-code it |
-| `patches/` | Vendored, patched xbuild, smithay, winit, proot and libxkbcommon builds, plus the guest's GPU Mesa (`build-mesa`) |
+| `src/android/AndroidManifest.xml`, `src/android/res/` | The Android manifest and resources. **The package name comes from the manifest's `package` attribute**; don't hard-code it |
+| `src/bin/` | `build_docs` (PDF manuals), the PipeWire AAudio sink |
+| `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, prebuilt libs, proot) is `[package.metadata.android]` in `Cargo.toml` |
+| `proot/` | Our PRoot in Rust (tracer and loader). `cargo apk` always builds it in release and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so` |
+| `patches/` | Vendored, patched smithay, winit and libxkbcommon builds, plus the guest's GPU Mesa (`build-mesa`) |
 | `gh-pages/` | Docusaurus website: `blog/`, `docs/user/`, `docs/developer/`, plus `bear-war/`, the game shown on the home page (CI builds it into `static/bear-war/`) |
 | `vscode-extension/` | The "Local Desktop Dev" editor extension and the device tools described below |
 
 ## Build and run
 
-- Build: `x build --platform android --arch arm64 --format apk` (debug) or add `--release`. `x` is the patched xbuild: `cargo install --path patches/xbuild/xbuild --force`.
-- Debug APK: `target/x/debug/android/gradle/app/build/outputs/apk/debug/app-debug.apk`. Unstripped `.so` files for symbols: `target/x/debug/android/gradle/app/src/main/jniLibs/arm64-v8a/`.
+- Build: `cargo apk` (debug) or `cargo apk --release`; `--aab` builds an App Bundle, `cargo apk run` also installs and starts the app, `cargo apk --help` lists the rest. Needs the `aarch64-linux-android` Rust target and the Android NDK; no JDK, Gradle or SDK.
+- Output: `target/apk/<debug|release>/localdesktop.apk` (in cargo's target directory). Unstripped app library for symbols: `target/aarch64-linux-android/debug/liblocaldesktop.so`.
+- `src/android/dex/classes.dex` is committed. After changing `src/android/java/`, `cargo apk` rebuilds it when a JDK and SDK build-tools are around (or run `cargo apk dex`); commit it with `sources.sha256`.
 - Only arm64 devices are supported.
-- **Never uninstall the app to fix a signature mismatch without asking.** Uninstalling deletes the Arch Linux rootfs in the app's data.
+- **Never uninstall the app to fix a signature mismatch without asking.** Uninstalling deletes the Arch Linux rootfs in the app's data. `cargo apk run` refuses to.
 
 ## Device tools (MCP server and CLI)
 

@@ -5,10 +5,14 @@ import { shJoin, shQuote } from "../../src/core/shell";
 import { compareVersions } from "../../src/core/env";
 
 describe("manifest", () => {
-  it("reads the package from manifest.yaml (both names)", () => {
-    expect(parseManifestPackage("android:\n  manifest:\n    package: app.polarbear\n")).toBe("app.polarbear");
-    expect(parseManifestPackage("android:\n  manifest:\n    package: io.github.localdesktop\n")).toBe("io.github.localdesktop");
-    expect(parseManifestPackage("icon: x\n")).toBeUndefined();
+  it("reads the package from AndroidManifest.xml (both names)", () => {
+    expect(parseManifestPackage('<manifest package="app.polarbear"/>')).toBe("app.polarbear");
+    expect(
+      parseManifestPackage(
+        '<?xml version="1.0"?>\n<!-- <manifest package="no"> -->\n<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n    package="io.github.localdesktop">\n  <application android:package="no"/>\n</manifest>\n',
+      ),
+    ).toBe("io.github.localdesktop");
+    expect(parseManifestPackage("<manifest><application/></manifest>")).toBeUndefined();
   });
   it("reads the real repository", () => {
     const info = readAppInfo(path.resolve(__dirname, "../../.."));
@@ -38,6 +42,6 @@ describe("compareVersions", () => {
 
 describe("parseCargoToml array tables", () => {
   it("ignores [[bin]] names", () => {
-    expect(parseCargoToml('[package]\nname = "localdesktop"\n[lib]\ncrate-type = ["lib"]\n[[bin]]\nname = "build_apk"\n').libName).toBeUndefined();
+    expect(parseCargoToml('[package]\nname = "localdesktop"\n[lib]\ncrate-type = ["lib"]\n[[bin]]\nname = "build_docs"\n').libName).toBeUndefined();
   });
 });

@@ -1,9 +1,13 @@
 package io.github.localdesktop;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.PopupWindow;
@@ -31,6 +35,16 @@ public final class SetupWebView {
         });
     }
 
+    /** Closes the setup screen, once the desktop is ready to take over. */
+    public static void hide(final Activity activity) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                dismissCurrent();
+            }
+        });
+    }
+
     private static void showOnUiThread(final Activity activity, final String url) {
         if (currentActivity == activity && webView != null && popup != null) {
             if (!url.equals(currentUrl)) {
@@ -50,7 +64,24 @@ public final class SetupWebView {
 
         webView = new WebView(activity);
         webView.getSettings().setJavaScriptEnabled(true);
-        webView.setWebViewClient(new WebViewClient());
+        webView.setBackgroundColor(0xff0e0f13);
+        webView.setWebViewClient(new WebViewClient() {
+            // Links to the manual and elsewhere open in the browser, so setup stays on screen.
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme();
+                if (!"http".equals(scheme) && !"https".equals(scheme)) {
+                    return false;
+                }
+                try {
+                    activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                } catch (ActivityNotFoundException ignored) {
+                    // No browser installed.
+                }
+                return true;
+            }
+        });
         webView.loadUrl(url);
 
         popup = new PopupWindow(

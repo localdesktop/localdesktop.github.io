@@ -50,12 +50,12 @@ describe("parseProcessList", () => {
   it("parses toybox ps output", () => {
     const out = `  PID   UID     RSS NAME
 12345 10234  250000 io.github.localdesktop
-12400 10234   12000 /data/app/~~x/lib/arm64/libproot.so
+12400 10234   12000 /data/app/~~x/lib/arm64/liblocaldesktop_proot.so
 1     0        3000 init
 `;
     expect(parseProcessList(out)).toEqual([
       { pid: 12345, uid: 10234, rssKb: 250000, name: "io.github.localdesktop" },
-      { pid: 12400, uid: 10234, rssKb: 12000, name: "/data/app/~~x/lib/arm64/libproot.so" },
+      { pid: 12400, uid: 10234, rssKb: 12000, name: "/data/app/~~x/lib/arm64/liblocaldesktop_proot.so" },
       { pid: 1, uid: 0, rssKb: 3000, name: "init" },
     ]);
   });

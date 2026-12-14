@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { installXbuildCommand, xbuildCommand } from "../core/build";
+import { apkCommand } from "../core/build";
 import type { ToolPaths } from "../core/env";
 import { LdError } from "../core/errors";
 import type { Profile } from "../core/workspace";
@@ -7,21 +7,16 @@ import type { Profile } from "../core/workspace";
 export const TASK_TYPE = "localdesktop";
 
 interface LdTaskDefinition extends vscode.TaskDefinition {
-  command: "build" | "installXbuild";
+  command: "build";
   profile?: Profile;
   format?: "apk" | "aab";
+  debuggable?: boolean;
 }
 
 function makeTask(root: string, def: LdTaskDefinition, paths: ToolPaths, folder: vscode.WorkspaceFolder | vscode.TaskScope): vscode.Task {
-  if (def.command === "installXbuild") {
-    const cmd = installXbuildCommand(root);
-    const task = new vscode.Task(def, folder, "Install patched xbuild", TASK_TYPE, new vscode.ProcessExecution(cmd.command, cmd.args, { cwd: cmd.cwd }), []);
-    task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, clear: true };
-    return task;
-  }
   const profile = def.profile ?? "debug";
   const format = def.format ?? "apk";
-  const cmd = xbuildCommand(root, profile, format, paths);
+  const cmd = apkCommand(root, profile, { format, debuggable: def.debuggable }, paths);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(cmd.env)) if (v !== undefined && process.env[k] !== v) env[k] = v;
   const task = new vscode.Task(
@@ -48,10 +43,9 @@ export function registerTaskProvider(context: vscode.ExtensionContext, root: str
           try {
             out.push(makeTask(root, { type: TASK_TYPE, command: "build", profile }, paths(), folder));
           } catch {
-            // x missing: the doctor/installXbuild command explains it
+            // cargo missing: the doctor explains it
           }
         }
-        out.push(makeTask(root, { type: TASK_TYPE, command: "installXbuild" }, paths(), folder));
         return out;
       },
       resolveTask: (task) => {
@@ -95,16 +89,17 @@ export async function runTask(task: vscode.Task, token?: vscode.CancellationToke
 }
 
 /** Builds the APK through a visible task (problem matcher → Problems view). Throws on failure. */
-export async function buildWithTask(root: string, profile: Profile, paths: ToolPaths, token?: vscode.CancellationToken, format: "apk" | "aab" = "apk"): Promise<void> {
-  const task = makeTask(root, { type: TASK_TYPE, command: "build", profile, format }, paths, folderFor(root));
+export async function buildWithTask(
+  root: string,
+  profile: Profile,
+  paths: ToolPaths,
+  token?: vscode.CancellationToken,
+  opts: { format?: "apk" | "aab"; debuggable?: boolean } = {},
+): Promise<void> {
+  const task = makeTask(root, { type: TASK_TYPE, command: "build", profile, ...opts }, paths, folderFor(root));
   const code = await runTask(task, token);
   if (token?.isCancellationRequested) throw new LdError("CANCELLED", "Build cancelled.");
   if (code !== 0) {
-    throw new LdError("BUILD_FAILED", `xbuild failed${code === undefined ? "" : ` (exit ${code})`}.`, "See the Terminal and Problems view.");
+    throw new LdError("BUILD_FAILED", `cargo apk failed${code === undefined ? "" : ` (exit ${code})`}.`, "See the Terminal and Problems view.");
   }
-}
-
-export async function installXbuildWithTask(root: string): Promise<boolean> {
-  const task = makeTask(root, { type: TASK_TYPE, command: "installXbuild" }, {}, folderFor(root));
-  return (await runTask(task)) === 0;
 }

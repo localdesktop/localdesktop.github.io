@@ -89,7 +89,6 @@ const config: Config = {
   ],
 
   scripts: [],
-  stylesheets: ["https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;800&display=swap"],
 
   themeConfig: {
     // Replace with your project's social card
@@ -113,24 +112,63 @@ const config: Config = {
           sidebarId: "userSidebar",
           position: "left",
           label: "User Manual",
+          className: "ld-nav-icon ld-nav-manual",
         },
         {
           type: "docSidebar",
           sidebarId: "developerSidebar",
           position: "left",
           label: "Developer Manual",
+          className: "ld-nav-icon ld-nav-code",
         },
-        { to: "/blog", label: "News", position: "left" },
-        { to: "/support-us", label: "Support us", position: "left" },
+        { to: "/blog", label: "News", position: "left", className: "ld-nav-icon ld-nav-news" },
+        { to: "/support-us", label: "Support us", position: "left", className: "ld-nav-icon ld-nav-heart" },
         {
           href: repositoryUrl,
           label: "GitHub",
           position: "right",
+          className: "ld-nav-icon ld-nav-github",
+        },
+        {
+          href: downloadUrl,
+          label: "Download",
+          position: "right",
+          className: "ld-nav-download",
         },
       ],
     },
     footer: {
-      copyright: `Copyright © ${new Date().getFullYear()} Local Desktop.`,
+      links: [
+        {
+          title: "Get started",
+          items: [
+            { label: "Download the APK", href: downloadUrl },
+            { label: "Getting started", to: "/docs/user/getting-started" },
+            { label: "Installing apps", to: "/docs/user/installing-apps" },
+            { label: "Troubleshooting", to: "/docs/user/troubleshooting" },
+          ],
+        },
+        {
+          title: "Learn",
+          items: [
+            { label: "User manual", to: "/docs/user/getting-started" },
+            { label: "Developer manual", to: "/docs/developer/building-the-app" },
+            { label: "How it works", to: "/docs/developer/understanding-the-architecture" },
+            { label: "News", to: "/blog" },
+          ],
+        },
+        {
+          title: "Project",
+          items: [
+            { label: "GitHub", href: repositoryUrl },
+            { label: "Report a bug", href: `${repositoryUrl}/issues` },
+            { label: "Support us", to: "/support-us" },
+            { label: "About", to: "/about" },
+            { label: "Privacy", to: "/privacy" },
+          ],
+        },
+      ],
+      copyright: `Copyright © ${new Date().getFullYear()} Local Desktop. Free and open source.`,
     },
     colorMode: {
       defaultMode: "dark",
@@ -199,16 +237,6 @@ const config: Config = {
         ],
       },
     ],
-    () => ({
-      name: "@tailwindcss/postcss",
-      configurePostCss(options) {
-        // Setup TailwindCSS via PostCSS
-        options.plugins.push({
-          "@tailwindcss/postcss": {},
-        });
-        return options;
-      },
-    }),
   ],
 
   markdown: {

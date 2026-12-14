@@ -28,7 +28,7 @@ export class LocalDesktopConfigurationProvider implements vscode.DebugConfigurat
   resolveDebugConfiguration(_folder: vscode.WorkspaceFolder | undefined, config: vscode.DebugConfiguration): vscode.DebugConfiguration | undefined {
     if (!config.type && !config.request && !config.name) {
       if (!this.s.root) {
-        void vscode.window.showErrorMessage("Open the Local Desktop repository (the folder with manifest.yaml) to debug it.");
+        void vscode.window.showErrorMessage("Open the Local Desktop repository to debug it.");
         return undefined;
       }
       config = launchConfiguration();
@@ -51,7 +51,7 @@ export class LocalDesktopConfigurationProvider implements vscode.DebugConfigurat
   ): Promise<vscode.DebugConfiguration | undefined> {
     const c = config as LocalDesktopDebugConfig;
     try {
-      if (!this.s.root) throw new LdError("WORKSPACE_NOT_FOUND", "Open the Local Desktop repository (the folder with manifest.yaml) to debug it.");
+      if (!this.s.root) throw new LdError("WORKSPACE_NOT_FOUND", "Open the Local Desktop repository to debug it.");
       if (c.request !== "launch" && c.request !== "attach") throw new LdError("INVALID_ARGUMENT", `Unknown request "${c.request}" (use launch or attach).`);
       const forcePick = c.device === "pick" && !c.serial;
       const device = await this.s.devices.resolve(c.serial ?? c.device, {

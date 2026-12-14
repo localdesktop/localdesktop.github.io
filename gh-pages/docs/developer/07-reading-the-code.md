@@ -11,9 +11,10 @@ The `src` folder is the most important one. It contains all the Rust code, and t
 
 Other important files and folders:
 
-- `manifest.yaml`: The Android manifest and build config for xbuild: package name, permissions, activities, services and assets. **The package name comes from here**, so don't hard-code it anywhere else.
-- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (PRoot, libxkbcommon, PipeWire, the guest's GPU drivers) for the APK to pick up.
-- `patches`: Our patched copies of upstream projects, like `smithay`, `winit`, `xbuild` and PRoot. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
+- `apk`: `cargo apk`, our APK builder. It cross-compiles the crate with the NDK, compiles the Android manifest and resources, then packages and signs the APK. What it packages (assets, prebuilt libraries, PRoot) is set in `[package.metadata.android]` in `Cargo.toml`. See [Building the app](/docs/developer/building-the-app).
+- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (libxkbcommon, PipeWire, the guest's GPU drivers) for the APK to pick up.
+- `patches`: Our patched copies of upstream projects, like `smithay` and `winit`. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
+- `proot` (at the root): Our PRoot, written in Rust. `cargo apk` builds it and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`.
 - `scripts`: The 16 KB ELF alignment check, the [Termux build script](/docs/developer/building-the-app#can-i-build-on-termux), and the PipeWire AAudio sink build.
 - `build.rs`: Tells Cargo where the prebuilt native libraries are, so the crate can link against them.
 - `Makefile`, `Dockerfile`: Build shortcuts, see [Building the app](/docs/developer/building-the-app).
@@ -69,9 +70,10 @@ So `android/main.rs` is the genesis of all the spaghetti code. In case you get l
 | `backend/wayland/input.rs` | The winit input types, wrapped for Smithay |
 | `backend/wayland/bind.rs` | Creates the `wayland-0` socket in the guest's `/tmp` |
 | `backend/pipewire_standalone_aaudio.rs` | Starts and watches PipeWire, WirePlumber and pipewire-pulse on the Android side |
-| `proot/setup.rs` | The 13 setup stages, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
+| `proot/setup.rs`, `proot/setup/` | The first-run setup and the fixes applied on every start, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
 | `proot/process.rs` | Builds the `proot` command line: binds, environment, user |
 | `proot/launch.rs` | Runs the **Launch** command once the compositor is ready |
+| `AndroidManifest.xml`, `res/` | The Android manifest (package name, permissions, activities, services) and resources (strings, icons). **The package name comes from here**, so don't hard-code it anywhere else |
 | `accessibility.rs` | The bridge to the keyboard accessibility service |
 | `clipboard.rs` | Shares text and images between the Android clipboard and the Linux one (with `ClipboardProvider.java` and `localdesktop-clipboard` in the guest) |
 | `external_display.rs` | The bridge to `ExternalDisplay.java`, for monitors |
@@ -90,15 +92,13 @@ Some things are much easier in Java than through JNI, so a few small classes liv
 | `KeyboardAccessibilityService`, `KeyboardShortcutsPrompt` | The [physical keyboard service](/docs/user/using-a-physical-keyboard), and the prompt that suggests it |
 | `ExternalDisplay`, `TrackpadControls` | The desktop on a monitor, and the trackpad on the phone |
 
-The Gradle build (xbuild) compiles them. The `cargo run` builder uses the prebuilt `src/android/dex/classes.dex` instead, see its `README.md`.
+They are compiled into the committed `src/android/dex/classes.dex`, which `cargo apk` packages. It recompiles it when the Java code changes, see [Changing the Java code](/docs/developer/building-the-app#changing-the-java-code).
 
 ### `bin/`
 
 | File | What it does |
 |---|---|
-| `build_apk.rs` | The small APK builder behind `cargo run`, for building on Termux |
 | `build_docs.rs` | Builds the [PDF manuals](/docs/developer/building-the-offline-manuals) |
-| `download_sdk.rs` | Downloads the Android SDK build-tools, for building on Termux |
 | `localdesktop_pipewire_aaudio_sink.rs` | The PipeWire sink that plays through AAudio |
 
 ## Execution flow
@@ -119,9 +119,9 @@ flowchart TD
         Backend --> Webview["🌐 WebviewBackend"]
         Backend --> Wayland["🎨 WaylandBackend"]
 
-        WebviewTasks["📘 Show setup-progress.html, with the docs in an iframe"]
+        WebviewTasks["📘 Show setup-progress.html"]
         WebviewProgress["⏳ Send progress over a local WebSocket"]
-        WebviewBg["⚙️ Run the 13 setup stages in the background"]
+        WebviewBg["⚙️ Download, unpack and install in the background"]
 
         WaylandStart["🖼️ Start the Smithay compositor with EGL, listen on /tmp/wayland-0"]
         Audio["🔊 Start PipeWire and the AAudio sink"]

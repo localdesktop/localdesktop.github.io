@@ -31,6 +31,8 @@ pub enum AppUserEvent {
     WirelessRedraw,
     /// The guest requested the Wireless Display pairing UI (via `/tmp/localdesktop-wireless`).
     WirelessDialogRequested,
+    /// The first-run setup is done; swap the setup screen for the desktop.
+    SetupFinished,
 }
 
 #[derive(Clone, Copy, Debug)]

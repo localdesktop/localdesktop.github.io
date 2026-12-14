@@ -15,7 +15,6 @@ Local Desktop's own code is Rust and Java, so it builds for any target Rust supp
 
 | What | Where | How it's built |
 |---|---|---|
-| PRoot and its loader | `assets/libs/arm64-v8a/libproot.so`, `libproot_loader.so` | `patches/build-proot-android/` |
 | libxkbcommon | `assets/libs/arm64-v8a/libxkbcommon.so` | `patches/build-libxkbcommon/` (Docker) |
 | PipeWire, WirePlumber and their modules | `assets/libs/arm64-v8a/` (see `PIPEWIRE_ASSETS_MANIFEST.txt`) | Taken from Termux packages |
 | The PipeWire AAudio sink | `assets/libs/arm64-v8a/` | `scripts/build-pipewire-aaudio-sink.sh` |
@@ -26,19 +25,9 @@ On top of that, `build.rs` links against `./assets/libs/arm64-v8a`, and the Arch
 
 ## Rebuild the libraries
 
-### libproot.so and libproot_loader.so
+### PRoot
 
-1. Set `$ANDROID_NDK_HOME` to your Android NDK.
-2. In `patches/build-proot-android/config`, change `ARCHS='aarch64'` to your target architecture.
-3. In `patches/build-proot-android/make-proot-assets.sh`, change the `assets/libs/arm64-v8a` folder to your target's [ABI folder](https://developer.android.com/ndk/guides/abis) (for example `x86_64`).
-4. Build:
-
-   ```bash
-   cd patches/build-proot-android/
-   ./build.sh
-   ```
-
-The script copies and strips `libproot.so` and `libproot_loader.so` into the assets folder for you. On Android, executables inside an APK have to be named `lib*.so`, or the system won't extract them, which is why PRoot is called `libproot.so`.
+PRoot (`proot/`) is Rust, and `cargo apk` builds it for the same target as the app. It only implements arm64 today (see `proot/tracer/src/arch.rs`), so it needs porting first. On Android, executables inside an APK have to be named `lib*.so`, or the system won't extract them, which is why PRoot is called `liblocaldesktop_proot.so`.
 
 ### libxkbcommon.so
 
@@ -52,7 +41,7 @@ The script copies and strips `libproot.so` and `libproot_loader.so` into the ass
 
 3. Copy `patches/build-libxkbcommon/output/lib/libxkbcommon.so` into your `assets/libs/<abi>/` folder.
 
-The Dockerfile compiles in the path where the guest's XKB data lives, `/data/data/io.github.localdesktop/files/arch/...`. If you change the package name in `manifest.yaml`, change it there too. See [the XKB bug](/docs/developer/bug-cheat-sheet/xkb-error) for why.
+The Dockerfile compiles in the path where the guest's XKB data lives, `/data/data/io.github.localdesktop/files/arch/...`. If you change the package name in `src/android/AndroidManifest.xml`, change it there too. See [the XKB bug](/docs/developer/bug-cheat-sheet/xkb-error) for why.
 
 ### libwayland.so
 
@@ -62,10 +51,10 @@ Not needed. [Smithay](https://github.com/Smithay/smithay) implements the Wayland
 
 If you unzip a Local Desktop APK, you will find `lib/arm64-v8a/liblocaldesktop.so`. That's where all the Rust code goes: the crate is a `cdylib` that Android's `NativeActivity` loads, and `android_main` is its entry point.
 
-Normally you would build the `.so` with `cargo`, write an `AndroidManifest.xml`, and zip everything into an APK. xbuild does all of that from `manifest.yaml`. Once the libraries above are in `assets/libs/<abi>/`, build with:
+Normally you would build the `.so` with `cargo`, compile an `AndroidManifest.xml`, and zip everything into an APK. `cargo apk` does all of that, from `src/android/AndroidManifest.xml` and `[package.metadata.android]` in `Cargo.toml`. It only builds arm64-v8a today: add your ABI next to `Abi::ARM64` in `apk/src/native.rs` and use it in `build` in `apk/src/main.rs`. Once the libraries above are in `assets/libs/<abi>/`, build with:
 
 ```bash
-x build --release --format apk --platform android --arch <arch>
+cargo apk --release
 ```
 
-The APK is in `target/x/release/android/gradle/app/build/outputs/apk/release/app-release.apk`.
+The APK is in `target/apk/release/localdesktop.apk`.

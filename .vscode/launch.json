@@ -1,7 +1,7 @@
 {
   // Debugging Local Desktop on Android needs the "Local Desktop Dev" extension (vscode-extension/)
-  // and CodeLLDB. F5 builds with xbuild, installs on the selected device, launches the app waiting
-  // for the debugger and attaches LLDB. See gh-pages/docs/developer/4-how-to-dev.md.
+  // and CodeLLDB. F5 builds with `cargo apk`, installs on the selected device, launches the app
+  // waiting for the debugger and attaches LLDB. See gh-pages/docs/developer/02-running-and-debugging.md.
   "version": "0.2.0",
   "configurations": [
     {

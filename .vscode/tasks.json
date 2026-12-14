@@ -4,14 +4,8 @@
     {
       "type": "shell",
       "label": "[Android] Build",
-      "command": "~/.cargo/bin/x",
-      "args": [
-        "build",
-        "--release",
-        "--platform=android",
-        "--arch=arm64",
-        "--format=apk"
-      ],
+      "command": "cargo",
+      "args": ["apk", "--release"],
       "group": {
         "kind": "build",
         "isDefault": true
@@ -20,12 +14,20 @@
     {
       "type": "shell",
       "label": "[Android] Build Debug",
-      "command": "~/.cargo/bin/x",
-      "args": ["build", "--platform=android", "--arch=arm64", "--format=apk"],
+      "command": "cargo",
+      "args": ["apk"],
       "group": {
         "kind": "build",
         "isDefault": false
       }
+    },
+    {
+      // Build the debug APK, install it with adb and start the app.
+      "type": "shell",
+      "label": "[Android] Run",
+      "command": "cargo",
+      "args": ["apk", "run"],
+      "problemMatcher": []
     },
     {
       // Everything the app's uid logs (Rust stdout/stderr, log:: output, proot and PipeWire children).
@@ -34,7 +36,7 @@
       "command": "sh",
       "args": [
         "-c",
-        "PKG=$(awk '/^ *package:/ {print $2; exit}' manifest.yaml); UID_=$(adb shell pm list packages -U \"$PKG\" | sed -n \"s/^package:$PKG uid://p\" | tr -d '\\r'); adb logcat -c && adb logcat --uid=\"$UID_\""
+        "PKG=$(sed -n 's/.*[[:space:]]package=\"\\([^\"]*\\)\".*/\\1/p' src/android/AndroidManifest.xml | head -n 1); UID_=$(adb shell pm list packages -U \"$PKG\" | sed -n \"s/^package:$PKG uid://p\" | tr -d '\\r'); adb logcat -c && adb logcat --uid=\"$UID_\""
       ],
       "problemMatcher": []
     }

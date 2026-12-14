@@ -55,7 +55,7 @@ Everything is prebuilt for `arm64-v8a` from Termux's packages (PipeWire 1.4.9, W
 | `liblocaldesktop_pipewire_aaudio_sink.so` | The sink, built from `src/bin/localdesktop_pipewire_aaudio_sink.rs` |
 | `libpipewire-module-*.so`, `libspa-*.so` | PipeWire modules and SPA plugins |
 
-Executables are named `lib*.so` because Android only extracts native libraries from the APK, the same trick as `libproot.so`. Keep the modules and plugins flat in `assets/libs/arm64-v8a`: the packagers extract top-level `.so` files into Android's `nativeLibraryDir`, and the supervisor points `PIPEWIRE_MODULE_DIR` and `SPA_PLUGIN_DIR` there.
+Executables are named `lib*.so` because Android only extracts native libraries from the APK, the same trick as `liblocaldesktop_proot.so`. Keep the modules and plugins flat in `assets/libs/arm64-v8a`: the packagers extract top-level `.so` files into Android's `nativeLibraryDir`, and the supervisor points `PIPEWIRE_MODULE_DIR` and `SPA_PLUGIN_DIR` there.
 
 ## Keeping both sides in sync
 

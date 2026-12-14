@@ -1,10 +1,16 @@
+mod pacman;
+mod progress;
+
+pub use progress::Reporter;
+
 use super::process::ArchProcess;
 use crate::{
     android::{
+        accessibility::AppUserEvent,
         app::build::PolarBearBackend,
         backend::{
             wayland::{Compositor, TouchMode, WaylandBackend},
-            webview::{ErrorVariant, WebviewBackend},
+            webview::WebviewBackend,
         },
         utils::application_context::get_application_context,
         utils::ndk::{
@@ -16,50 +22,74 @@ use crate::{
         PIPEWIRE_GUEST_RUNTIME_DIR, PULSE_GUEST_SERVER,
     },
 };
+use pacman::{cache_size, Pacman};
 use pathdiff::diff_paths;
+use progress::{megabytes, Meter};
 use smithay::utils::Clock;
 use std::{
     ffi::CString,
-    fs::{self, File},
-    io::{ErrorKind, Read, Write},
+    fs::{self, File, OpenOptions},
+    io::{BufReader, ErrorKind, Read, Write},
     os::unix::fs::{symlink, PermissionsExt},
+    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     process,
     sync::{
-        mpsc::{self, Sender},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
-    thread::{self, JoinHandle},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tar::Archive;
+use winit::event_loop::EventLoopProxy;
 use winit::platform::android::activity::AndroidApp;
 use xz2::read::XzDecoder;
 
-#[derive(Debug)]
-pub enum SetupMessage {
-    Progress(String),
-    Error(String),
+/// The slow part of the first run, shown on the setup screen.
+#[derive(Clone, Copy)]
+enum Step {
+    Download,
+    Unpack,
+    Packages,
+    Start,
 }
 
-pub struct SetupOptions {
-    pub android_app: AndroidApp,
-    pub mpsc_sender: Sender<SetupMessage>,
+impl Step {
+    fn title(self) -> &'static str {
+        match self {
+            Step::Download => "Download Arch Linux",
+            Step::Unpack => "Unpack Arch Linux",
+            Step::Packages => "Install the desktop",
+            Step::Start => "Start the desktop",
+        }
+    }
+
+    /// Expected seconds on a typical phone, until the real sizes are known.
+    fn weight(self) -> f64 {
+        match self {
+            Step::Download => 60.0,
+            Step::Unpack => 45.0,
+            Step::Packages => 360.0,
+            Step::Start => 3.0,
+        }
+    }
 }
 
-/// Setup is a process that should be done **only once** when the user installed the app.
-/// The setup process consists of several stages.
-/// Each stage is a function that takes the `SetupOptions` and returns a `StageOutput`.
-type SetupStage = Box<dyn Fn(&SetupOptions) -> StageOutput + Send>;
-
-/// Each stage should indicate whether the associated task is done previously or not.
-/// Thus, it should return a finished status if the task is done, so that the setup process can move on to the next stage.
-/// Otherwise, it should return a `JoinHandle`, so that the setup process can wait for the task to finish, but not block the main thread so that the setup progress can be reported to the user.
-///
-/// For coding agents: READ THIS BEFORE ADDING WORK HERE.
-/// - Heavy/long work belongs inside the spawned thread of a returned `Some(JoinHandle)`, so it runs once at install and surfaces as setup progress.
-/// - Simple/light tasks or important settings that must be run every launch (e.g. the Firefox config) can be done inline on the `None` path.
-type StageOutput = Option<JoinHandle<()>>;
+/// Settings and fixes that run on every start, after the slow steps, so updates reach old installs.
+const FIXES: &[fn(&AndroidApp)] = &[
+    simulate_linux_sysdata,
+    setup_machine_id,
+    setup_pipewire_package_lock,
+    setup_account_files,
+    setup_firefox_config,
+    setup_fake_bwrap,
+    setup_chromium_no_sandbox,
+    setup_onboard_signal_fix,
+    setup_guest_mesa,
+    setup_xfce_wayland,
+    fix_xkb_symlink,
+];
 
 const GUEST_MESA_ASSET: &str = "guest-mesa.tar.xz";
 
@@ -79,172 +109,335 @@ const PIPEWIRE_LEGACY_LOCK_PACKAGES: &[&str] = &[
     "wireplumber",
 ];
 
-fn setup_arch_fs(options: &SetupOptions) -> StageOutput {
-    let context = get_application_context();
-    let temp_file = context.data_dir.join("archlinux-fs.tar.xz");
-    let fs_root = Path::new(arch_fs_root());
-    let extracted_dir = context.data_dir.join("archlinux-aarch64");
-    let mpsc_sender = options.mpsc_sender.clone();
-
-    // Only run if the fs_root is missing or empty
-    // TODO: Setup integration test to make sure on clean install, the fs_root is either non existent or empty
-    let need_setup = fs_root.read_dir().map_or(true, |mut d| d.next().is_none());
-    if need_setup {
-        return Some(thread::spawn(move || {
-            // Download if the archive doesn't exist
-            loop {
-                if !temp_file.exists() {
-                    mpsc_sender
-                        .send(SetupMessage::Progress(
-                            "Downloading Arch Linux FS...".to_string(),
-                        ))
-                        .expect("Failed to send log message");
-
-                    let response = reqwest::blocking::get(ARCH_FS_ARCHIVE)
-                        .expect("Failed to download Arch Linux FS");
-
-                    let total_size = response.content_length().unwrap_or(0);
-                    let mut file = File::create(&temp_file)
-                        .expect("Failed to create temp file for Arch Linux FS");
-
-                    let mut downloaded = 0u64;
-                    let mut buffer = [0u8; 8192];
-                    let mut reader = response;
-                    let mut last_percent = 0;
-
-                    loop {
-                        let n = reader
-                            .read(&mut buffer)
-                            .expect("Failed to read from response");
-                        if n == 0 {
-                            break;
-                        }
-                        file.write_all(&buffer[..n])
-                            .expect("Failed to write to file");
-                        downloaded += n as u64;
-                        if total_size > 0 {
-                            let percent = (downloaded * 100 / total_size).min(100) as u8;
-                            if percent != last_percent {
-                                let downloaded_mb = downloaded as f64 / 1024.0 / 1024.0;
-                                let total_mb = total_size as f64 / 1024.0 / 1024.0;
-                                mpsc_sender
-                                    .send(SetupMessage::Progress(format!(
-                                        "Downloading Arch Linux FS... {}% ({:.2} MB / {:.2} MB)",
-                                        percent, downloaded_mb, total_mb
-                                    )))
-                                    .unwrap_or(());
-                                last_percent = percent;
-                            }
-                        }
-                    }
-                }
-
-                mpsc_sender
-                    .send(SetupMessage::Progress(
-                        "Extracting Arch Linux FS...".to_string(),
-                    ))
-                    .expect("Failed to send log message");
-
-                // Ensure the extracted directory is clean
-                let _ = fs::remove_dir_all(&extracted_dir);
-
-                // Extract tar file directly to the final destination
-                let tar_file =
-                    File::open(&temp_file).expect("Failed to open downloaded Arch Linux FS file");
-                let tar = XzDecoder::new(tar_file);
-                let mut archive = Archive::new(tar);
-
-                // Try to extract, if it fails, remove temp file and restart download
-                if let Err(e) = archive.unpack(context.data_dir.clone()) {
-                    // Clean up the failed extraction
-                    let _ = fs::remove_dir_all(&extracted_dir);
-                    let _ = fs::remove_file(&temp_file);
-
-                    mpsc_sender
-                        .send(SetupMessage::Error(format!(
-                            "Failed to extract Arch Linux FS: {}. Restarting download...",
-                            e
-                        )))
-                        .unwrap_or(());
-
-                    // Continue the outer loop to retry the download
-                    continue;
-                }
-
-                // If we get here, extraction was successful
-                break;
-            }
-
-            // Move the extracted files to the final destination
-            fs::rename(&extracted_dir, fs_root)
-                .expect("Failed to rename extracted files to final destination");
-
-            // Clean up the temporary file
-            fs::remove_file(&temp_file).expect("Failed to remove temporary file");
-        }));
-    }
-    None
+fn rootfs_missing() -> bool {
+    Path::new(arch_fs_root())
+        .read_dir()
+        .map_or(true, |mut d| d.next().is_none())
 }
 
-fn simulate_linux_sysdata_stage(options: &SetupOptions) -> StageOutput {
+fn rootfs_archive() -> PathBuf {
+    get_application_context()
+        .data_dir
+        .join("archlinux-fs.tar.xz")
+}
+
+fn desktop_installed() -> bool {
+    ArchProcess {
+        command: get_application_context().local_config.command.check,
+        user: None,
+        log: None,
+    }
+    .run()
+    .status
+    .success()
+}
+
+fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
+    let archive = rootfs_archive();
+    if archive.exists() || !rootfs_missing() {
+        return Ok(());
+    }
+    let part = archive.with_extension("xz.part");
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    r.log(format!("Downloading {ARCH_FS_ARCHIVE}"));
+
+    let mut failures = 0;
+    while let Err(error) = fetch(&client, &part, r, step) {
+        failures += 1;
+        if failures == 5 {
+            return Err(format!(
+                "Couldn't download Arch Linux: {error}. Check the internet connection, then try again."
+            ));
+        }
+        let wait = 3 * failures;
+        r.error(format!("The download stopped ({error}). Resuming in {wait} s."));
+        thread::sleep(Duration::from_secs(wait));
+    }
+    fs::rename(&part, &archive).map_err(|e| format!("Couldn't save the download: {e}"))
+}
+
+fn fetch(
+    client: &reqwest::blocking::Client,
+    part: &Path,
+    r: &Reporter,
+    step: usize,
+) -> Result<(), String> {
+    let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let mut request = client.get(ARCH_FS_ARCHIVE);
+    if have > 0 {
+        request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
+    }
+    let mut response = request
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.without_url().to_string())?;
+    let resumed = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+    let start = if resumed { have } else { 0 };
+    let total = start + response.content_length().unwrap_or(0);
+    if resumed {
+        r.log(format!("Resuming at {} of {}", megabytes(have), megabytes(total)));
+    }
+
+    let mut options = OpenOptions::new();
+    options.create(true);
+    if resumed {
+        options.append(true);
+    } else {
+        options.write(true).truncate(true);
+    }
+    let mut file = options
+        .open(part)
+        .map_err(|e| format!("Couldn't save the download: {e}"))?;
+
+    let mut meter = Meter::new(start);
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let n = response.read(&mut buffer).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buffer[..n])
+            .map_err(|e| format!("Couldn't save the download: {e}"))?;
+        meter.set(meter.done + n as u64);
+        if total > 0 {
+            r.update(step, meter.done as f64 / total as f64, meter.describe(total));
+        }
+    }
+    if total > 0 && meter.done < total {
+        return Err("the connection closed early".to_string());
+    }
+    Ok(())
+}
+
+/// Counts the compressed bytes read, which tells how far the unpacking is.
+struct Counted<R> {
+    inner: R,
+    read: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for Counted<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
+}
+
+fn unpack_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
+    if !rootfs_missing() {
+        return Ok(());
+    }
+    let data_dir = get_application_context().data_dir;
+    let archive = rootfs_archive();
+    let extracted = data_dir.join("archlinux-aarch64");
+    let _ = fs::remove_dir_all(&extracted);
+
+    let file = File::open(&archive).map_err(|e| format!("Couldn't open the download: {e}"))?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0).max(1);
+    let read = Arc::new(AtomicU64::new(0));
+    let unpacking = Arc::new(AtomicBool::new(true));
+    let ticker = {
+        let (r, read, unpacking) = (r.clone(), read.clone(), unpacking.clone());
+        thread::spawn(move || {
+            while unpacking.load(Ordering::Relaxed) {
+                let fraction = read.load(Ordering::Relaxed) as f64 / size as f64;
+                r.update(
+                    step,
+                    fraction,
+                    format!("Writing files into the app's storage, {:.0}%", fraction * 100.0),
+                );
+                thread::sleep(Duration::from_millis(200));
+            }
+        })
+    };
+    let reader = Counted {
+        inner: BufReader::new(file),
+        read,
+    };
+    let result = Archive::new(XzDecoder::new(reader)).unpack(&data_dir);
+    unpacking.store(false, Ordering::Relaxed);
+    let _ = ticker.join();
+
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&extracted);
+        let _ = fs::remove_file(&archive);
+        return Err(format!(
+            "Couldn't unpack Arch Linux: {error}. The download was removed, so trying again starts it over."
+        ));
+    }
     let fs_root = Path::new(arch_fs_root());
-    let mpsc_sender = options.mpsc_sender.clone();
+    // Only an empty folder, which would stop the rename.
+    let _ = fs::remove_dir(fs_root);
+    fs::rename(&extracted, fs_root)
+        .map_err(|e| format!("Couldn't move Arch Linux into place: {e}"))?;
+    let _ = fs::remove_file(&archive);
+    Ok(())
+}
+
+struct Follow {
+    pacman: Pacman,
+    meter: Option<(u64, Meter)>,
+    weighed: bool,
+    last_error: Option<String>,
+}
+
+impl Follow {
+    fn report(&mut self, r: &Reporter, step: usize) {
+        if !self.weighed {
+            if let Some(weight) = self.pacman.weight() {
+                r.set_weight(step, weight);
+                self.weighed = true;
+            }
+        }
+        let (downloaded, speed) = self
+            .meter
+            .as_ref()
+            .map_or((0, 0.0), |(_, m)| (m.done, m.speed()));
+        r.update(
+            step,
+            self.pacman.fraction(downloaded),
+            self.pacman.detail(downloaded, speed),
+        );
+    }
+}
+
+fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
+    simulate_linux_sysdata_files();
+    if desktop_installed() {
+        return Ok(());
+    }
+    let CommandConfig { install, .. } = get_application_context().local_config.command;
+    release_pipewire_package_lock();
+    let fs_root = PathBuf::from(arch_fs_root());
+    let cache = fs_root.join("var/cache/pacman/pkg");
+
+    const ATTEMPTS: u32 = 3;
+    let mut problem = String::new();
+    for attempt in 1..=ATTEMPTS {
+        let _ = fs::remove_file(fs_root.join("var/lib/pacman/db.lck"));
+        let follow = Arc::new(Mutex::new(Follow {
+            pacman: Pacman::default(),
+            meter: None,
+            weighed: false,
+            last_error: None,
+        }));
+
+        let running = Arc::new(AtomicBool::new(true));
+        let ticker = {
+            let (r, follow, running, cache) =
+                (r.clone(), follow.clone(), running.clone(), cache.clone());
+            thread::spawn(move || {
+                while running.load(Ordering::Relaxed) {
+                    let mut f = follow.lock().unwrap();
+                    if f.pacman.downloading() {
+                        let size = cache_size(&cache);
+                        let (start, meter) =
+                            f.meter.get_or_insert_with(|| (size, Meter::new(0)));
+                        let done = size.saturating_sub(*start);
+                        meter.set(done);
+                        f.report(&r, step);
+                    }
+                    drop(f);
+                    thread::sleep(Duration::from_millis(250));
+                }
+            })
+        };
+
+        let output = {
+            let (r, follow) = (r.clone(), follow.clone());
+            ArchProcess {
+                command: format!("exec 2>&1; {install}"),
+                user: None,
+                log: Some(Arc::new(move |line: String| {
+                    let mut f = follow.lock().unwrap();
+                    if line.starts_with("error:") {
+                        r.error(&line);
+                        f.last_error = Some(line.clone());
+                    } else {
+                        r.log(&line);
+                    }
+                    f.pacman.line(&line);
+                    f.report(&r, step);
+                })),
+            }
+            .run()
+        };
+        running.store(false, Ordering::Relaxed);
+        let _ = ticker.join();
+
+        if desktop_installed() {
+            thread::spawn(download_user_manual);
+            return Ok(());
+        }
+
+        let last_error = follow.lock().unwrap().last_error.take();
+        problem = match last_error {
+            Some(error) => error,
+            None if output.status.success() => {
+                "pacman finished, but some desktop packages are still missing".to_string()
+            }
+            None => format!("pacman stopped ({})", output.status),
+        };
+        if attempt < ATTEMPTS {
+            r.error(format!(
+                "{problem}. Trying again in 5 s (attempt {} of {ATTEMPTS}).",
+                attempt + 1
+            ));
+            thread::sleep(Duration::from_secs(5));
+        }
+    }
+    Err(format!("Couldn't install the desktop: {problem}"))
+}
+
+fn simulate_linux_sysdata(_: &AndroidApp) {
+    simulate_linux_sysdata_files();
+}
+
+/// proot binds these over the real /proc and /sys files Android hides from apps.
+fn simulate_linux_sysdata_files() {
+    let fs_root = Path::new(arch_fs_root());
+    if !fs_root.is_dir() {
+        return;
+    }
+
+    // The rootfs tarball ships proc/ and sys/ as 0555.
+    for dir in ["proc", "sys"] {
+        let _ = fs::create_dir_all(fs_root.join(dir));
+        let _ = fs::set_permissions(fs_root.join(dir), fs::Permissions::from_mode(0o700));
+    }
+    let selinux_empty = fs_root.join("sys/.empty");
+    if !selinux_empty.exists() {
+        let _ = fs::create_dir(&selinux_empty);
+        let _ = fs::set_permissions(&selinux_empty, fs::Permissions::from_mode(0o700));
+    }
 
     // Android denies reading /proc/bus/pci/devices, and libpci exits on that inside Firefox's
     // GPU probe, which then turns off hardware rendering and WebGL. An empty list lets it go on.
-    let pci_devices = fs_root.join("proc/.pci_devices");
-    if fs_root.join("proc").is_dir() && !pci_devices.exists() {
-        let _ = fs::write(&pci_devices, "");
-    }
-
-    if !fs_root.join("proc/.version").exists() {
-        return Some(thread::spawn(move || {
-            mpsc_sender
-                .send(SetupMessage::Progress(
-                    "Simulating Linux system data...".to_string(),
-                ))
-                .expect(&format!("Failed to send log message"));
-
-            // Create necessary directories - don't fail if they already exist
-            let _ = fs::create_dir_all(fs_root.join("proc"));
-            let _ = fs::create_dir_all(fs_root.join("sys"));
-            let _ = fs::create_dir_all(fs_root.join("sys/.empty"));
-
-            // Set permissions - only try to set permissions if we're on Unix and have the capability
-            #[cfg(unix)]
-            {
-                // Try to set permissions, but don't fail if we can't
-                let _ =
-                    fs::set_permissions(fs_root.join("proc"), fs::Permissions::from_mode(0o700));
-                let _ = fs::set_permissions(fs_root.join("sys"), fs::Permissions::from_mode(0o700));
-                let _ = fs::set_permissions(
-                    fs_root.join("sys/.empty"),
-                    fs::Permissions::from_mode(0o700),
-                );
+    let proc_files = [
+        ("proc/.loadavg", "0.12 0.07 0.02 2/165 765\n"),
+        ("proc/.stat", "cpu  1957 0 2877 93280 262 342 254 87 0 0\ncpu0 31 0 226 12027 82 10 4 9 0 0\n"),
+        ("proc/.uptime", "124.08 932.80\n"),
+        ("proc/.version", "Linux version 6.2.1 (proot@termux) (gcc (GCC) 12.2.1 20230201, GNU ld (GNU Binutils) 2.40) #1 SMP PREEMPT_DYNAMIC Wed, 01 Mar 2023 00:00:00 +0000\n"),
+        ("proc/.vmstat", "nr_free_pages 1743136\nnr_zone_inactive_anon 179281\nnr_zone_active_anon 7183\n"),
+        ("proc/.sysctl_entry_cap_last_cap", "40\n"),
+        ("proc/.sysctl_inotify_max_user_watches", "4096\n"),
+        ("proc/.pci_devices", ""),
+    ];
+    for (path, content) in proc_files {
+        let path = fs_root.join(path);
+        if !path.exists() {
+            if let Err(error) = fs::write(&path, content) {
+                log::warn!("Failed to write {}: {error}", path.display());
             }
-
-            // Create fake proc files
-            let proc_files = [
-                    ("proc/.loadavg", "0.12 0.07 0.02 2/165 765\n"),
-                    ("proc/.stat", "cpu  1957 0 2877 93280 262 342 254 87 0 0\ncpu0 31 0 226 12027 82 10 4 9 0 0\n"),
-                    ("proc/.uptime", "124.08 932.80\n"),
-                    ("proc/.version", "Linux version 6.2.1 (proot@termux) (gcc (GCC) 12.2.1 20230201, GNU ld (GNU Binutils) 2.40) #1 SMP PREEMPT_DYNAMIC Wed, 01 Mar 2023 00:00:00 +0000\n"),
-                    ("proc/.vmstat", "nr_free_pages 1743136\nnr_zone_inactive_anon 179281\nnr_zone_active_anon 7183\n"),
-                    ("proc/.sysctl_entry_cap_last_cap", "40\n"),
-                    ("proc/.sysctl_inotify_max_user_watches", "4096\n"),
-                    ("proc/.pci_devices", ""),
-                ];
-
-            for (path, content) in proc_files {
-                let _ = fs::write(fs_root.join(path), content)
-                    .expect(&format!("Permission denied while writing to {}", path));
-            }
-        }));
+        }
     }
-    None
 }
 
-fn setup_machine_id(_: &SetupOptions) -> StageOutput {
+fn setup_machine_id(_: &AndroidApp) {
     let fs_root = Path::new(arch_fs_root());
     let machine_id = fs_root.join("etc/machine-id");
 
@@ -272,8 +465,6 @@ fn setup_machine_id(_: &SetupOptions) -> StageOutput {
         }
         Err(err) => panic!("Failed to inspect /var/lib/dbus/machine-id: {}", err),
     }
-
-    None
 }
 
 fn is_valid_machine_id(value: &str) -> bool {
@@ -296,90 +487,6 @@ fn generate_machine_id() -> String {
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     format!("{:016x}{:016x}", nanos as u64, process::id() as u64)
-}
-
-fn install_dependencies(options: &SetupOptions) -> StageOutput {
-    let SetupOptions {
-        mpsc_sender,
-        android_app: _,
-    } = options;
-
-    let context = get_application_context();
-    let CommandConfig {
-        check,
-        install,
-        launch: _,
-    } = context.local_config.command;
-
-    let installed = move || {
-        ArchProcess {
-            command: check.clone(),
-            user: None,
-            log: None,
-        }
-        .run()
-        .status
-        .success()
-    };
-
-    if installed() {
-        return None;
-    }
-
-    release_pipewire_package_lock();
-
-    let mpsc_sender = mpsc_sender.clone();
-    return Some(thread::spawn(move || {
-        const MAX_INSTALL_ATTEMPTS: usize = 10;
-
-        // Install dependencies until `check` succeeds.
-        for attempt in 1..=MAX_INSTALL_ATTEMPTS {
-            let output = ArchProcess {
-                command: "rm -f /var/lib/pacman/db.lck".into(),
-                user: None,
-                log: None,
-            }
-            .run();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let sender = mpsc_sender.clone();
-            ArchProcess {
-                command: install.clone(),
-                user: None,
-                log: Some(Arc::new(move |it| {
-                    sender
-                        .send(SetupMessage::Progress(it))
-                        .expect("Failed to send log message");
-                })),
-            }
-            .run();
-
-            if installed() {
-                download_user_manual();
-                return;
-            }
-            mpsc_sender
-                .send(SetupMessage::Progress(format!(
-                    "Retrying installation... (attempt {}/{})",
-                    attempt, MAX_INSTALL_ATTEMPTS
-                )))
-                .expect("Failed to send dependency install progress");
-
-            if attempt == MAX_INSTALL_ATTEMPTS {
-                let error_message = format!(
-                    "Failed to install desktop dependencies after {} attempts. Please check your net connection and try restarting the app.",
-                    MAX_INSTALL_ATTEMPTS
-                );
-                mpsc_sender
-                    .send(SetupMessage::Error(error_message.clone()))
-                    .unwrap_or(());
-                panic!("{}", error_message);
-            }
-        }
-    }));
 }
 
 /// Drop the offline User Manual for this app version onto the guest desktop.
@@ -425,19 +532,19 @@ fn release_pipewire_package_lock() {
 
 /// Turnip (Vulkan on KGSL) and Zink built by `patches/build-mesa`, unpacked to
 /// `/opt/localdesktop-mesa`. The session's `env.sh` switches to it only when Turnip finds a GPU.
-fn setup_guest_mesa(options: &SetupOptions) -> StageOutput {
+fn setup_guest_mesa(android_app: &AndroidApp) {
     // KGSL is Qualcomm's GPU device and the only one Android lets apps open.
     if fs::OpenOptions::new()
         .read(true)
         .open("/dev/kgsl-3d0")
         .is_err()
     {
-        return None;
+        return;
     }
 
     let asset_name = CString::new(GUEST_MESA_ASSET).expect("Invalid asset name");
-    let Some(mut asset) = options.android_app.asset_manager().open(&asset_name) else {
-        return None;
+    let Some(mut asset) = android_app.asset_manager().open(&asset_name) else {
+        return;
     };
     let fs_root = Path::new(arch_fs_root());
     let prefix = fs_root.join("opt/localdesktop-mesa");
@@ -445,19 +552,19 @@ fn setup_guest_mesa(options: &SetupOptions) -> StageOutput {
     // Unpack again only when the APK carries a different build.
     let stamp = format!("{} {}", config::VERSION, asset.length());
     if fs::read_to_string(&stamp_path).is_ok_and(|current| current == stamp) {
-        return None;
+        return;
     }
 
     let mut bytes = Vec::with_capacity(asset.length());
     if let Err(error) = asset.read_to_end(&mut bytes) {
         log::warn!("Failed to read {GUEST_MESA_ASSET}: {error}");
-        return None;
+        return;
     }
     let _ = fs::remove_dir_all(&prefix);
     if let Err(error) = Archive::new(XzDecoder::new(bytes.as_slice())).unpack(fs_root) {
         log::warn!("Failed to unpack {GUEST_MESA_ASSET}: {error}");
         let _ = fs::remove_dir_all(&prefix);
-        return None;
+        return;
     }
 
     // glvnd finds GLX vendors by library name, so `__GLX_VENDOR_LIBRARY_NAME=localdesktop`
@@ -468,12 +575,10 @@ fn setup_guest_mesa(options: &SetupOptions) -> StageOutput {
 
     let _ = fs::write(&stamp_path, stamp);
     log::info!("Installed the guest GPU drivers from {GUEST_MESA_ASSET}");
-    None
 }
 
-fn setup_pipewire_package_lock(_: &SetupOptions) -> StageOutput {
+fn setup_pipewire_package_lock(_: &AndroidApp) {
     release_pipewire_package_lock();
-    None
 }
 
 /// pacman runs `systemd-sysusers` when a package adds a system user, and the way it rewrites
@@ -493,18 +598,18 @@ When = PostTransaction
 Exec = /usr/bin/chmod 644 /etc/passwd /etc/group
 ";
 
-fn setup_account_files(_: &SetupOptions) -> StageOutput {
+fn setup_account_files(_: &AndroidApp) {
     let hooks_dir = Path::new(arch_fs_root()).join("etc/pacman.d/hooks");
     let hook = hooks_dir.join("zz-localdesktop-account-files.hook");
     if fs::read_to_string(&hook).is_ok_and(|current| current == ACCOUNT_FILES_HOOK) {
-        return None;
+        return;
     }
 
     if let Err(error) =
         fs::create_dir_all(&hooks_dir).and_then(|_| fs::write(&hook, ACCOUNT_FILES_HOOK))
     {
         log::warn!("Failed to install the account files pacman hook: {error}");
-        return None;
+        return;
     }
     // Fix installs where pacman already ran it.
     ArchProcess {
@@ -514,10 +619,9 @@ fn setup_account_files(_: &SetupOptions) -> StageOutput {
     }
     .run();
     log::info!("Installed the account files pacman hook");
-    None
 }
 
-fn setup_firefox_config(_: &SetupOptions) -> StageOutput {
+fn setup_firefox_config(_: &AndroidApp) {
     // Create the Firefox root directory if it doesn't exist
     let firefox_root = format!("{}/usr/lib/firefox", arch_fs_root());
     let _ = fs::create_dir_all(&firefox_root).expect("Failed to create Firefox root directory");
@@ -551,8 +655,6 @@ try {
 
     let _ = fs::write(format!("{}/localdesktop.cfg", firefox_root), firefox_cfg)
         .expect("Failed to write Firefox configuration");
-
-    None
 }
 
 #[derive(Debug)]
@@ -698,7 +800,7 @@ fn remove_pacman_ignore_pkg(content: &str, packages: &[&str]) -> String {
     out
 }
 
-fn setup_fake_bwrap(_: &SetupOptions) -> StageOutput {
+fn setup_fake_bwrap(_: &AndroidApp) {
     let fs_root = Path::new(arch_fs_root());
     let wrapper_path = fs_root.join("usr/local/bin/bwrap");
 
@@ -741,11 +843,9 @@ exec "$@"
     fs::write(&wrapper_path, wrapper).expect("Failed to write bwrap wrapper");
     fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
         .expect("Failed to mark bwrap wrapper executable");
-
-    None
 }
 
-fn setup_chromium_no_sandbox(_: &SetupOptions) -> StageOutput {
+fn setup_chromium_no_sandbox(_: &AndroidApp) {
     let fs_root = Path::new(arch_fs_root());
 
     // Chromium's sandbox needs CLONE_NEWUSER, which Android SELinux blocks, so every
@@ -800,11 +900,9 @@ done
 exec /usr/bin/chromium --no-sandbox "$@"
 "#,
     );
-
-    None
 }
 
-fn setup_onboard_signal_fix(_: &SetupOptions) -> StageOutput {
+fn setup_onboard_signal_fix(_: &AndroidApp) {
     let fs_root = Path::new(arch_fs_root());
     let wrapper_path = fs_root.join("usr/local/bin/onboard");
 
@@ -839,8 +937,6 @@ runpy.run_path('/usr/sbin/onboard', run_name='__main__')
     fs::write(&wrapper_path, wrapper).expect("Failed to write onboard wrapper");
     fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
         .expect("Failed to mark onboard wrapper executable");
-
-    None
 }
 
 fn chroot_home_dir(fs_root: &Path, username: &str) -> PathBuf {
@@ -868,13 +964,13 @@ fn android_ui_scale(density_dpi: i32) -> i32 {
 /// GSettings defaults for the guest, in `/usr/share/glib-2.0/schemas`.
 const GSCHEMA_OVERRIDE: &str = "90_localdesktop.gschema.override";
 
-fn setup_xfce_wayland(options: &SetupOptions) -> StageOutput {
+fn setup_xfce_wayland(android_app: &AndroidApp) {
     let fs_root = Path::new(arch_fs_root());
     let username = get_application_context().local_config.user.username;
     let home_dir = chroot_home_dir(fs_root, &username);
     let labwc_dir = home_dir.join(".config/xfce4/labwc");
 
-    let ui_scale = android_ui_scale(density_dpi(&options.android_app));
+    let ui_scale = android_ui_scale(density_dpi(android_app));
     // Xft uses 96 as the default logical DPI; multiply by scale for HiDPI fonts.
     let xft_dpi = ui_scale * 96;
 
@@ -1011,8 +1107,8 @@ Categories=Utility;Accessibility;
     let desktop_dir = home_dir.join("Desktop");
     let _ = fs::create_dir_all(&desktop_dir);
 
-    // Desktop items are seeded create-if-missing (the run-once mechanism described
-    // on `StageOutput`): write only when absent, so we never clobber the user's
+    // Desktop items are seeded create-if-missing (this runs on every start): write only
+    // when absent, so we never clobber the user's
     // edits or re-create on every launch. Deleting an item re-seeds it next launch,
     // same as the rest of the managed environment.
     let online_docs = desktop_dir.join("localdesktop-online-docs.desktop");
@@ -1291,13 +1387,10 @@ done
     fs::write(labwc_dir.join("lock"), "").expect("Failed to write labwc environment lock file");
 
     let _ = fs::remove_file(home_dir.join(".config/labwc/autostart"));
-
-    None
 }
-fn fix_xkb_symlink(options: &SetupOptions) -> StageOutput {
+fn fix_xkb_symlink(_: &AndroidApp) {
     let fs_root = Path::new(arch_fs_root());
     let xkb_path = fs_root.join("usr/share/X11/xkb");
-    let mpsc_sender = options.mpsc_sender.clone();
 
     if let Ok(meta) = fs::symlink_metadata(&xkb_path) {
         if meta.file_type().is_symlink() {
@@ -1323,152 +1416,125 @@ fn fix_xkb_symlink(options: &SetupOptions) -> StageOutput {
                     let _ = fs::remove_file(&xkb_path);
                     // Create the new relative symlink
                     if let Err(e) = symlink(&rel_target, &xkb_path) {
-                        mpsc_sender
-                            .send(SetupMessage::Error(format!(
-                                "Failed to create relative symlink for xkb: {}",
-                                e
-                            )))
-                            .unwrap_or(());
+                        log::warn!("Failed to create relative symlink for xkb: {e}");
                     }
                 }
             }
         }
     }
-    None
 }
 
-pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
-    let (sender, receiver) = mpsc::channel();
-    let progress = Arc::new(Mutex::new(0));
-
-    if ArchProcess::is_supported(&android_app) {
-        sender
-            .send(SetupMessage::Progress(
-                "✅ Your device is supported!".to_string(),
-            ))
-            .unwrap_or(());
-    } else {
+pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> PolarBearBackend {
+    if !ArchProcess::is_supported(&android_app) {
         log::info!("PRoot support check failed, showing Device Unsupported page");
-        return PolarBearBackend::WebView(WebviewBackend {
-            socket_port: 0,
-            progress,
-            error: ErrorVariant::Unsupported,
-        });
+        return PolarBearBackend::WebView(WebviewBackend::unsupported());
     }
 
-    let options = SetupOptions {
-        android_app: android_app.clone(),
-        mpsc_sender: sender.clone(),
-    };
+    let needs_rootfs = rootfs_missing();
+    if !needs_rootfs {
+        simulate_linux_sysdata(&android_app);
+        if desktop_installed() {
+            apply_fixes(&android_app);
+            return PolarBearBackend::Wayland(wayland_backend(android_app));
+        }
+    }
 
-    let stages: Vec<SetupStage> = vec![
-        Box::new(setup_arch_fs),                // Step 1. Setup Arch FS (extract)
-        Box::new(simulate_linux_sysdata_stage), // Step 2. Simulate Linux system data
-        Box::new(install_dependencies),         // Step 3. Install dependencies
-        Box::new(setup_machine_id),             // Step 4. Seed /etc/machine-id for D-Bus clients
-        Box::new(setup_pipewire_package_lock), // Step 5. Remove the old PipeWire package hold, so pacman -Syu works
-        Box::new(setup_account_files), // Step 6. Keep /etc/passwd and /etc/group readable for normal users
-        Box::new(setup_firefox_config), // Step 7. Setup Firefox config
-        Box::new(setup_fake_bwrap), // Step 8. Replace bwrap with a no-sandbox shim (Android has no user namespaces)
-        Box::new(setup_chromium_no_sandbox), // Step 9. Make Chromium/Electron apps launchable without a terminal
-        Box::new(setup_onboard_signal_fix), // Step 10. Wrap Onboard to survive proot fstat/signal.set_wakeup_fd failure
-        Box::new(setup_guest_mesa), // Step 11. Unpack the Turnip/Zink GPU drivers on Qualcomm devices
-        Box::new(setup_xfce_wayland), // Step 12. Setup Xfce Wayland launch and HiDPI scaling
-        Box::new(fix_xkb_symlink),  // Step 13. Fix xkb symlink
-    ];
+    let mut steps = Vec::new();
+    if needs_rootfs {
+        steps.extend([Step::Download, Step::Unpack]);
+    }
+    steps.extend([Step::Packages, Step::Start]);
 
-    let handle_stage_error = |e: Box<dyn std::any::Any + Send>, sender: &Sender<SetupMessage>| {
-        let error_msg = if let Some(e) = e.downcast_ref::<String>() {
-            format!("Stage execution failed: {}", e)
-        } else if let Some(e) = e.downcast_ref::<&str>() {
-            format!("Stage execution failed: {}", e)
-        } else {
-            "Stage execution failed: Unknown error".to_string()
-        };
-        sender
-            .send(SetupMessage::Error(error_msg.clone()))
-            .unwrap_or(());
-    };
+    let titles: Vec<_> = steps.iter().map(|s| (s.title(), s.weight())).collect();
+    let reporter = Reporter::new(&titles, &get_application_context().data_dir.join("setup.log"));
+    if needs_rootfs && rootfs_archive().exists() {
+        reporter.set_weight(0, 0.0);
+    }
+    let backend = WebviewBackend::build(reporter.clone());
+    thread::spawn(move || run_setup(android_app, proxy, reporter, steps));
+    PolarBearBackend::WebView(backend)
+}
 
-    let fully_installed = 'outer: loop {
-        for (i, stage) in stages.iter().enumerate() {
-            if let Some(handle) = stage(&options) {
-                let progress_clone = progress.clone();
-                let sender_clone = sender.clone();
-                thread::spawn(move || {
-                    let progress = progress_clone;
-                    let progress_value = ((i) as u16 * 100 / stages.len() as u16) as u16;
-                    *progress.lock().unwrap() = progress_value;
-
-                    // Wait for the current stage to finish
-                    if let Err(e) = handle.join() {
-                        handle_stage_error(e, &sender_clone);
-                        return;
-                    }
-
-                    // Process the remaining stages in the same loop
-                    for (j, next_stage) in stages.iter().enumerate().skip(i + 1) {
-                        let progress_value = ((j) as u16 * 100 / stages.len() as u16) as u16;
-                        *progress.lock().unwrap() = progress_value;
-                        if let Some(next_handle) = next_stage(&options) {
-                            if let Err(e) = next_handle.join() {
-                                handle_stage_error(e, &sender_clone);
-                                return;
-                            }
-
-                            // Increment progress and send it
-                            let next_progress_value =
-                                ((j + 1) as u16 * 100 / stages.len() as u16) as u16;
-                            *progress.lock().unwrap() = next_progress_value;
-                        }
-                    }
-
-                    // All stages are done, we need to replace the WebviewBackend with the WaylandBackend
-                    // Or, easier, just restart the whole app
-                    *progress.lock().unwrap() = 100;
-                    sender_clone
-                        .send(SetupMessage::Progress(
-                            "Installation finished, please restart the app".to_string(),
-                        ))
-                        .expect("Failed to send installation finished message");
-                });
-
-                // Setup is still running in the background, but we need to return control
-                // so that the main thread can continue to report progress to the user
-                break 'outer false;
+fn run_setup(
+    android_app: AndroidApp,
+    proxy: EventLoopProxy<AppUserEvent>,
+    reporter: Reporter,
+    steps: Vec<Step>,
+) {
+    loop {
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            run_steps(&android_app, &reporter, &steps)
+        }))
+        .unwrap_or_else(|panic| {
+            Err(panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "Unknown error".to_string()))
+        });
+        match result {
+            Ok(()) => {
+                reporter.finish();
+                reporter.log("All set, starting the desktop");
+                thread::sleep(Duration::from_millis(1200));
+                let _ = proxy.send_event(AppUserEvent::SetupFinished);
+                return;
+            }
+            Err(error) => {
+                reporter.fail(error);
+                reporter.wait_for_retry();
+                reporter.log("Trying again");
             }
         }
+    }
+}
 
-        // All stages were done previously, no need to wait for anything
-        break 'outer true;
-    };
+fn run_steps(android_app: &AndroidApp, r: &Reporter, steps: &[Step]) -> Result<(), String> {
+    for (i, step) in steps.iter().enumerate() {
+        r.start(i);
+        match step {
+            Step::Download => download_rootfs(r, i)?,
+            Step::Unpack => unpack_rootfs(r, i)?,
+            Step::Packages => install_packages(r, i)?,
+            Step::Start => {
+                r.update(i, 0.5, "Applying the Local Desktop settings");
+                apply_fixes(android_app);
+            }
+        }
+        r.done(i);
+    }
+    Ok(())
+}
 
-    if fully_installed {
-        PolarBearBackend::Wayland(WaylandBackend {
-            compositor: Compositor::build().expect("Failed to build compositor"),
-            graphic_renderer: None,
-            clock: Clock::new(),
-            key_counter: 0,
-            guest_scale_factor: scale_factor(&android_app),
-            refresh_millihz: refresh_rate_millihz(&android_app),
-            touch_points: std::collections::HashMap::new(),
-            scroll_centroid: None,
-            touch_mode: TouchMode::Undecided,
-            touch_down_position: None,
-            touch_down_time: None,
-            touch_slop_px: touch_slop_px(&android_app),
-            long_press_timeout_ms: long_press_timeout_ms(&android_app),
-            pointer_pressed: false,
-            watcher: None,
-            frame_clock: None,
-            rendered_since_vsync: false,
-            touch_fingers: 0,
-            cursor_position: (0.0, 0.0).into(),
-            external_buttons: 0,
-            keyboard_inset: 0,
-            android_app,
-        })
-    } else {
-        PolarBearBackend::WebView(WebviewBackend::build(receiver, progress))
+fn apply_fixes(android_app: &AndroidApp) {
+    for fix in FIXES {
+        fix(android_app);
+    }
+}
+
+pub fn wayland_backend(android_app: AndroidApp) -> WaylandBackend {
+    WaylandBackend {
+        compositor: Compositor::build().expect("Failed to build compositor"),
+        graphic_renderer: None,
+        clock: Clock::new(),
+        key_counter: 0,
+        guest_scale_factor: scale_factor(&android_app),
+        refresh_millihz: refresh_rate_millihz(&android_app),
+        touch_points: std::collections::HashMap::new(),
+        scroll_centroid: None,
+        touch_mode: TouchMode::Undecided,
+        touch_down_position: None,
+        touch_down_time: None,
+        touch_slop_px: touch_slop_px(&android_app),
+        long_press_timeout_ms: long_press_timeout_ms(&android_app),
+        pointer_pressed: false,
+        watcher: None,
+        frame_clock: None,
+        rendered_since_vsync: false,
+        touch_fingers: 0,
+        cursor_position: (0.0, 0.0).into(),
+        external_buttons: 0,
+        keyboard_inset: 0,
+        android_app,
     }
 }

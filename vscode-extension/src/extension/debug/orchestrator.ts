@@ -135,7 +135,7 @@ export class DebugOrchestrator {
     this.checkCancelled();
 
     // 2. Build.
-    const apk = await this.buildApk(root, profile, config);
+    const apk = await this.buildApk(root, profile, config, noDebug);
     this.checkCancelled();
 
     // 3. Symbols.
@@ -303,16 +303,17 @@ export class DebugOrchestrator {
     return findLldbServer(paths);
   }
 
-  private async buildApk(root: string, profile: Profile, config: LocalDesktopDebugConfig): Promise<string> {
+  private async buildApk(root: string, profile: Profile, config: LocalDesktopDebugConfig, noDebug: boolean): Promise<string> {
     if (config.apk) {
       const apk = path.resolve(root, config.apk);
       if (!fs.existsSync(apk)) throw new LdError("APK_NOT_FOUND", `APK not found: ${apk}`);
       return apk;
     }
     if (config.build !== false) {
-      this.io.log(`Building the ${profile} APK with xbuild (see the terminal for progress)…`);
+      this.io.log(`Building the ${profile} APK with cargo apk (see the terminal for progress)…`);
       try {
-        await buildWithTask(root, profile, this.s.toolPaths(), this.token);
+        // lldb-server runs through run-as, which needs a debuggable package even in release.
+        await buildWithTask(root, profile, this.s.toolPaths(), this.token, { debuggable: profile === "release" && !noDebug ? true : undefined });
       } catch (e) {
         const previous = isLdError(e, "BUILD_FAILED") ? findApk(root, profile) : undefined;
         if (!previous) throw e;
@@ -324,7 +325,7 @@ export class DebugOrchestrator {
     }
     const apk = findApk(root, profile);
     if (!apk) {
-      throw new LdError("APK_NOT_FOUND", `No ${profile} APK under target/x/${profile}/android.`, "Build it first (set build: true) or point apk at a file.");
+      throw new LdError("APK_NOT_FOUND", `No ${profile} APK at ${buildArtifacts(root, profile).apkCandidates[0]}.`, "Build it first (set build: true) or point apk at a file.");
     }
     return apk;
   }

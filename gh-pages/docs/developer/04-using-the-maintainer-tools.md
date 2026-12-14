@@ -13,7 +13,7 @@ Everything lives in the **Local Desktop** icon on the activity bar.
 - The device in the status bar is the one used by F5, the commands and the agent tools. Click it to switch.
 - **Run environment check** (`Local Desktop: Check Environment`) tells you what's missing from the toolchain.
 - **Take Screenshot**, **Mirror Screen (scrcpy)**, **Start App**, **Stop App** and **Restart App** are one click away, so you rarely need to touch the phone.
-- **Build Debug APK**, **Build Release APK** and **Install APK on Device…** build and install without starting a debug session. **Install Patched xbuild** reinstalls `x` after a change in `patches/xbuild`.
+- **Build Debug APK**, **Build Release APK** and **Install APK on Device…** build and install without starting a debug session.
 
 Debugging with F5 is described in [Running and debugging](/docs/developer/running-and-debugging).
 

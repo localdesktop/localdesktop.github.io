@@ -22,7 +22,7 @@ export interface Services {
   readonly upstream: GitHub;
   readonly hub: RealtimeHub;
   toolPaths(): ToolPaths;
-  /** Fresh app info (manifest.yaml can change, e.g. the package rename). Throws outside the repo. */
+  /** Fresh app info (AndroidManifest.xml can change, e.g. the package rename). Throws outside the repo. */
   app(): AppInfo;
   /** Core context for editor-independent operations. Throws outside the repo. */
   core(): CoreContext;
@@ -42,7 +42,6 @@ export function readToolPaths(): ToolPaths {
   const s = (k: string) => c.get<string>(k)?.trim() || undefined;
   return {
     adbPath: s("adbPath"),
-    xPath: s("xPath"),
     androidHome: s("androidHome"),
     lldbServerPath: s("lldbServerPath"),
     scrcpyPath: s("scrcpyPath"),
@@ -51,7 +50,7 @@ export function readToolPaths(): ToolPaths {
 
 export function requireRoot(root: string | undefined): string {
   if (!root) {
-    throw new LdError("WORKSPACE_NOT_FOUND", "Open the Local Desktop repository (the folder with manifest.yaml) to use this command.");
+    throw new LdError("WORKSPACE_NOT_FOUND", "Open the Local Desktop repository to use this command.");
   }
   return root;
 }

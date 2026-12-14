@@ -6,7 +6,7 @@ export default function BuyMeACoffee() {
       width={400}
       height={712}
       title="misterteddy"
-      className="border-none rounded-lg"
+      style={{ maxWidth: "100%", border: 0, display: "block", margin: "0 auto" }}
     />
   );
 }

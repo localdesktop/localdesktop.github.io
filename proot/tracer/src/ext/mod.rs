@@ -1,0 +1,108 @@
+//! Behaviour beyond path translation. Each module owns its state types, its `TRAPPED` syscall
+//! list, and the hooks below; this file only wires them in a fixed order.
+
+pub mod android;
+pub mod fake_id0;
+pub mod hidden_files;
+pub mod ioctl;
+pub mod kompat;
+pub mod link2symlink;
+pub mod symlink_size;
+pub mod sysvipc;
+
+use crate::ctx::Ctx;
+use crate::errno::Result;
+use crate::syscall::Syscall;
+use crate::tracee::Tracee;
+
+/// State shared by the whole guest.
+#[derive(Default)]
+pub struct Global {
+    pub sysvipc: sysvipc::Global,
+    pub fake_id0: fake_id0::Global,
+}
+
+/// State of one tracee.
+#[derive(Default, Clone)]
+pub struct PerTracee {
+    pub fake_id0: fake_id0::PerTracee,
+    pub sysvipc: sysvipc::PerTracee,
+}
+
+impl PerTracee {
+    /// State of a child created with `clone(flags)`.
+    pub fn child(&self, clone_flags: u64) -> PerTracee {
+        PerTracee {
+            fake_id0: self.fake_id0.child(clone_flags),
+            sysvipc: self.sysvipc.child(clone_flags),
+        }
+    }
+}
+
+/// Data one hook carries from a syscall's enter to its exit.
+#[derive(Default, Clone, Debug)]
+pub struct PerSyscall {
+    pub fake_id0: fake_id0::PerSyscall,
+    pub link2symlink: link2symlink::PerSyscall,
+    pub sysvipc: sysvipc::PerSyscall,
+}
+
+/// Every syscall number some extension needs trapped.
+pub fn trapped() -> Vec<i64> {
+    [
+        android::TRAPPED,
+        fake_id0::TRAPPED,
+        hidden_files::TRAPPED,
+        ioctl::TRAPPED,
+        kompat::TRAPPED,
+        link2symlink::TRAPPED,
+        symlink_size::TRAPPED,
+        sysvipc::TRAPPED,
+    ]
+    .concat()
+}
+
+/// Before path translation; paths in `sc` are still guest pointers.
+pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
+    kompat::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
+    sysvipc::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
+    ioctl::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
+    hidden_files::enter(sc);
+    fake_id0::enter_pre(ctx, t, sc)
+}
+
+/// After path translation: `sc.paths` holds guest and host paths.
+pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
+    sysvipc::enter_post(ctx, t, sc)?;
+    link2symlink::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
+    fake_id0::enter_post(ctx, t, sc)
+}
+
+/// After the kernel ran the syscall (not called for skipped ones). `t.regs.ret()` is the result;
+/// set `sc.result` to override it.
+pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
+    ioctl::exit(ctx, t, sc);
+    sysvipc::exit(ctx, t, sc);
+    link2symlink::exit(ctx, t, sc);
+    fake_id0::exit(ctx, t, sc);
+    symlink_size::exit(ctx, t, sc);
+    hidden_files::exit(ctx, t, sc);
+}
+
+/// A tracee is gone (exited or killed): called by the supervisor before it drops `t`, which is
+/// no longer in `ctx.tracees`.
+pub fn on_exit(ctx: &mut Ctx, t: &mut Tracee) {
+    sysvipc::on_exit(ctx, t);
+}

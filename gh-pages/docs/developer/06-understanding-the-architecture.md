@@ -47,31 +47,36 @@ The magic behind Local Desktop is that:
 - It scaffolds an Arch Linux filesystem inside the app's internal storage.
 - It `proot`s into the filesystem, so that Linux programs see the file system and the libraries they expect. Together with the Linux kernel that Android already has, they just run.
 
-Before anything else, Local Desktop checks that PRoot works on the device at all. If it doesn't (for example, the app is on an SD card, or a rooted ROM blocks `ptrace`), you get the **Device Unsupported** page instead of the installer.
+Before anything else, Local Desktop checks that PRoot works on the device at all. If it doesn't (for example, the app is on an SD card, or a rooted ROM blocks `ptrace`), you get the **This device can't run Linux** page instead of the setup screen.
 
 How about the magic behind GUI applications?
 
 ## The first run
 
-The first time the app starts, there is no Linux yet, so instead of the compositor it shows a WebView with `setup-progress.html`: these docs in an iframe, with a progress bar under them. The Rust side reports its progress to the page over a local WebSocket (`ws://127.0.0.1:<port>`).
+The first time the app starts, there is no Linux yet, so instead of the compositor it shows a WebView with `assets/setup-progress.html`, styled by `assets/ui/theme.css` with fonts bundled in the APK, so it works offline. The Rust side reports its progress to the page over a local WebSocket (`ws://127.0.0.1:<port>`): the overall percentage, the steps with their status, and the log lines.
 
-The setup is a list of 13 stages in `src/android/proot/setup.rs`. Each one checks whether its work is already done, so they all run on every start, and the second start is fast:
+The setup in `src/android/proot/setup.rs` has up to four steps, each with a weight that is roughly how long it takes:
 
-1. Download and extract the Arch Linux ARM rootfs (from proot-distro's releases).
-2. Fake the parts of `/proc` and `/sys` that Android hides from apps.
-3. Run the **Check** command, and if it fails, the **Install** command (`pacman -Syu ...`), up to 10 times.
-4. Write `/etc/machine-id` for D-Bus.
-5. Remove the PipeWire package hold that older versions put in `/etc/pacman.conf`, so `pacman -Syu` can upgrade everything together.
-6. Install a pacman hook that keeps `/etc/passwd` and `/etc/group` readable for normal users (`systemd-sysusers` leaves them at `600` under PRoot).
-7. Write Firefox's AutoConfig (see [Firefox](/docs/user/app-compatibility/firefox)).
-8. Replace `bwrap` with a shim, since Android has no user namespaces for a real sandbox.
-9. Add `--no-sandbox` menu entries for Chromium and Electron apps.
-10. Wrap Onboard so it survives a PRoot limitation.
-11. Unpack the Turnip and Zink GPU drivers, on Qualcomm devices.
-12. Write the Xfce and labwc configuration: the Wayland launch script, HiDPI scaling and the keyboard relay.
-13. Fix the XKB data symlink (see [the XKB bug](/docs/developer/bug-cheat-sheet/xkb-error)).
+1. **Download Arch Linux**: the rootfs from proot-distro's releases. Interrupted downloads resume with an HTTP range request.
+2. **Unpack Arch Linux**: progress is how much of the archive has been read.
+3. **Install the desktop**: the **Install** command (`pacman -Syu ...`). `setup/pacman.rs` reads pacman's own output to follow it through syncing, downloading (measured from the size of the package cache), checking, installing and the post-transaction hooks. Once pacman prints the package count and sizes, the step's weight is recomputed from them.
+4. **Start the desktop**: the page switches to the compositor in the same process, no restart needed.
 
-When the install finishes, the page asks you to restart the app. On the next start, **Check** succeeds, and the app goes straight to the compositor.
+If a step fails after its own retries, the page shows the reason and a **Try again** button, which runs the setup again from where it stopped. Everything is also written to `setup.log` in the app's data folder.
+
+Some fixes have to be applied to every installation, old or new, so they run on every start before the compositor:
+
+1. Fake the parts of `/proc` and `/sys` that Android hides from apps.
+2. Write `/etc/machine-id` for D-Bus.
+3. Remove the PipeWire package hold that older versions put in `/etc/pacman.conf`, so `pacman -Syu` can upgrade everything together.
+4. Install a pacman hook that keeps `/etc/passwd` and `/etc/group` readable for normal users (`systemd-sysusers` leaves them at `600` under PRoot).
+5. Write Firefox's AutoConfig (see [Firefox](/docs/user/app-compatibility/firefox)).
+6. Replace `bwrap` with a shim, since Android has no user namespaces for a real sandbox.
+7. Add `--no-sandbox` menu entries for Chromium and Electron apps.
+8. Wrap Onboard so it survives a PRoot limitation.
+9. Unpack the Turnip and Zink GPU drivers, on Qualcomm devices.
+10. Write the Xfce and labwc configuration: the Wayland launch script, HiDPI scaling and the keyboard relay.
+11. Fix the XKB data symlink (see [the XKB bug](/docs/developer/bug-cheat-sheet/xkb-error)).
 
 ## Wayland
 

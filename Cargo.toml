@@ -1,9 +1,8 @@
 [package]
 name = "localdesktop"
-version = "3.5.1"
+version = "4.0.0"
 edition = "2021"
 build = "build.rs"
-default-run = "build_apk"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
@@ -16,6 +15,21 @@ crate-type = ["lib", "cdylib"]
 name = "localdesktop_pipewire_aaudio_sink"
 path = "src/bin/localdesktop_pipewire_aaudio_sink.rs"
 required-features = ["pipewire-sink"]
+
+# Packaging, read by `cargo apk` (apk/). The manifest, res/, java/ and dex/ live in src/android/.
+[package.metadata.android]
+assets = [
+    "assets/setup-progress.html",
+    "assets/unsupported.html",
+    "assets/ui",
+    "assets/ld-linux-aarch64.so.1",
+    "assets/wireplumber-share.tar",
+    "assets/guest-mesa.tar.xz",
+]
+# Prebuilt shared libraries, one directory per ABI.
+libs = "assets/libs"
+# Built in release for the app's target and packaged as lib<name>.so, with - as _.
+bins = [{ manifest = "proot/Cargo.toml", bins = ["localdesktop-proot", "localdesktop-proot-loader"] }]
 
 [features]
 pipewire-sink = ["dep:pipewire"]
@@ -68,35 +82,22 @@ regex = "1"
 
 [dependencies] # Deps used for both target
 anyhow = "1.0.68"
-android-sdkmanager-rs = "0.5.0"
-byteorder = "1.4.3"
-dunce = "1.0.3"
 image = { version = "0.24.5", default-features = false, features = [
     "png",
     "webp",
 ] }
 log = "0.4"
-pem = "1.1.0"
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
-quick-xml = { version = "0.26.0", features = ["serialize"] }
-rasn = "0.6.1"
-rasn-pkix = "0.6.0"
 reqwest = { version = "0.12.20", default-features = false, features = [
     "blocking",
     "rustls-tls",
 ] }
-roxmltree = "0.16.0"
-rsa = "0.7.2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml = "0.9.16"
-sha2 = { version = "0.10.6", features = ["oid"] }
+sha2 = "0.10.6"
 str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 tar = "0.4.43"
-tempfile = "3.20.0"
-toml = "0.8.12"
 xz2 = { version = "0.1.7", features = ["static"] }
-zip = { version = "0.6.3", default-features = false, features = ["deflate"] }
 
 [patch.crates-io]
 smithay = { path = "patches/smithay" }

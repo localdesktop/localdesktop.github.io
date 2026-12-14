@@ -6,7 +6,6 @@ import { LdError } from "./errors";
 /** User overrides for tool locations (editor settings, or LOCALDESKTOP_* env vars for CLI/MCP). */
 export interface ToolPaths {
   adbPath?: string;
-  xPath?: string;
   androidHome?: string;
   lldbServerPath?: string;
   scrcpyPath?: string;
@@ -15,7 +14,6 @@ export interface ToolPaths {
 export function toolPathsFromEnv(env: NodeJS.ProcessEnv = process.env): ToolPaths {
   return {
     adbPath: env.LOCALDESKTOP_ADB || undefined,
-    xPath: env.LOCALDESKTOP_X || undefined,
     androidHome: env.LOCALDESKTOP_ANDROID_HOME || undefined,
     lldbServerPath: env.LOCALDESKTOP_LLDB_SERVER || undefined,
     scrcpyPath: env.LOCALDESKTOP_SCRCPY || undefined,
@@ -100,15 +98,12 @@ export function findAdb(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.
   );
 }
 
-export function findX(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  if (paths.xPath) {
-    const p = expandHome(paths.xPath);
-    return isFile(p) ? p : undefined;
-  }
+/** `cargo` or `rustup`: `$CARGO_HOME/bin` first (editors started from the dock often lack it on PATH). */
+export function findCargoTool(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const cargoHome = env.CARGO_HOME ?? path.join(os.homedir(), ".cargo");
-  const p = path.join(cargoHome, "bin", exe("x"));
+  const p = path.join(cargoHome, "bin", exe(name));
   if (isFile(p)) return p;
-  return which("x", env);
+  return which(name, env);
 }
 
 export function findScrcpy(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -142,10 +137,13 @@ function listDirs(dir: string): string[] {
   }
 }
 
-/** NDK roots, most preferred first: env vars, then $ANDROID_HOME/ndk/* (newest first), then ndk-bundle. */
+/**
+ * NDK roots, most preferred first, in the order `cargo apk` looks: env vars, then
+ * $ANDROID_HOME/ndk/* (newest first) and ndk-bundle, then Homebrew's android-ndk.
+ */
 export function findNdkRoots(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.env): string[] {
   const roots: string[] = [];
-  for (const v of [env.ANDROID_NDK_HOME, env.ANDROID_NDK_ROOT, env.ANDROID_NDK]) {
+  for (const v of [env.ANDROID_NDK_HOME, env.ANDROID_NDK_ROOT, env.ANDROID_NDK, env.NDK_HOME]) {
     if (v && isDir(v)) roots.push(v);
   }
   const sdk = resolveAndroidHome(paths, env);
@@ -155,6 +153,9 @@ export function findNdkRoots(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = pro
     roots.push(...versions.map((v) => path.join(ndkDir, v)));
     const bundle = path.join(sdk, "ndk-bundle");
     if (isDir(bundle)) roots.push(bundle);
+  }
+  for (const p of ["/opt/homebrew/share/android-ndk", "/usr/local/share/android-ndk", "/opt/android-ndk"]) {
+    if (isDir(path.join(p, "toolchains"))) roots.push(p);
   }
   return [...new Set(roots)];
 }
@@ -168,13 +169,6 @@ function hostTags(): string[] {
     default:
       return ["linux-x86_64"];
   }
-}
-
-/** The xbuild download cache (`x` fetches its own NDK sysroot there). */
-export function xbuildCacheDir(): string {
-  if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Caches", "x");
-  if (process.platform === "win32") return path.join(process.env.LOCALAPPDATA ?? os.homedir(), "x");
-  return path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "x");
 }
 
 /** Locates an arm64 lldb-server, newest clang first. */
@@ -197,8 +191,6 @@ export function findLldbServer(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = p
       }
     }
   }
-  const cached = path.join(xbuildCacheDir(), "Android.ndk", "usr", "lib", "aarch64-linux-android", "lldb-server");
-  if (isFile(cached)) return cached;
   throw new LdError(
     "LLDB_SERVER_MISSING",
     "No arm64 lldb-server found in any Android NDK.",

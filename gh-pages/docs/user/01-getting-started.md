@@ -5,23 +5,6 @@ description: Install Local Desktop, get through the first run, and learn the few
 
 Welcome to Local Desktop!
 
-{/* hide-in-pdf: shown only inside the in-app installer iframe (setup-progress.html); dropped from the PDF manuals by build_docs */}
-
-If you are reading this inside the app, Local Desktop is setting things up in the background:
-
-1. It downloads Arch Linux ARM (about 150 MB) and extracts it into the app's own storage.
-2. It installs the Xfce desktop, Firefox, a PDF viewer, an on-screen keyboard and the audio packages with `pacman`.
-
-The bar at the bottom shows what is happening right now. Tap it to show or hide the full log. This usually takes 5 to 10 minutes, depending on your internet connection and your phone. In the meantime, scroll down and read the few things that will save you some trouble later.
-
-:::info Tips
-Keep the app open and the screen on until the installation is complete. When it's done, you will see **"Installation finished, please restart the app!"**. Close Local Desktop (swipe it away from the recent apps) and open it again, and your desktop will be there.
-:::
-
-You can always come back to this page at [localdesktop.github.io](/).
-
-{/* /hide-in-pdf */}
-
 ## What you need
 
 - An Android phone or tablet with a 64-bit ARM chip (arm64). This is almost every Android device made in the last few years. Android 7 or newer works, but Android 11 or newer gives you the best experience.
@@ -34,7 +17,7 @@ No root is needed. Local Desktop runs Linux with [PRoot](https://proot-me.github
 
 Download the latest APK from the [GitHub Releases page](https://github.com/localdesktop/localdesktop.github.io/releases) and open it. Android asks you to allow installing apps from your browser or file manager the first time, which is normal for any app outside of Google Play.
 
-Then open Local Desktop. The first run does the setup described at the top of this page, and every run after that goes straight to the desktop in a few seconds.
+Then open Local Desktop. The first run downloads Arch Linux ARM and installs the desktop with `pacman`, which takes a few minutes. The setup screen shows each step, how much is downloaded and about how long is left. Keep the app open with the screen on until it's done: the desktop then opens by itself, and every run after that goes straight to it in a few seconds.
 
 :::tip Already a Termux user?
 Local Desktop doesn't need Termux, proot-distro, Termux:X11 or a VNC viewer. Everything (Linux, the display server and the audio) is inside this one app.

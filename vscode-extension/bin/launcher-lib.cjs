@@ -55,7 +55,7 @@ function run(entry, envVar) {
   // Default the repo root to the checkout this launcher lives in. Run from an installed copy of the
   // extension there is no checkout around it, so the server falls back to its working directory.
   const checkout = path.resolve(__dirname, "..", "..");
-  const inCheckout = fs.existsSync(path.join(checkout, "manifest.yaml")) && fs.existsSync(path.join(checkout, "Cargo.toml"));
+  const inCheckout = fs.existsSync(path.join(checkout, "src", "android", "AndroidManifest.xml")) && fs.existsSync(path.join(checkout, "Cargo.toml"));
   if (!process.env.LOCALDESKTOP_ROOT && inCheckout) process.env.LOCALDESKTOP_ROOT = checkout;
   require(target);
 }

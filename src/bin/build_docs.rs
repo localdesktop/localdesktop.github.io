@@ -870,18 +870,11 @@ mod rustsrc {
             max_depth: 4,
         },
         Seed {
-            label: "`command::build` — the cross-compiling (xbuild) path",
-            file: "patches/xbuild/xbuild/src/command/build.rs",
+            label: "`build`: the `cargo apk` build path",
+            file: "apk/src/main.rs",
             func: "build",
-            roots: &["patches/xbuild/xbuild/src"],
-            max_depth: 2,
-        },
-        Seed {
-            label: "`apk::build` — the on-device build path",
-            file: "src/bin/build_apk.rs",
-            func: "build",
-            roots: &["src/bin/build_apk.rs"],
-            max_depth: 4,
+            roots: &["apk/src"],
+            max_depth: 3,
         },
     ];
 

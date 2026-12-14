@@ -7,8 +7,8 @@
 
   The order is deliberate: the program is flattened along its call stack rather
   than scanned file-by-file. We start at the one entry point the OS calls,
-  android_main, follow the fork into the two backends, then cross over to the two
-  ways the APK that contains all of this gets built.
+  android_main, follow the fork into the two backends, then cross over to how the
+  APK that contains all of this gets built.
 -->
 
 # `android_main` — the one entry point
@@ -94,40 +94,20 @@ The other half of the product is input. Android delivers events to winit; `windo
 
 That is the whole runtime loop: resume → bind renderer → configure output → launch desktop → translate input → render, suspend tears the renderer down, and the next resume rebuilds it. Everything below this line is about producing the `.apk` that ships all of the above.
 
-# `xbuild` — the cross-compiling build path
+# `cargo apk`: building the APK
 
-The shipped APK is built with [`xbuild`](https://github.com/rust-mobile/xbuild), vendored and patched under `patches/xbuild/` (the patches add Android-*host* support — building on-device in Termux — plus AGP/KGP compatibility). This is the path the desktop pipeline and `scripts/build-termux.sh` use; the canonical invocation is one line:
+The APK is built by `cargo apk`, the project's own builder in `apk/` (an alias in `.cargo/config.toml` runs it from the repository root). It needs only cargo and the Android NDK, and in Termux on the phone not even the NDK, since there is nothing to cross-compile.
 
-<!--snippet file=src/bin/build_apk.rs lines=1-1-->
+`build` is the whole pipeline. It loads the project, makes sure the committed `classes.dex` matches the Java sources, cross-compiles the app's `cdylib` and the PRoot binaries, compiles `AndroidManifest.xml` and `res/` into their binary forms (stamping in the version code and the `debuggable` flag), then lays out the package (manifest, dex, resources, assets, and every native library under `lib/arm64-v8a/`) and signs it. An App Bundle holds the same entries under `base/`, in protobuf form.
 
-(For reference, that single command is `x build --release --platform android --arch arm64 --format apk`.)
+<!--snippet file=apk/src/main.rs fn=build-->
 
-The CLI is a `clap` subcommand enum. `Build` flattens straight into `BuildEnv::new` followed by `command::build`; `Run`, `Test`, and `Lldb` are the same build step plus a device action, which is why they all share `BuildArgs`.
+Everything it packages is described by the repository itself: `Project::load` reads `cargo metadata` (package name, version, the `cdylib` target, the target directory), the `[package.metadata.android]` table in `Cargo.toml`, and the package name and minimum SDK from `src/android/AndroidManifest.xml`.
 
-<!--snippet file=patches/xbuild/xbuild/src/main.rs fn=run-->
+<!--snippet file=apk/src/config.rs fn=load-->
 
-`command::build` is the engine. It runs as three tasks: fetch any precompiled artifacts, build the Rust crate for each target arch (note `--lib` — for Android we build the `cdylib`, not a binary), then package the result into the requested format. For our platform that final step constructs an `Apk` from the freshly built `lib*.so`. The head of the function shows the shape:
+Cross-compiling is plain cargo, with the NDK's clang as linker and C compiler and a 16 KB maximum page size so the libraries load on 16 KB page devices. `build_app` builds the library and reads its path from cargo's JSON messages; `build_bins` does the same for PRoot, always in release, and names each binary `lib<name>.so` so that Android extracts it next to the app's library.
 
-<!--snippet file=patches/xbuild/xbuild/src/command/build.rs fn=build-->
+<!--snippet file=apk/src/native.rs fn=build_app-->
 
-The packaging `xbuild` does here is the same job the next chapter does standalone — which is the point of having both.
-
-# `build_apk` — the no-cross-compile build path
-
-On an arm64 device there is nothing to cross-compile, so the project ships its own APK builder and makes it the default binary (`default-run = "build_apk"` in `Cargo.toml`). A bare `cargo run` on-device builds, packages, and signs the APK with no `xbuild`, no Gradle, and no Android Studio — it is a self-contained reimplementation of the packaging half of the previous chapter.
-
-The whole thing is `apk::build`. It parses `manifest.yaml`, synthesises a complete `AndroidManifest` (filling in sane defaults for SDK levels, the launcher activity, the `android.app.lib_name` meta-data that points Android at our `cdylib`, and the `MAIN`/`LAUNCHER` intent filter), runs `cargo build --lib` to produce the `.so`, then assembles the APK: resources and icon, declared assets, the native library for the host arch, and the prebuilt `classes.dex` — finishing with a signing pass.
-
-<!--snippet file=src/bin/build_apk.rs fn=build-->
-
-The packaging primitives it leans on are small and worth knowing by name:
-
-- `Apk::add_res` compiles `resources.arsc`, scales the icon to every density, and serialises the binary `AndroidManifest.xml`.
-- `Apk::add_lib` drops the `cdylib` into `lib/<abi>/`.
-- `Apk::finish` closes the zip and hands it to the RSA/SHA-256 `Signer`.
-
-`add_res` is the most involved — it is where the human-readable `manifest.yaml` becomes the binary resource table Android actually reads:
-
-<!--snippet file=src/bin/build_apk.rs fn=add_res-->
-
-Both build paths converge on the same artifact — a signed APK whose `cdylib` exports the `android_main` we started this document with. The call stack closes on itself.
+The result is a signed APK whose `cdylib` exports the `android_main` we started this document with. The call stack closes on itself.

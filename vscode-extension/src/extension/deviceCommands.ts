@@ -11,7 +11,7 @@ import { saveScreenshot } from "../core/screen";
 import { readState, updateState } from "../core/state";
 import { findApk, localDir } from "../core/workspace";
 import { requireRoot, type Services } from "./services";
-import { buildWithTask, installXbuildWithTask } from "./tasks";
+import { buildWithTask } from "./tasks";
 import { abortSignal, registerCommand, withProgress } from "./ui";
 
 /** Accepts a tree item argument (AdbDevice) or nothing (use/ask for the selected device). */
@@ -100,12 +100,7 @@ export function registerDeviceCommands(s: Services): void {
 
   reg("localdesktop.build.release", async () => {
     await buildWithTask(requireRoot(s.root), "release", s.toolPaths());
-    void vscode.window.showInformationMessage("Release build finished (the installable debug-signed APK is next to it).");
-  });
-
-  reg("localdesktop.build.installXbuild", async () => {
-    const ok = await installXbuildWithTask(requireRoot(s.root));
-    if (ok) void vscode.window.showInformationMessage("Patched xbuild installed.");
+    void vscode.window.showInformationMessage("Release APK built.");
   });
 
   reg("localdesktop.devices.installApk", async (arg?: unknown, opts?: { replace?: boolean; serial?: string }) => {

@@ -1,8 +1,7 @@
 import * as fs from "node:fs";
-import * as path from "node:path";
-import { buildEnv, findX, type ToolPaths } from "./env";
+import { buildEnv, findCargoTool, type ToolPaths } from "./env";
 import { LdError } from "./errors";
-import { execFile, spawnLines } from "./exec";
+import { spawnLines } from "./exec";
 import { findApk, type Profile } from "./workspace";
 
 export interface BuildCommand {
@@ -12,33 +11,21 @@ export interface BuildCommand {
   env: NodeJS.ProcessEnv;
 }
 
-/** The xbuild invocation used everywhere (editor task, MCP, CLI). Only arm64 is built. */
-export function xbuildCommand(root: string, profile: Profile, format: "apk" | "aab", paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.env): BuildCommand {
-  const x = findX(paths, env);
-  if (!x) {
-    throw new LdError("X_MISSING", "The patched xbuild (`x`) is not installed.", "Run `cargo install --path patches/xbuild/xbuild --force` (Local Desktop: Install Patched xbuild).");
-  }
-  const args = ["build"];
+export interface BuildOptions {
+  format?: "apk" | "aab";
+  /** `--debuggable` / `--no-debuggable`; unset = cargo apk's default (debuggable unless release). */
+  debuggable?: boolean;
+}
+
+/** The `cargo apk` invocation used everywhere (editor task, MCP, CLI). Only arm64 is built. */
+export function apkCommand(root: string, profile: Profile, opts: BuildOptions = {}, paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.env): BuildCommand {
+  const cargo = findCargoTool("cargo", env);
+  if (!cargo) throw new LdError("CARGO_MISSING", "cargo was not found.", "Install Rust with rustup (https://rustup.rs), then `rustup target add aarch64-linux-android`.");
+  const args = ["apk"];
   if (profile === "release") args.push("--release");
-  args.push("--platform", "android", "--arch", "arm64", "--format", format);
-  return { command: x, args, cwd: root, env: buildEnv(paths, env) };
-}
-
-export function installXbuildCommand(root: string, env: NodeJS.ProcessEnv = process.env): BuildCommand {
-  return { command: "cargo", args: ["install", "--path", path.join("patches", "xbuild", "xbuild"), "--force"], cwd: root, env };
-}
-
-/**
- * `x` is built from patches/xbuild; warn when the sources changed after the binary was installed.
- * Compares the binary's mtime with the newest commit touching patches/xbuild.
- */
-export async function isXbuildStale(root: string, paths: ToolPaths = {}): Promise<boolean> {
-  const x = findX(paths);
-  if (!x) return false;
-  const res = await execFile("git", ["log", "-1", "--format=%ct", "--", "patches/xbuild"], { cwd: root, timeoutMs: 10_000 }).catch(() => undefined);
-  const ts = parseInt(res?.stdout.toString("utf8").trim() ?? "", 10);
-  if (!Number.isFinite(ts)) return false;
-  return fs.statSync(x).mtimeMs / 1000 < ts;
+  if (opts.format === "aab") args.push("--aab");
+  if (opts.debuggable !== undefined) args.push(opts.debuggable ? "--debuggable" : "--no-debuggable");
+  return { command: cargo, args, cwd: root, env: buildEnv(paths, env) };
 }
 
 export interface RustDiagnostic {
@@ -78,13 +65,13 @@ export interface BuildResult {
   durationMs: number;
 }
 
-/** Runs xbuild outside the editor (MCP/CLI), streaming output to `onLine`. */
+/** Runs `cargo apk` outside the editor (MCP/CLI), streaming output to `onLine`. */
 export async function runBuild(
   root: string,
   profile: Profile,
-  opts: { paths?: ToolPaths; format?: "apk" | "aab"; onLine?: (line: string) => void; signal?: AbortSignal } = {},
+  opts: BuildOptions & { paths?: ToolPaths; onLine?: (line: string) => void; signal?: AbortSignal } = {},
 ): Promise<BuildResult> {
-  const cmd = xbuildCommand(root, profile, opts.format ?? "apk", opts.paths);
+  const cmd = apkCommand(root, profile, opts, opts.paths);
   const started = Date.now();
   const all: string[] = [];
   const proc = spawnLines(
@@ -111,7 +98,9 @@ export async function runBuild(
   const exitCode = await proc.done;
   opts.signal?.removeEventListener("abort", onAbort);
   const text = all.join("\n");
-  const apk = exitCode === 0 ? findApk(root, profile, started - 1000) : undefined;
+  // cargo apk prints the package path last.
+  const printed = all.map((l) => l.trim()).filter((l) => /\.(apk|aab)$/.test(l) && fs.existsSync(l)).pop();
+  const apk = exitCode === 0 ? (printed ?? findApk(root, profile, started - 1000)) : undefined;
   return {
     ok: exitCode === 0,
     exitCode,
