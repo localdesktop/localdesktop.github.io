@@ -6,7 +6,6 @@
     <title>Setting up Local Desktop</title>
     <link rel="stylesheet" href="ui/theme.css" />
     <style>
-      /* Everything fits the screen: only the log scrolls, and only inside its own panel. */
       html,
       body {
         height: 100%;
@@ -18,217 +17,38 @@
         height: 100dvh;
         overflow: hidden;
       }
-      .bar {
-        flex: none;
-      }
-      .page {
+
+      /* The user manual fills the screen; the log takes its place when asked for */
+      .view {
+        position: relative;
         flex: 1;
         min-height: 0;
+      }
+      .docs,
+      .logpanel {
+        position: absolute;
+        inset: 0;
         width: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 18px;
-        padding: 20px 16px 18px;
-        overflow: hidden;
-      }
-      body:not(.is-log-open) .page {
-        overflow-y: auto;
-      }
-      .page > * {
-        flex: none;
-      }
-
-      .headline {
-        font-size: clamp(26px, 7.2vw, 52px);
-      }
-      .lead {
-        margin: 0;
-      }
-
-      .progress {
-        display: flex;
-        flex-direction: column;
-        padding: 16px;
-      }
-      .progress__top {
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: 16px;
-        margin-bottom: 10px;
-      }
-      .progress__title {
-        min-width: 0;
-      }
-      .progress__title .label {
-        color: var(--muted);
-      }
-      .progress__step {
-        margin-top: 8px;
-        font: 700 18px/1.15 var(--pixel);
-        text-transform: uppercase;
-      }
-      .progress__percent {
-        flex: none;
-        font: 700 38px/0.9 var(--pixel);
-        color: var(--green);
-        text-shadow: 3px 3px 0 var(--black);
-      }
-      .progress__percent small {
-        margin-left: 2px;
-        font: 600 22px/1 var(--mono);
-        text-shadow: none;
-      }
-      .is-failed .progress__percent {
-        color: var(--red);
-      }
-      .progress__detail {
-        min-height: 1.55em;
-        margin: 0 0 12px;
-        overflow-wrap: anywhere;
-      }
-
-      /* Blocky bar: green cells on black */
-      .meter {
-        height: 30px;
-        padding: 4px;
-        background: var(--black);
-        border: 3px solid var(--black);
-        box-shadow: inset 0 0 0 1px var(--line);
-      }
-      .meter__fill {
         height: 100%;
-        width: 0;
-        background: repeating-linear-gradient(90deg, var(--green) 0 14px, transparent 14px 18px);
-        transition: width 0.4s steps(6, end);
       }
-      .is-failed .meter__fill {
-        background: repeating-linear-gradient(90deg, var(--red) 0 14px, transparent 14px 18px);
+      .docs {
+        border: 0;
+        background: var(--ink);
       }
-
-      .steps {
-        list-style: none;
-        margin: 14px 0 0;
-        padding: 0;
-        display: grid;
-        gap: 2px;
-      }
-      .steps li {
-        display: grid;
-        grid-template-columns: 22px 1fr auto;
-        align-items: center;
-        gap: 10px;
-        padding: 8px 10px;
-        background: var(--panel-raised);
-        color: var(--muted);
-      }
-      .steps li.is-active {
-        color: var(--text);
-        box-shadow: inset 3px 0 0 var(--green);
-      }
-      .steps li.is-done {
-        color: var(--text);
-      }
-      .steps li.is-failed {
-        color: var(--text);
-        box-shadow: inset 3px 0 0 var(--red);
-      }
-      .step__name {
-        font: 700 12px/1.2 var(--pixel);
-        text-transform: uppercase;
-      }
-      .step__value {
-        font: 600 12px/1 var(--mono);
-        color: var(--green);
-      }
-
-      .progress__actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        margin-top: 14px;
-      }
-      .button[hidden] {
-        display: none;
-      }
-
-      /* The space under the progress: tips while it runs, the log when asked for */
-      .aside {
-        flex: 1;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        container: aside / size;
-      }
-      .is-log-open .tips,
       .logpanel {
         display: none;
+        flex-direction: column;
+        background: var(--black);
       }
       .is-log-open .logpanel {
         display: flex;
       }
-
-      .tips {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        min-height: 0;
-      }
-      .tips__head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        color: var(--muted);
-      }
-      .tips__dots {
-        display: flex;
-        gap: 6px;
-      }
-      .tips__dots button {
-        width: 10px;
-        height: 10px;
-        padding: 0;
-        border: 0;
-        background: var(--line);
-        cursor: pointer;
-      }
-      .tips__dots button.is-current {
-        background: var(--text);
-      }
-      .tip {
-        display: none;
-      }
-      .tip.is-current {
-        display: flex;
-      }
-      @container aside (max-height: 120px) {
-        .tips {
-          display: none;
-        }
-      }
-      @container aside (min-height: 560px) {
-        .tip {
-          display: flex;
-        }
-        .tips__dots {
-          display: none;
-        }
-      }
-
-      .logpanel {
-        flex: 1;
-        min-height: 0;
-        flex-direction: column;
-        background: var(--black);
-      }
       .logpanel__bar {
         display: flex;
-        align-items: center;
         gap: 6px;
-        padding: 9px 12px;
+        padding: 10px 14px;
         background: var(--panel-raised);
         border-bottom: 3px solid var(--black);
-        color: var(--muted);
       }
       .logpanel__bar i {
         width: 9px;
@@ -241,15 +61,11 @@
       .logpanel__bar i:nth-child(3) {
         background: var(--green);
       }
-      .logpanel__bar .label {
-        margin-left: 8px;
-        font-size: 11px;
-      }
       .log {
         flex: 1;
         min-height: 0;
         overflow: auto;
-        padding: 10px 12px;
+        padding: 10px 14px;
         font: 400 12px/1.5 var(--mono);
         overscroll-behavior: contain;
       }
@@ -267,217 +83,144 @@
         color: #ff7b72;
       }
 
-      .cursor {
-        display: inline-block;
-        width: 0.6em;
-        height: 1em;
-        margin-left: 4px;
-        vertical-align: -0.12em;
+      /* Progress along the bottom. Every line is one line, so nothing moves as the text changes. */
+      .status {
+        flex: none;
+        padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+        background: var(--panel);
+        border-top: 3px solid var(--black);
+        box-shadow: 0 -1px 0 var(--line);
+      }
+      .status__inner {
+        max-width: 760px;
+        margin: 0 auto;
+        display: grid;
+        gap: 9px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .title,
+      .detail {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .title {
+        font-weight: 600;
+        font-size: 15px;
+      }
+      .detail {
+        color: var(--muted);
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      .percent {
+        flex: none;
+        font-weight: 700;
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+        color: var(--green);
+      }
+      .is-failed .title,
+      .is-failed .percent {
+        color: #ff7b72;
+      }
+
+      /* One square per step */
+      .steps {
+        flex: none;
+        display: flex;
+        gap: 3px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .steps li {
+        width: 10px;
+        height: 10px;
+        background: var(--line);
+      }
+      .steps .is-done {
+        background: var(--green);
+      }
+      .steps .is-active {
         background: var(--green);
         animation: blink 1s steps(2, start) infinite;
       }
+      .steps .is-failed {
+        background: var(--red);
+      }
 
-      /* One column: the log takes the room of the step list */
-      .is-log-open .steps {
+      /* Blocky bar: green cells on black */
+      .meter {
+        height: 16px;
+        padding: 3px;
+        background: var(--black);
+        box-shadow: inset 0 0 0 1px var(--line);
+      }
+      .meter__fill {
+        height: 100%;
+        width: 0;
+        background: repeating-linear-gradient(90deg, var(--green) 0 10px, transparent 10px 13px);
+        transition: width 0.4s steps(6, end);
+      }
+      .is-failed .meter__fill {
+        background: repeating-linear-gradient(90deg, var(--red) 0 10px, transparent 10px 13px);
+      }
+
+      .status .button {
+        min-height: 34px;
+        padding: 0 12px;
+        border-width: 2px;
+        box-shadow: 3px 3px 0 var(--black);
+        font-size: 13px;
+      }
+      .button[hidden] {
         display: none;
-      }
-
-      /* Shorter screens */
-      @media (max-height: 800px) {
-        .is-log-open .lead {
-          display: none;
-        }
-      }
-      @media (max-height: 700px) {
-        .page {
-          gap: 12px;
-          padding-block: 14px 12px;
-        }
-        .progress {
-          padding: 12px;
-        }
-        .steps {
-          margin-top: 10px;
-        }
-        .steps li {
-          padding-block: 6px;
-        }
-        .progress__actions {
-          margin-top: 10px;
-        }
-      }
-      @media (max-height: 560px) {
-        .page {
-          gap: 12px;
-          padding-top: 14px;
-        }
-        .headline {
-          font-size: 24px;
-        }
-        .lead,
-        .steps {
-          display: none;
-        }
-        .progress {
-          padding: 12px;
-        }
-      }
-
-      /* Landscape: progress on the left, tips or the log on the right */
-      @media (orientation: landscape) and (min-width: 760px) {
-        .page {
-          max-width: 1180px;
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-          grid-template-rows: auto minmax(0, 1fr);
-          grid-template-areas: "intro aside" "progress aside";
-          column-gap: 28px;
-          padding: 24px 28px;
-        }
-        .intro {
-          grid-area: intro;
-        }
-        .progress {
-          grid-area: progress;
-          align-self: start;
-        }
-        .aside {
-          grid-area: aside;
-        }
-        .is-log-open .steps {
-          display: grid;
-        }
-      }
-      @media (orientation: landscape) and (min-width: 760px) and (max-height: 560px) {
-        .is-log-open .steps {
-          display: none;
-        }
       }
     </style>
   </head>
 
   <body>
-    <header class="bar">
-      <img src="ui/logo.png" alt="" />
-      <b>Local Desktop</b>
-      <span class="tag"><span id="dot" class="dot is-busy"></span><span id="status">Installing</span></span>
-    </header>
-
-    <main class="page">
-      <div class="intro">
-        <h1 class="headline" id="headline">Setting up<br />your <span class="accent">desktop.</span></h1>
-        <p class="lead" id="lead">
-          Local Desktop is installing Arch Linux and the Xfce desktop into its own storage. It takes a few
-          minutes, and it only happens once.
-        </p>
-      </div>
-
-      <section class="panel progress" id="progress">
-        <div class="progress__top">
-          <div class="progress__title">
-            <div class="label">Now</div>
-            <div class="progress__step" id="step">Connecting<span class="cursor"></span></div>
-          </div>
-          <div class="progress__percent"><span id="percent">0</span><small>%</small></div>
-        </div>
-        <p class="progress__detail" id="detail"></p>
-        <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="meter">
-          <div class="meter__fill" id="fill"></div>
-        </div>
-        <ol class="steps" id="steps"></ol>
-        <div class="progress__actions">
-          <button class="button button--red" id="retry" hidden>Try again</button>
-          <button class="button button--ghost" id="toggle-log">Show the log</button>
-        </div>
-      </section>
-
-      <section class="aside">
-        <div class="tips">
-          <div class="tips__head">
-            <span class="label">While you wait</span>
-            <span class="tips__dots" id="dots"></span>
-          </div>
-          <article class="panel card tip">
-            <span class="tile tile--green" data-icon="phone"></span>
-            <div>
-              <h3 class="text--green">Keep this screen open</h3>
-              <p>Setup runs while Local Desktop is on screen. In the background, Android may pause it.</p>
-            </div>
-          </article>
-          <article class="panel card tip">
-            <span class="tile tile--yellow" data-icon="alert"></span>
-            <div>
-              <h3 class="text--yellow">Android 12 or newer?</h3>
-              <p>Android may close apps that start many processes, like a Linux desktop. Turn that off once.</p>
-              <a class="text--yellow" href="https://localdesktop.github.io/docs/user/getting-started#read-this-if-you-use-android-12-or-newer">Show me how &rarr;</a>
-            </div>
-          </article>
-          <article class="panel card tip">
-            <span class="tile tile--blue" data-icon="lock"></span>
-            <div>
-              <h3 class="text--blue">No root needed</h3>
-              <p>Linux lives in the app's own storage. Nothing else on your phone changes.</p>
-            </div>
-          </article>
-          <article class="panel card tip">
-            <span class="tile tile--purple" data-icon="book"></span>
-            <div>
-              <h3 class="text--purple">The user manual</h3>
-              <p>Gestures, keyboards, sound and installing apps. A copy lands on your desktop too.</p>
-              <a class="text--purple" href="https://localdesktop.github.io/docs/user/getting-started">Read it &rarr;</a>
-            </div>
-          </article>
-        </div>
-
-        <div class="panel logpanel">
-          <div class="logpanel__bar"><i></i><i></i><i></i><span class="label">Setup log</span></div>
-          <div class="log" id="log"></div>
-        </div>
+    <main class="view">
+      <iframe
+        class="docs"
+        title="User manual"
+        sandbox="allow-scripts allow-same-origin allow-popups allow-top-navigation-by-user-activation"
+        src="https://localdesktop.github.io/docs/user/getting-started"
+      ></iframe>
+      <section class="logpanel" aria-label="Setup log">
+        <div class="logpanel__bar"><i></i><i></i><i></i></div>
+        <div class="log" id="log"></div>
       </section>
     </main>
 
+    <footer class="status" id="progress">
+      <div class="status__inner">
+        <div class="row">
+          <ol class="steps" id="steps"></ol>
+          <span class="title" id="step">Connecting</span>
+          <span class="percent" id="percent">0%</span>
+        </div>
+        <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="meter">
+          <div class="meter__fill" id="fill"></div>
+        </div>
+        <div class="row">
+          <span class="detail" id="detail"></span>
+          <button class="button button--red" id="retry" hidden>Try again</button>
+          <button class="button button--ghost" id="toggle-log">Log</button>
+        </div>
+      </div>
+    </footer>
+
     <script>
-      const ICONS = {
-        check: ["......##", ".....###", "##..###.", "######..", ".####...", "..##...."],
-        arrow: ["##....", "####..", "######", "######", "####..", "##...."],
-        dot: ["##", "##"],
-        cross: ["##..##", "######", ".####.", ".####.", "######", "##..##"],
-        phone: ["#######", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#######", "###.###", "#######"],
-        alert: ["..##..", "..##..", "..##..", "..##..", "..##..", "......", "..##..", "..##.."],
-        lock: ["..####..", ".##..##.", ".#....#.", "########", "###..###", "###..###", "########", "########"],
-        book: ["###.###", "#..#..#", "#..#..#", "#..#..#", "#..#..#", "###.###"],
-      };
-
-      function icon(name, color, cell) {
-        const rows = ICONS[name];
-        const w = Math.max(...rows.map((r) => r.length));
-        let d = "";
-        rows.forEach((row, y) =>
-          [...row].forEach((c, x) => {
-            if (c === "#") d += `M${x} ${y}h1v1h-1z`;
-          })
-        );
-        return `<svg class="icon" width="${w * cell}" height="${rows.length * cell}" viewBox="0 0 ${w} ${rows.length}" aria-hidden="true"><path fill="${color}" d="${d}"/></svg>`;
-      }
-
-      document.querySelectorAll("[data-icon]").forEach((el) => {
-        el.innerHTML = icon(el.dataset.icon, "#08080a", 4);
-      });
-
       const $ = (id) => document.getElementById(id);
-
-      const tips = [...document.querySelectorAll(".tip")];
-      let tip = 0;
-      $("dots").innerHTML = tips.map((_, i) => `<button aria-label="Tip ${i + 1}"></button>`).join("");
-      const dots = [...$("dots").children];
-      function showTip(i) {
-        tip = (i + tips.length) % tips.length;
-        tips.forEach((t, j) => t.classList.toggle("is-current", j === tip));
-        dots.forEach((d, j) => d.classList.toggle("is-current", j === tip));
-      }
-      dots.forEach((d, i) => d.addEventListener("click", () => showTip(i)));
-      showTip(0);
-      setInterval(() => showTip(tip + 1), 8000);
 
       let state = null;
       let socket = null;
@@ -490,47 +233,25 @@
         const failed = !!state.error;
 
         $("progress").classList.toggle("is-failed", failed);
-        $("percent").textContent = percent;
+        $("percent").textContent = `${percent}%`;
         $("fill").style.width = `${state.progress * 100}%`;
         $("meter").setAttribute("aria-valuenow", percent);
 
         if (state.finished) {
-          $("headline").innerHTML = 'All set.<br /><span class="accent">Welcome.</span>';
-          $("lead").textContent = "Your Linux desktop is ready. Starting it now.";
-          $("step").innerHTML = 'Starting the desktop<span class="cursor"></span>';
+          $("step").textContent = "Starting the desktop";
           $("detail").textContent = "";
-          $("status").textContent = "Ready";
-          $("dot").className = "dot";
         } else if (failed) {
-          $("headline").innerHTML = 'Setup<br /><span class="accent">stopped.</span>';
-          $("lead").textContent = "Nothing is lost: trying again picks up where it stopped.";
-          $("step").textContent = active ? active.title : "Setup";
+          $("step").textContent = "Setup stopped";
           $("detail").textContent = state.error;
-          $("status").textContent = "Stopped";
-          $("dot").className = "dot is-error";
         } else {
-          $("headline").innerHTML = 'Setting up<br />your <span class="accent">desktop.</span>';
-          $("step").innerHTML = `${active ? active.title : "Getting ready"}<span class="cursor"></span>`;
+          $("step").textContent = active ? active.title : "Getting ready";
           $("detail").textContent = active ? active.detail : "";
-          $("status").textContent = "Installing";
-          $("dot").className = "dot is-busy";
         }
         $("retry").hidden = !failed;
         if (failed && !logOpen()) toggleLog();
 
         $("steps").innerHTML = state.steps
-          .map((s) => {
-            const mark =
-              s.status === "done"
-                ? icon("check", "#3fd052", 2.5)
-                : s.status === "active"
-                ? icon("arrow", "#3fd052", 2.5)
-                : s.status === "failed"
-                ? icon("cross", "#ec3b30", 2.5)
-                : icon("dot", "#5d6070", 3);
-            const value = s.status === "active" ? `${Math.floor(s.fraction * 100)}%` : "";
-            return `<li class="is-${s.status}">${mark}<span class="step__name">${escape(s.title)}</span><span class="step__value">${value}</span></li>`;
-          })
+          .map((s) => `<li class="is-${s.status}" title="${escape(s.title)}"></li>`)
           .join("");
         if (stick) $("log").scrollTop = $("log").scrollHeight;
       }
@@ -562,7 +283,7 @@
 
       function toggleLog() {
         const open = document.body.classList.toggle("is-log-open");
-        $("toggle-log").textContent = open ? "Hide the log" : "Show the log";
+        $("toggle-log").textContent = open ? "Manual" : "Log";
         if (open) $("log").scrollTop = $("log").scrollHeight;
       }
 

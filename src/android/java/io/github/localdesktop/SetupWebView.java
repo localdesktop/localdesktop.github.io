@@ -66,9 +66,13 @@ public final class SetupWebView {
         webView.getSettings().setJavaScriptEnabled(true);
         webView.setBackgroundColor(0xff0e0f13);
         webView.setWebViewClient(new WebViewClient() {
-            // Links to the manual and elsewhere open in the browser, so setup stays on screen.
+            // The manual browses inside its frame; links that leave the page open in the browser,
+            // so setup stays on screen.
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame()) {
+                    return false;
+                }
                 Uri uri = request.getUrl();
                 String scheme = uri.getScheme();
                 if (!"http".equals(scheme) && !"https".equals(scheme)) {
