@@ -43,7 +43,7 @@ A maintainer can set the label for you if you can't.
 
 1. The version is bumped on the pull request branch, and CI builds a signed APK. Download the `.apk` from the Actions run and install it over the version from GitHub Releases: they have the same signature, so your Linux installation stays.
 2. When the pull request is merged, a `v*.*.*` tag is pushed. The tag builds the release APK, the AAB for Google Play and the [offline manuals](/docs/developer/building-the-offline-manuals), and creates the GitHub Release with them.
-3. The AAB is uploaded to Google Play.
+3. The AAB is released on Google Play's production track, and reaches everyone once Google has reviewed it.
 
 Pull requests labeled `release:docs` don't build an APK.
 

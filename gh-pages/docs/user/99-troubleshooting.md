@@ -21,7 +21,7 @@ If [Termux](https://termux.dev/) with `proot-distro` works on the same phone, pl
 
 The first run downloads Arch Linux (about 150 MB) and then installs the desktop with `pacman` (a few hundred MB more), so it needs a working internet connection the whole time.
 
-- **The percentage doesn't move for a long time.** Look at the line under the step name: while it downloads, it shows how many MB are done and how fast. Tap **Show the log** to see what `pacman` is doing right now. If the last lines are still changing, it's just slow. Keep the app open in front, with the screen on.
+- **The percentage doesn't move for a long time.** Look at the line under the step name: while it downloads, it shows how many MB are done and how fast. Tap **Log** to see what `pacman` is doing right now, and **Manual** to go back. If the last lines are still changing, it's just slow. Keep the app open in front, with the screen on.
 - **"Setup stopped".** Something failed, usually the connection. Local Desktop already tried a few times by itself. The reason is on the screen and in red in the log. Check your connection (and turn off a VPN or private DNS that blocks downloads), then tap **Try again**. What was already downloaded is kept, so it picks up where it stopped.
 - **The download is broken.** If unpacking Arch Linux fails, Local Desktop deletes the file, and **Try again** downloads it from the start.
 

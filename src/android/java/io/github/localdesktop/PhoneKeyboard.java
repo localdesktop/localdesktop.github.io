@@ -8,6 +8,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -54,6 +55,10 @@ final class PhoneKeyboard {
         }
         input = new KeyInput(activity);
         activity.addContentView(input, new ViewGroup.LayoutParams(1, 1));
+        // NativeActivity leaves the keyboard state unspecified, so with a text view focused Android
+        // brings the keyboard back by itself whenever the app comes to the front.
+        activity.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         if (Build.VERSION.SDK_INT >= 30) {
             input.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
                 @Override

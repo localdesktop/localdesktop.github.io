@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "localdesktop"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "android_logger",
  "anyhow",

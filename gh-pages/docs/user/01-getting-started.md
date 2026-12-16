@@ -17,7 +17,7 @@ No root is needed. Local Desktop runs Linux with [PRoot](https://proot-me.github
 
 Download the latest APK from the [GitHub Releases page](https://github.com/localdesktop/localdesktop.github.io/releases) and open it. Android asks you to allow installing apps from your browser or file manager the first time, which is normal for any app outside of Google Play.
 
-Then open Local Desktop. The first run downloads Arch Linux ARM and installs the desktop with `pacman`, which takes a few minutes. The setup screen shows each step, how much is downloaded and about how long is left. Keep the app open with the screen on until it's done: the desktop then opens by itself, and every run after that goes straight to it in a few seconds.
+Then open Local Desktop. The first run downloads Arch Linux ARM and installs the desktop with `pacman`, which takes a few minutes. Meanwhile the app shows this manual, with the progress along the bottom: each step, how much is downloaded and about how long is left. Keep the app open with the screen on until it's done: the desktop then opens by itself, and every run after that goes straight to it in a few seconds.
 
 :::tip Already a Termux user?
 Local Desktop doesn't need Termux, proot-distro, Termux:X11 or a VNC viewer. Everything (Linux, the display server and the audio) is inside this one app.

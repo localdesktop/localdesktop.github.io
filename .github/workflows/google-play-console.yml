@@ -57,11 +57,25 @@ jobs:
           service_account: local-desktop-ci-cd@local-desktop.iam.gserviceaccount.com
 
       - name: Upload to Google Play (production track)
+        id: upload
+        continue-on-error: true
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
           packageName: io.github.localdesktop
           releaseFiles: target/*.aab
           track: production
-          status: draft
+          status: completed
+
+      # Play refuses the upload above while the Console holds changes that weren't sent for review.
+      # Then it has to go in with them, and someone sends it all for review in the Console.
+      - name: Upload to Google Play, to send for review in the Console
+        if: steps.upload.outcome == 'failure'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
+          packageName: io.github.localdesktop
+          releaseFiles: target/*.aab
+          track: production
+          status: completed
           changesNotSentForReview: true

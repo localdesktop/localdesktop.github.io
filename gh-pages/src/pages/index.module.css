@@ -17,24 +17,12 @@
   padding-block: 4rem 4.5rem;
 }
 
-.chip {
-  display: inline-block;
-  margin-bottom: 1.4rem;
-  padding: 0.45rem 0.7rem;
-  background: var(--ld-black);
-  color: var(--ld-cream);
-  font: 700 0.72rem/1 var(--ld-pixel);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  box-shadow: 3px 3px 0 var(--ld-red);
-}
-
 .headline {
   margin: 0 0 1.4rem;
   color: var(--ld-black);
-  font-size: clamp(2.1rem, 4.6vw, 3.6rem);
-  line-height: 1.02;
-  text-shadow: 3px 3px 0 rgb(8 8 10 / 0.14);
+  font-size: clamp(2.2rem, 4.8vw, 3.7rem);
+  line-height: 1.05;
+  letter-spacing: -0.025em;
 }
 
 .accent {
@@ -45,8 +33,8 @@
   max-width: 36rem;
   margin-bottom: 2rem;
   color: #3a3a42;
-  font-size: 1rem;
-  line-height: 1.75;
+  font-size: 1.1rem;
+  line-height: 1.6;
 }
 
 .actions {
@@ -160,8 +148,8 @@
 
 .facts strong {
   color: var(--ld-cream);
-  font: 700 1.9rem/1 var(--ld-pixel);
-  text-shadow: 3px 3px 0 var(--ld-black);
+  font: 800 2rem/1 var(--ld-sans);
+  letter-spacing: -0.02em;
 }
 
 .facts li:nth-child(1) strong {
@@ -187,14 +175,8 @@
 }
 
 .section h2 {
-  margin: 0.6rem 0 1rem;
+  margin: 0 0 1.75rem;
   font-size: clamp(1.6rem, 3.2vw, 2.3rem);
-}
-
-.intro {
-  max-width: 48rem;
-  margin-bottom: 2rem;
-  color: var(--ld-muted);
 }
 
 .features {
@@ -214,9 +196,12 @@
 .steps h3 {
   margin: 0;
   color: var(--ld-accent-text);
-  font: 700 1rem/1.3 var(--ld-pixel);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font: 700 1.1rem/1.3 var(--ld-sans);
+}
+
+/* Titles take the same room in every card, so the text under them lines up */
+.steps h3 {
+  min-height: 2.6em;
 }
 
 .feature p,
@@ -247,7 +232,7 @@
 
 .stepNumber {
   color: var(--ld-black);
-  font: 700 1.6rem/1 var(--ld-pixel);
+  font: 800 1.6rem/1 var(--ld-sans);
 }
 
 .note {
@@ -309,9 +294,7 @@
 .terminalBar b {
   margin-left: 0.6rem;
   color: var(--ld-muted);
-  font: 700 0.7rem/1 var(--ld-pixel);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font: 600 0.8rem/1 var(--ld-mono);
 }
 
 .terminal pre {
@@ -395,9 +378,8 @@
 
 .more {
   color: var(--ld-cyan);
-  font: 700 0.72rem/1 var(--ld-pixel);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 600;
+  font-size: 0.9rem;
 }
 
 .faq {
@@ -435,7 +417,7 @@
   background: var(--ld-cyan);
   border: 2px solid var(--ld-black);
   color: var(--ld-black);
-  font: 700 1rem/1 var(--ld-pixel);
+  font: 800 1rem/1 var(--ld-sans);
 }
 
 .faq details[open] summary::before {
@@ -510,6 +492,9 @@
   .follow {
     grid-template-columns: 1fr;
     padding: 1.4rem;
+  }
+  .steps h3 {
+    min-height: 0;
   }
   .faq details p {
     padding-left: 1.2rem;

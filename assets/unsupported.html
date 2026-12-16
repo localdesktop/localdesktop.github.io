@@ -36,47 +36,42 @@
 
     <main class="page">
       <h1 class="headline">This device<br />can't run <span class="accent">Linux.</span></h1>
-      <p class="lead">
-        Local Desktop checks that it can run Linux programs before it installs anything, and the check failed
-        here. Usually something special about the device is in the way: root, a custom ROM, or the app being on
-        an SD card.
-      </p>
+      <p class="lead">The check before the install failed. Root, a custom ROM or an SD card install is usually in the way.</p>
 
-      <p class="label label--section">What you can try</p>
       <ul class="cards tries">
         <li class="panel card">
           <span class="tile tile--green" data-icon="phone"></span>
           <div>
             <h3 class="text--green">Move the app</h3>
-            <p>If Local Desktop is installed on an SD card or another special storage, move it to the internal storage.</p>
+            <p>Install it on the internal storage, not an SD card.</p>
           </div>
         </li>
         <li class="panel card">
           <span class="tile tile--yellow" data-icon="alert"></span>
           <div>
             <h3 class="text--yellow">Turn off changes</h3>
-            <p>If the device is rooted or modified, turn off the modules that change how apps run.</p>
+            <p>On a rooted device, turn off modules that change how apps run.</p>
           </div>
         </li>
         <li class="panel card">
           <span class="tile tile--blue" data-icon="arrow"></span>
           <div>
             <h3 class="text--blue">Try Termux</h3>
-            <p>Termux with proot-distro may work on this device, without a desktop of its own.</p>
+            <p>Termux with proot-distro may still work here.</p>
           </div>
         </li>
         <li class="panel card">
           <span class="tile tile--purple" data-icon="book"></span>
           <div>
             <h3 class="text--purple">Tell us</h3>
-            <p>Open an issue with the phone model and Android version, so we can support more devices.</p>
+            <p>Send the phone model and Android version.</p>
             <a class="text--purple" href="https://github.com/localdesktop/localdesktop.github.io/issues">Open an issue &rarr;</a>
           </div>
         </li>
       </ul>
 
       <section class="panel ask">
-        <p>Want Local Desktop on more devices? A star on GitHub shows us there's interest.</p>
+        <p>A star on GitHub helps bring Local Desktop to more devices.</p>
         <a class="button" href="https://github.com/localdesktop/localdesktop.github.io">Star on GitHub</a>
       </section>
     </main>
