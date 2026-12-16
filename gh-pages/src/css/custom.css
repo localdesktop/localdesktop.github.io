@@ -1,10 +1,4 @@
-/* Local Desktop: blocky pixel headings, monospace text, hard shadows, dark only. */
-
-@import "@fontsource/silkscreen/400.css";
-@import "@fontsource/silkscreen/700.css";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
-@import "@fontsource/ibm-plex-mono/600.css";
+/* Local Desktop: pixel blocks and hard shadows around plain, readable type. Dark only. */
 
 :root {
   --ld-ink: #0e0f13;
@@ -21,8 +15,8 @@
   --ld-blue: #3d7dff;
   --ld-yellow: #ffcb21;
   --ld-purple: #9d5fff;
-  --ld-pixel: "Silkscreen", ui-monospace, monospace;
-  --ld-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ld-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ld-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Roboto Mono", monospace;
   --ld-shadow: 4px 4px 0 var(--ld-black);
   --ld-frame: inset 0 0 0 1px var(--ld-line);
 }
@@ -40,11 +34,11 @@ html[data-theme="dark"] {
   --ifm-font-color-base: var(--ld-text);
   --ifm-font-color-secondary: var(--ld-muted);
   --ifm-heading-color: var(--ld-cream);
-  --ifm-font-family-base: var(--ld-mono);
+  --ifm-font-family-base: var(--ld-sans);
   --ifm-font-family-monospace: var(--ld-mono);
-  --ifm-heading-font-family: var(--ld-pixel);
-  --ifm-font-size-base: 15px;
-  --ifm-line-height-base: 1.7;
+  --ifm-heading-font-family: var(--ld-sans);
+  --ifm-font-size-base: 16px;
+  --ifm-line-height-base: 1.65;
   --ifm-heading-font-weight: 700;
   --ifm-link-color: var(--ld-cyan);
   --ifm-link-hover-color: var(--ld-yellow);
@@ -83,15 +77,6 @@ html {
   text-size-adjust: 100%;
 }
 
-/* The families are named here, not only in variables, or the minifier drops their @font-face rules */
-body {
-  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-h1,
-h2 {
-  font-family: "Silkscreen", ui-monospace, monospace;
-}
-
 ::selection {
   background: var(--ld-yellow);
   color: var(--ld-black);
@@ -103,32 +88,26 @@ h2 {
 
 h1,
 h2 {
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
-}
-h1 {
-  text-shadow: 3px 3px 0 var(--ld-black);
+  letter-spacing: -0.015em;
 }
 h3,
 h4,
 h5,
 h6 {
-  font-family: var(--ld-mono);
   font-weight: 600;
-  letter-spacing: 0;
 }
 :is(.markdown, [class*="mdxPageWrapper"] article) h1:first-child {
-  --ifm-h1-font-size: clamp(1.8rem, 5vw, 2.6rem);
-  line-height: 1.1;
+  --ifm-h1-font-size: clamp(1.9rem, 5vw, 2.6rem);
+  line-height: 1.15;
 }
 :is(.markdown, [class*="mdxPageWrapper"] article) h2 {
-  --ifm-h2-font-size: 1.45rem;
+  --ifm-h2-font-size: 1.6rem;
   margin-top: 2.6rem;
   padding-top: 1.2rem;
   border-top: 2px solid var(--ld-line);
 }
 :is(.markdown, [class*="mdxPageWrapper"] article) h3 {
-  --ifm-h3-font-size: 1.12rem;
+  --ifm-h3-font-size: 1.2rem;
 }
 :is(.markdown, [class*="mdxPageWrapper"] article) > p,
 :is(.markdown, [class*="mdxPageWrapper"] article) li {
@@ -167,7 +146,7 @@ hr {
 }
 
 .ld-label {
-  font: 700 0.75rem/1 var(--ld-pixel);
+  font: 600 0.75rem/1 var(--ld-sans);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ld-muted);
@@ -181,9 +160,7 @@ hr {
   gap: 0.6rem;
   border: 3px solid var(--ld-black);
   box-shadow: var(--ld-shadow);
-  font: 700 0.85rem/1.2 var(--ld-pixel);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font: 600 0.95rem/1.2 var(--ld-sans);
   transition: transform 80ms steps(2), box-shadow 80ms steps(2);
 }
 .button:hover {
@@ -196,7 +173,7 @@ hr {
 }
 .button--lg {
   --ifm-button-size-multiplier: 1.25;
-  font-size: 0.95rem;
+  font-size: 1.05rem;
 }
 .button.button--primary {
   --ifm-button-background-color: var(--ld-red);
@@ -263,16 +240,12 @@ hr {
   display: block;
 }
 .navbar__title {
-  font: 700 1.05rem/1 var(--ld-pixel);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font: 700 1.1rem/1 var(--ld-sans);
 }
 .navbar__link {
   align-items: center;
-  gap: 0.55rem;
-  font: 700 0.78rem/1 var(--ld-pixel);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  gap: 0.5rem;
+  font: 600 0.92rem/1 var(--ld-sans);
 }
 .navbar__link--active {
   color: var(--ld-yellow);
@@ -327,11 +300,11 @@ hr {
   .navbar .ld-nav-download {
     display: inline-flex;
     margin-left: 0.4rem;
-    padding: 0.45rem 0.6rem;
-    font-size: 0.68rem;
+    padding: 0.45rem 0.7rem;
+    font-size: 0.85rem;
   }
   .navbar__title {
-    font-size: 0.85rem;
+    font-size: 1rem;
   }
 }
 @media (max-width: 400px) {
@@ -339,13 +312,15 @@ hr {
     padding-inline: 0.6rem;
   }
   .navbar__title {
-    font-size: 0.72rem;
-    letter-spacing: 0.02em;
+    font-size: 0.95rem;
   }
   .navbar__logo {
     height: 2rem;
     margin-right: 0.4rem;
   }
+}
+html[data-embedded] .navbar .ld-nav-download {
+  display: none;
 }
 .navbar .ld-nav-download:hover {
   color: #fff;
@@ -366,9 +341,7 @@ hr {
   display: none;
 }
 .navbar-sidebar .menu__link {
-  font: 700 0.8rem/1.4 var(--ld-pixel);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font: 600 1rem/1.4 var(--ld-sans);
 }
 
 /* ------------------------------------------------------------------ */
@@ -422,7 +395,7 @@ hr {
   background: var(--ld-raised);
 }
 .pagination-nav__sublabel {
-  font: 700 0.7rem/1 var(--ld-pixel);
+  font: 600 0.75rem/1 var(--ld-sans);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   margin-bottom: 0.5rem;
@@ -444,9 +417,7 @@ hr {
 }
 thead th {
   background: var(--ld-raised);
-  font: 700 0.72rem/1.3 var(--ld-pixel);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
 
 /* Admonitions: a coloured block on the left, like a tile */
@@ -466,7 +437,7 @@ thead th {
 .alert--warning { --ld-accent: var(--ld-yellow); }
 .alert--danger { --ld-accent: var(--ld-red); }
 .alert [class*="admonitionHeading"] {
-  font: 700 0.78rem/1 var(--ld-pixel);
+  font: 700 0.8rem/1 var(--ld-sans);
   letter-spacing: 0.06em;
   color: var(--ld-accent);
 }
@@ -521,14 +492,10 @@ article header h2 {
 article header h2 a {
   color: var(--ld-cream);
 }
-.avatar__name {
-  font-family: var(--ld-mono);
-}
 a[class*="tag_"] {
   border-radius: 0;
   border: 2px solid var(--ld-line);
-  font: 700 0.7rem/1.4 var(--ld-pixel);
-  text-transform: uppercase;
+  font: 600 0.8rem/1.4 var(--ld-sans);
 }
 
 /* ------------------------------------------------------------------ */
@@ -541,9 +508,7 @@ a[class*="tag_"] {
   padding-block: 2.5rem 2rem;
 }
 .footer__title {
-  font: 700 0.8rem/1 var(--ld-pixel);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 700 0.95rem/1 var(--ld-sans);
   color: var(--ld-yellow);
   margin-bottom: 1rem;
 }

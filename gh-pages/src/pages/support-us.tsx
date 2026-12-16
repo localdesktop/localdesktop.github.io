@@ -11,7 +11,6 @@ function SupportUs() {
     <Layout title="Support us" description="Help Local Desktop: star it on GitHub, contribute code, or buy the team a coffee.">
       <main className={`container ${styles.page}`}>
         <section className={styles.intro}>
-          <p className="ld-label">Support us</p>
           <Heading as="h1">We need your support!</Heading>
           <p>
             Making Linux work on Android takes time, energy, and support. Your support helps us continue building and

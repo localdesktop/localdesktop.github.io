@@ -62,7 +62,7 @@ const STEP_COLORS = ["green", "blue", "yellow", "purple"];
 
 const STEPS = [
   {
-    title: "Arch Linux ARM in app storage",
+    title: "Arch Linux in app storage",
     body: "On first launch the app extracts an Arch Linux ARM64 filesystem into its private data folder. It is a regular Arch system: pacman, the official repositories and the AUR all work.",
   },
   {
@@ -70,11 +70,11 @@ const STEPS = [
     body: "A real chroot needs root. proot gives the same view of the filesystem by intercepting system calls with ptrace, so Linux programs see /usr, /etc and /home as if they ran on a normal PC, while Android's own Linux kernel does the actual work.",
   },
   {
-    title: "A compositor in the Android activity",
+    title: "A compositor in the app",
     body: "Linux desktops need a display server. Local Desktop ships its own Wayland compositor inside the Android app, and Xfce (or KDE, or any other Wayland desktop) connects to it as a normal Wayland client.",
   },
   {
-    title: "Android input and audio bridged in",
+    title: "Input and audio bridged in",
     body: "Touch, mouse and keyboard events are translated into Wayland input, and a small PipeWire sink sends Linux audio to AAudio, so the desktop behaves like an ordinary Android app.",
   },
 ];
@@ -163,15 +163,12 @@ export default function Home(): ReactNode {
       <header className={styles.hero}>
         <div className={`container ${styles.heroGrid}`}>
           <div className={styles.heroText}>
-            <p className={styles.chip}>Free &middot; Open source &middot; No root</p>
             <Heading as="h1" className={styles.headline}>
               Run a real Linux desktop on <span className={styles.accent}>Android.</span>
             </Heading>
             <p className={styles.lead}>
-              Local Desktop turns an Android phone or tablet into a Linux computer. It installs Arch Linux ARM
-              with the Xfce desktop and shows it on your screen through its own Wayland compositor. You get
-              desktop Firefox, VS Code, GIMP, LibreOffice and the whole Arch package collection. It needs no root,
-              no extra apps and no computer to set up.
+              Arch Linux ARM and the Xfce desktop on your phone or tablet, drawn by the app's own Wayland
+              compositor. No root, no extra apps.
             </p>
             <div className={styles.actions}>
               <Link className="button button--primary button--lg" to={downloadUrl}>
@@ -206,14 +203,7 @@ export default function Home(): ReactNode {
           </ul>
 
           <section className={styles.section}>
-            <p className="ld-label">Why Local Desktop</p>
             <Heading as="h2">A desktop in your pocket</Heading>
-            <p className={styles.intro}>
-              Phones and tablets now have more memory and faster processors than many laptops from a few years
-              ago, and more of them connect to keyboards and monitors. What they lack is desktop software. Local
-              Desktop fills that gap with an ordinary Linux distribution, so the tools you already know work the
-              same way they do on a PC.
-            </p>
             <div className={styles.features}>
               {FEATURES.map((f) => (
                 <article key={f.title} className={`ld-panel ld-${f.color} ${styles.feature}`}>
@@ -228,12 +218,7 @@ export default function Home(): ReactNode {
           </section>
 
           <section className={styles.section}>
-            <p className="ld-label">Under the hood</p>
             <Heading as="h2">How it works</Heading>
-            <p className={styles.intro}>
-              Android already runs on the Linux kernel, but it has a different filesystem, different libraries and
-              a different graphics stack. Local Desktop adds the missing pieces in four steps.
-            </p>
             <ol className={styles.steps}>
               {STEPS.map((s, i) => (
                 <li key={s.title} className={`ld-panel ld-${STEP_COLORS[i]}`}>
@@ -252,7 +237,6 @@ export default function Home(): ReactNode {
 
           <section className={`${styles.section} ${styles.split}`}>
             <div>
-              <p className="ld-label">Use cases</p>
               <Heading as="h2">What you can do with it</Heading>
               <ul className={styles.uses}>
                 {USES.map((u) => (
@@ -290,7 +274,6 @@ export default function Home(): ReactNode {
           </section>
 
           <section className={styles.section}>
-            <p className="ld-label">Read next</p>
             <Heading as="h2">Guides</Heading>
             <div className={styles.guides}>
               {GUIDES.map((g) => (
@@ -304,7 +287,6 @@ export default function Home(): ReactNode {
           </section>
 
           <section className={styles.section}>
-            <p className="ld-label">FAQ</p>
             <Heading as="h2">Frequently asked questions</Heading>
             <div className={styles.faq}>
               {FAQ.map(({ q, a }) => (
@@ -323,14 +305,9 @@ export default function Home(): ReactNode {
             <div>
               <Heading as="h2">Follow the project</Heading>
               <p>
-                Local Desktop is built in the open by <Link to="/about">a small team of volunteers</Link>. Release
-                notes, deep dives and community milestones are published in the <Link to="/blog">news</Link>. Bug
-                reports and feature requests go to <Link to={`${repositoryUrl}/issues`}>GitHub issues</Link>, and
-                other questions can be sent through the <Link to="/contact">contact page</Link>.
-              </p>
-              <p>
-                Want a break? <a href="/bear-war/">Bear War</a> is a small real-time strategy game made by the same
-                team. It runs in the browser and works offline.
+                Built in the open by <Link to="/about">a small team of volunteers</Link>. Read the{" "}
+                <Link to="/blog">news</Link>, report bugs on <Link to={`${repositoryUrl}/issues`}>GitHub</Link>, or
+                take a break with <a href="/bear-war/">Bear War</a>.
               </p>
             </div>
             <div className={styles.followActions}>

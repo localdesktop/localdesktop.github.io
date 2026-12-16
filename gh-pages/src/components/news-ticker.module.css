@@ -20,9 +20,7 @@
   padding: 0.35rem 0.6rem;
   background: var(--ld-black);
   color: var(--ld-yellow);
-  font: 700 0.72rem/1 var(--ld-pixel);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font: 700 0.85rem/1 var(--ld-sans);
 }
 
 .title {
@@ -38,9 +36,7 @@
 .all {
   flex: none;
   color: var(--ld-black);
-  font: 700 0.72rem/1 var(--ld-pixel);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font: 600 0.9rem/1 var(--ld-sans);
 }
 
 .title:hover,
