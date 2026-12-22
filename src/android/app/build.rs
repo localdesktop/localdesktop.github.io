@@ -1,8 +1,7 @@
-use winit::event_loop::EventLoopProxy;
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 use crate::android::{
-    accessibility::AppUserEvent,
+    app::event_loop::EventLoopProxy,
     backend::{wayland::WaylandBackend, webview::WebviewBackend},
     proot::setup::setup,
 };
@@ -14,7 +13,7 @@ pub struct PolarBearApp {
 
 pub struct PolarBearFrontend {
     pub android_app: AndroidApp,
-    pub proxy: EventLoopProxy<AppUserEvent>,
+    pub proxy: EventLoopProxy,
 }
 
 pub enum PolarBearBackend {
@@ -27,7 +26,7 @@ pub enum PolarBearBackend {
 }
 
 impl PolarBearApp {
-    pub fn build(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> Self {
+    pub fn build(android_app: AndroidApp, proxy: EventLoopProxy) -> Self {
         Self {
             backend: setup(android_app.clone(), proxy.clone()),
             frontend: PolarBearFrontend { android_app, proxy },

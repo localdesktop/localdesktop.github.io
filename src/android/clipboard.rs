@@ -38,7 +38,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 /// Shared with the guest, which sees it as `/tmp/localdesktop-clipboard`.
 const DIR: &str = "tmp/localdesktop-clipboard";

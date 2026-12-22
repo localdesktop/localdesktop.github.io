@@ -8,9 +8,9 @@ use jni::{
     sys::{jboolean, jint, jlong, jobject, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
-use winit::{
-    event::ElementState, event_loop::EventLoopProxy, platform::android::activity::AndroidApp,
-};
+
+use super::app::event_loop::EventLoopProxy;
+use android_activity::AndroidApp;
 
 #[derive(Clone, Copy, Debug)]
 pub enum AppUserEvent {
@@ -38,13 +38,12 @@ pub enum AppUserEvent {
 #[derive(Clone, Copy, Debug)]
 pub struct AccessibilityKeyEvent {
     pub scancode: u32,
-    pub state: ElementState,
-    pub event_time_ms: u64,
+    pub pressed: bool,
 }
 
 #[derive(Default)]
 struct AccessibilityBridgeState {
-    proxy: Option<EventLoopProxy<AppUserEvent>>,
+    proxy: Option<EventLoopProxy>,
     runtime_active: bool,
     service_connected: bool,
     pending_events: VecDeque<AccessibilityKeyEvent>,
@@ -63,7 +62,7 @@ fn bridge() -> &'static Mutex<AccessibilityBridgeState> {
     ACCESSIBILITY_BRIDGE.get_or_init(|| Mutex::new(AccessibilityBridgeState::default()))
 }
 
-pub fn register_event_loop_proxy(proxy: EventLoopProxy<AppUserEvent>) {
+pub fn register_event_loop_proxy(proxy: EventLoopProxy) {
     let mut bridge = bridge()
         .lock()
         .expect("Failed to lock accessibility bridge");
@@ -135,14 +134,14 @@ fn should_ignore_keycode(key_code: jint) -> bool {
     )
 }
 
-fn enqueue_key_event(action: jint, key_code: jint, scan_code: jint, event_time_ms: jlong) -> bool {
+fn enqueue_key_event(action: jint, key_code: jint, scan_code: jint) -> bool {
     if should_ignore_keycode(key_code) {
         return false;
     }
 
-    let state = match action {
-        ACTION_DOWN => ElementState::Pressed,
-        ACTION_UP => ElementState::Released,
+    let pressed = match action {
+        ACTION_DOWN => true,
+        ACTION_UP => false,
         _ => return false,
     };
 
@@ -150,20 +149,18 @@ fn enqueue_key_event(action: jint, key_code: jint, scan_code: jint, event_time_m
         return false;
     }
 
-    inject_key(scan_code as u32, state, event_time_ms.max(0) as u64)
+    inject_key(scan_code as u32, pressed)
 }
 
 /// Type a key into the desktop.
-pub fn inject_key(scancode: u32, state: ElementState, event_time_ms: u64) -> bool {
+pub fn inject_key(scancode: u32, pressed: bool) -> bool {
     let mut bridge = bridge()
         .lock()
         .expect("Failed to lock accessibility bridge");
 
-    bridge.pending_events.push_back(AccessibilityKeyEvent {
-        scancode,
-        state,
-        event_time_ms,
-    });
+    bridge
+        .pending_events
+        .push_back(AccessibilityKeyEvent { scancode, pressed });
 
     let proxy = bridge.proxy.clone();
     drop(bridge);
@@ -193,9 +190,9 @@ pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_
     action: jint,
     key_code: jint,
     scan_code: jint,
-    event_time_ms: jlong,
+    _event_time_ms: jlong,
 ) -> jboolean {
-    if enqueue_key_event(action, key_code, scan_code, event_time_ms) {
+    if enqueue_key_event(action, key_code, scan_code) {
         JNI_TRUE
     } else {
         JNI_FALSE

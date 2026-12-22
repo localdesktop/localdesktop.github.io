@@ -3,7 +3,7 @@ use jni::{
     sys::jobject,
     JNIEnv,
 };
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 /// Shows the setup progress or unsupported-device WebView popup on the activity's main UI thread.
 pub fn show_webview_popup(env: &mut JNIEnv, android_app: &AndroidApp, url: &str) {

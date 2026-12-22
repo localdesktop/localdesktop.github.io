@@ -1,7 +1,7 @@
 use jni::objects::{JObject, JValue};
 use jni::sys::{JNIInvokeInterface_, _jobject};
 use jni::{JNIEnv, JavaVM};
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 /// Logical density baseline: 160 dpi is Android's 1x bucket.
 const BASELINE_DPI: f64 = 160.0;
@@ -26,7 +26,7 @@ where
 
 /// Screen density in dpi, read from `Resources.getDisplayMetrics()`.
 ///
-/// Prefer this over winit's `scale_factor()`: that one comes from `AConfiguration`, which the
+/// Prefer this over `AndroidApp::config()`: that one comes from `AConfiguration`, which the
 /// native-activity glue builds from the asset manager at `onCreate` while density is still unset,
 /// so it reports the 160 dpi default until the first configuration change.
 pub fn density_dpi(android_app: &AndroidApp) -> i32 {

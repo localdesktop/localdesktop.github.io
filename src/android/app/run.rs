@@ -1,14 +1,16 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::build::{PolarBearApp, PolarBearBackend};
+use super::event_loop::WindowEvent;
 use crate::android::{
-    accessibility::{self, AppUserEvent},
+    accessibility::{self, AccessibilityKeyEvent, AppUserEvent},
     backend::{
         pipewire_standalone_aaudio,
         wayland::{
-            bind, centralize, centralize_injected_keyboard, dispatch_clients, handle, idle,
-            on_external_pointer, on_vsync, paint_trackpad, set_keyboard_inset, start_frame_loop,
-            write_guest_output_state, CentralizedEvent, State, WaylandBackend,
+            dispatch_clients, handle, idle, on_external_pointer, on_vsync, paint_trackpad,
+            set_keyboard_inset, start_frame_loop, write_guest_output_state, Graphics, State,
+            WaylandBackend,
         },
         webview::ErrorVariant,
     },
@@ -26,25 +28,19 @@ use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::utils::Transform;
 use smithay::wayland::shell::xdg::ToplevelSurface;
-use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::window::WindowId;
 
 fn configure_output(backend: &mut WaylandBackend) {
-    let Some(winit) = backend.graphic_renderer.as_ref() else {
+    let Some(graphics) = backend.graphic_renderer.as_ref() else {
         return;
     };
 
-    let window_size = winit.output_size();
+    let window_size = graphics.output_size();
     let size = (window_size.w, window_size.h);
-    let (guest_scale_factor, refresh_millihz) = match winit.external_surface() {
+    let (guest_scale_factor, refresh_millihz) = match graphics.external_surface() {
         Some(surface) => (
             (surface.density_dpi as f64 / 160.0).max(1.0),
             surface.refresh_millihz,
         ),
-        // Not `winit.scale_factor()`: that reads `AConfiguration`, which still reports the 160
-        // dpi default on the first launch and only becomes accurate after a configuration change.
         None => (
             ndk::scale_factor(&backend.android_app),
             ndk::refresh_rate_millihz(&backend.android_app),
@@ -90,7 +86,7 @@ fn configure_output(backend: &mut WaylandBackend) {
 
     let guest_scale = guest_scale_factor.round().max(1.0) as i32;
     backend.compositor.state.scale = guest_scale as f64;
-    let touch_keyboard = winit.external_surface().is_none()
+    let touch_keyboard = graphics.external_surface().is_none()
         && !get_application_context().local_config.android_keyboard;
     write_guest_output_state(window_size.w, window_size.h, guest_scale, touch_keyboard);
 
@@ -101,11 +97,11 @@ fn configure_output(backend: &mut WaylandBackend) {
 
 /// Draw to the external monitor if one is connected, otherwise back to the phone's screen.
 fn apply_external_display(backend: &mut WaylandBackend) {
-    let Some(winit) = backend.graphic_renderer.as_mut() else {
+    let Some(graphics) = backend.graphic_renderer.as_mut() else {
         return;
     };
     let surface = external_display::surface();
-    let unchanged = match (&surface, winit.external_surface()) {
+    let unchanged = match (&surface, graphics.external_surface()) {
         (Some(new), Some(current)) => Arc::ptr_eq(new, current),
         (None, None) => true,
         _ => false,
@@ -114,7 +110,7 @@ fn apply_external_display(backend: &mut WaylandBackend) {
         return;
     }
     let attached_surface = match surface {
-        Some(surface) => match winit.attach_external(Arc::clone(&surface)) {
+        Some(surface) => match graphics.attach_external(Arc::clone(&surface)) {
             Ok(()) => Some(surface),
             Err(error) => {
                 log::error!("{error}");
@@ -125,7 +121,7 @@ fn apply_external_display(backend: &mut WaylandBackend) {
     };
     let attached = attached_surface.is_some();
     if !attached {
-        winit.detach_external();
+        graphics.detach_external();
     }
     external_display::set_in_use_surface(attached_surface);
 
@@ -146,8 +142,9 @@ fn configure_toplevel(surface: &ToplevelSurface, width: i32, height: i32) {
     surface.send_configure();
 }
 
-impl ApplicationHandler<AppUserEvent> for PolarBearApp {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+impl PolarBearApp {
+    /// The app's window is there to draw to.
+    pub fn resumed(&mut self) {
         match self.backend {
             PolarBearBackend::WebView(ref mut backend) => {
                 accessibility::set_runtime_active(false);
@@ -174,18 +171,17 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                     self.frontend.android_app.clone(),
                 );
                 if backend.graphic_renderer.is_none() {
-                    match bind(event_loop) {
-                        Ok(winit) => backend.graphic_renderer = Some(winit),
+                    match Graphics::new(&self.frontend.android_app) {
+                        Ok(graphics) => backend.graphic_renderer = Some(graphics),
                         Err(error) => {
                             log::error!("Failed to initialize Wayland renderer on resume: {error}");
                             accessibility::set_runtime_active(false);
-                            event_loop.set_control_flow(ControlFlow::Wait);
                             return;
                         }
                     }
-                } else if let Some(winit) = backend.graphic_renderer.as_mut() {
+                } else if let Some(graphics) = backend.graphic_renderer.as_mut() {
                     // Back from the background, where only the external display was drawn to.
-                    if let Err(error) = winit.resume_window() {
+                    if let Err(error) = graphics.resume_window() {
                         log::error!("Failed to draw to the window again on resume: {error}");
                     }
                 }
@@ -196,7 +192,7 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                 run_in_jvm(external_display::start, self.frontend.android_app.clone());
 
                 start_frame_loop(backend, &self.frontend.proxy);
-                handle(CentralizedEvent::Redraw, backend, event_loop);
+                handle(WindowEvent::Redraw, backend);
                 launch();
                 clipboard::start(self.frontend.android_app.clone());
                 // Start the standalone-client PipeWire/AAudio backend.
@@ -206,13 +202,13 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
         }
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppUserEvent) {
+    pub fn user_event(&mut self, event: AppUserEvent) {
         if let AppUserEvent::SetupFinished = event {
             if let PolarBearBackend::WebView(_) = self.backend {
                 let android_app = self.frontend.android_app.clone();
                 self.backend = PolarBearBackend::Wayland(wayland_backend(android_app.clone()));
                 run_in_jvm(hide_webview_popup, android_app);
-                self.resumed(event_loop);
+                self.resumed();
             }
             return;
         }
@@ -224,21 +220,17 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
 
         match event {
             AppUserEvent::AccessibilityInputReady => {
-                for event in accessibility::drain_pending_events() {
-                    let event = centralize_injected_keyboard(
-                        event.scancode,
-                        event.state,
-                        event.event_time_ms,
-                        backend,
-                    );
-                    handle(event, backend, event_loop);
+                for AccessibilityKeyEvent { scancode, pressed } in
+                    accessibility::drain_pending_events()
+                {
+                    handle(WindowEvent::Key { scancode, pressed }, backend);
                 }
             }
             AppUserEvent::WaylandReady => dispatch_clients(backend),
             AppUserEvent::Vsync => on_vsync(backend),
             AppUserEvent::ExternalDisplayChanged => {
                 apply_external_display(backend);
-                handle(CentralizedEvent::Redraw, backend, event_loop);
+                handle(WindowEvent::Redraw, backend);
             }
             AppUserEvent::ExternalPointer => {
                 for event in external_display::drain_pointer_events() {
@@ -257,7 +249,7 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
                 set_keyboard_inset(backend, external_display::keyboard_inset());
             }
             AppUserEvent::WirelessRedraw => {
-                handle(CentralizedEvent::Redraw, backend, event_loop);
+                handle(WindowEvent::Redraw, backend);
             }
             AppUserEvent::WirelessDialogRequested => {
                 if backend.window_visible() {
@@ -268,47 +260,35 @@ impl ApplicationHandler<AppUserEvent> for PolarBearApp {
         }
     }
 
-    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let PolarBearBackend::Wayland(backend) = &mut self.backend {
-            idle(backend, event_loop);
+    /// All events are handled. Returns when to call this again if nothing else happens.
+    pub fn about_to_wait(&mut self) -> Option<Instant> {
+        match &mut self.backend {
+            PolarBearBackend::Wayland(backend) => idle(backend),
+            PolarBearBackend::WebView(_) => None,
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    pub fn window_event(&mut self, event: WindowEvent) {
         if let PolarBearBackend::Wayland(backend) = &mut self.backend {
             if backend.graphic_renderer.is_none() {
-                if matches!(event, WindowEvent::CloseRequested) {
-                    event_loop.exit();
-                } else {
-                    log::info!(
-                        "Ignoring window event while renderer is suspended: {:?}",
-                        event
-                    );
-                }
                 return;
             }
-
-            // Map raw events to our own events
-            let event = centralize(event, backend);
-
-            // Handle the centralized events
-            handle(event, backend, event_loop);
+            handle(event, backend);
         }
     }
 
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+    /// The app's window is about to go away.
+    pub fn suspended(&mut self) {
         accessibility::set_runtime_active(false);
-        event_loop.set_control_flow(ControlFlow::Wait);
 
         if let PolarBearBackend::Wayland(backend) = &mut self.backend {
-            backend.key_counter = 0;
             backend.reset_touch_state();
             backend.pointer_pressed = false;
 
             if backend.is_trackpad() || wireless_display::is_running() {
                 // Keep the desktop alive on the external/wireless display while the phone runs other apps.
-                if let Some(winit) = backend.graphic_renderer.as_mut() {
-                    winit.suspend_window();
+                if let Some(graphics) = backend.graphic_renderer.as_mut() {
+                    graphics.suspend_window();
                 }
                 run_in_jvm(
                     external_display::background,

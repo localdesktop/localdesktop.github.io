@@ -8,7 +8,7 @@ description: Why the compositor can fail to create an EGL context on some Androi
 
 You would likely (and hopefully only) encounter this problem when using an emulator. The screen stays black, and the log shows `Failed to create EGLContext. Tried: ...`, with an error for each EGL config that the compositor tried, such as `EGL_BAD_MATCH` or `EGL_BAD_ATTRIBUTE`.
 
-The compositor (`create_egl_context` in `src/android/backend/wayland/winit_backend.rs`) tries several configs in order: OpenGL ES 3.0 with a hardware-accelerated surface, then emulator-friendly surfaces, then OpenGL ES 2.0. You only see this error when every one of them failed.
+The compositor (`create_egl_context` in `src/android/backend/wayland/graphics.rs`) tries several configs in order: OpenGL ES 3.0 with a hardware-accelerated surface, then emulator-friendly surfaces, then OpenGL ES 2.0. You only see this error when every one of them failed.
 
 [Khronos EGL documentation](https://registry.khronos.org/EGL/sdk/docs/man/html/eglMakeCurrent.xhtml#errors) points out these errors very clearly. It seems like the cause of our specific case is:
 

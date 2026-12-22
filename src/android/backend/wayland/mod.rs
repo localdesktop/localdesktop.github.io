@@ -1,35 +1,30 @@
 pub mod bind;
 mod compositor;
-mod event_centralizer;
 mod event_handler;
 mod frame_clock;
+mod gestures;
+mod graphics;
 mod hardware_buffer;
-mod input;
 mod keymap;
 mod output_state;
 mod watcher;
-mod winit_backend;
 
-pub use keymap::physicalkey_to_scancode;
+pub use keymap::scancode;
 pub use output_state::write_guest_output_state;
 
 pub use compositor::{Compositor, State};
-pub use event_centralizer::{centralize, centralize_injected_keyboard, CentralizedEvent};
 pub use event_handler::{
     dispatch_clients, handle, idle, on_external_pointer, on_vsync, paint_trackpad,
     set_keyboard_inset, start_frame_loop,
 };
 pub use frame_clock::FrameClock;
+pub use graphics::Graphics;
 pub use watcher::WaylandWatcher;
-pub use winit_backend::{bind, WinitGraphicsBackend};
 
-use smithay::{
-    backend::renderer::gles::GlesRenderer,
-    utils::{Clock, Logical, Monotonic, Point},
-};
+use crate::android::app::event_loop::Position;
+use android_activity::AndroidApp;
+use smithay::utils::{Clock, Logical, Monotonic, Point};
 use std::collections::HashMap;
-use winit::dpi::PhysicalPosition;
-use winit::platform::android::activity::AndroidApp;
 
 /// What the fingers currently on screen are doing, following Android's gesture conventions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,21 +43,20 @@ pub enum TouchMode {
 
 pub struct WaylandBackend {
     pub compositor: Compositor,
-    pub graphic_renderer: Option<WinitGraphicsBackend<GlesRenderer>>,
+    pub graphic_renderer: Option<Graphics>,
     pub android_app: AndroidApp,
     pub clock: Clock<Monotonic>,
-    pub key_counter: u32,
     pub guest_scale_factor: f64,
     /// Display refresh rate, as advertised in the `wl_output` mode.
     pub refresh_millihz: i32,
     /// Active touch points keyed by pointer id.
-    pub touch_points: HashMap<u64, PhysicalPosition<f64>>,
+    pub touch_points: HashMap<i32, Position>,
     /// Centroid of the active touch points at the last scroll update.
-    pub scroll_centroid: Option<PhysicalPosition<f64>>,
+    pub scroll_centroid: Option<Position>,
     /// What the current gesture has been resolved to.
     pub touch_mode: TouchMode,
     /// Location where the gesture's first finger landed.
-    pub touch_down_position: Option<PhysicalPosition<f64>>,
+    pub touch_down_position: Option<Position>,
     /// When that finger landed, in `clock` milliseconds.
     pub touch_down_time: Option<u64>,
     /// `ViewConfiguration.getScaledTouchSlop()`.
@@ -88,6 +82,10 @@ pub struct WaylandBackend {
 }
 
 impl WaylandBackend {
+    pub fn now_ms(&self) -> u64 {
+        self.clock.now().as_millis() as u64
+    }
+
     /// Forget the in-flight gesture. Callers holding a pressed button must release it first.
     pub fn reset_touch_state(&mut self) {
         self.touch_points.clear();
@@ -102,14 +100,14 @@ impl WaylandBackend {
     pub fn window_visible(&self) -> bool {
         self.graphic_renderer
             .as_ref()
-            .is_some_and(|winit| winit.window_visible())
+            .is_some_and(|graphics| graphics.window_visible())
     }
 
     /// Whether the desktop is on an external monitor, with the phone as its trackpad.
     pub fn is_trackpad(&self) -> bool {
         self.graphic_renderer
             .as_ref()
-            .is_some_and(|winit| winit.external_surface().is_some())
+            .is_some_and(|graphics| graphics.external_surface().is_some())
     }
 
     /// Whether there is currently a live surface (phone window or external/wireless display) to draw to.

@@ -14,6 +14,7 @@ pub mod android {
     pub mod main;
     pub mod app {
         pub mod build;
+        pub mod event_loop;
         pub mod run;
     }
     pub mod backend {

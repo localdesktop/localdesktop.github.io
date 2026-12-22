@@ -42,13 +42,10 @@ codegen-units = 1
 
 [target.'cfg(target_os = "android")'.dependencies] # Deps used for Local Desktop
 tracing = "0.1.41"
+android-activity = { version = "0.6", features = ["native-activity"] }
 jni = "0.21.1"
 mockall = "0.13.1"
 android_logger = { version = "0.14", default-features = false }
-winit = { version = "0.30.11", features = [
-    "android-native-activity",
-    "wayland",
-] }
 wayland-protocols = "0.32.6"
 khronos-egl = { version = "6.0.0", features = ["dynamic"] }
 libloading = "0.8.6"
@@ -101,4 +98,3 @@ xz2 = { version = "0.1.7", features = ["static"] }
 
 [patch.crates-io]
 smithay = { path = "patches/smithay" }
-winit = { path = "patches/winit" }

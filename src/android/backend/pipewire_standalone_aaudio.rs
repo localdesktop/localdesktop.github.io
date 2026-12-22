@@ -24,7 +24,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 use crate::android::utils::application_context::get_application_context;
 use crate::core::config;

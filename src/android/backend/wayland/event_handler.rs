@@ -1,15 +1,17 @@
 use crate::android::{
-    accessibility::{self, AppUserEvent},
+    accessibility,
+    app::event_loop::{EventLoopProxy, Position, WindowEvent, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT},
     backend::wayland::{
         compositor::{send_frames_surface_tree, ClientState, State},
-        hardware_buffer, write_guest_output_state, CentralizedEvent, FrameClock, TouchMode,
+        gestures::{self, Gesture},
+        hardware_buffer, write_guest_output_state, Compositor, FrameClock, TouchMode,
         WaylandBackend, WaylandWatcher,
     },
     clipboard,
     external_display::PointerEvent,
-    utils::application_context::get_application_context,
+    utils::{application_context::get_application_context, ndk},
 };
-use smithay::backend::input::{AxisSource, ButtonState};
+use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::{
     render_elements_from_surface_tree, WaylandSurfaceRenderElement,
@@ -21,28 +23,15 @@ use smithay::backend::renderer::utils::{draw_render_elements, CommitCounter};
 use smithay::backend::renderer::{Color32F, Frame, Renderer};
 use smithay::input::keyboard::FilterResult;
 use smithay::input::pointer::{self, CursorImageStatus, CursorImageSurfaceData};
+use smithay::output::{Mode, Scale};
 use smithay::utils::{Physical, Point, Rectangle, Size, Transform, SERIAL_COUNTER};
 use smithay::wayland::compositor::with_states;
 use smithay::wayland::shell::xdg::ToplevelSurface;
-use smithay::{
-    backend::input::{
-        AbsolutePositionEvent, Axis, Event, InputEvent, KeyboardKeyEvent, PointerAxisEvent,
-        PointerButtonEvent,
-    },
-    output::{Mode, Scale},
-};
 use std::collections::HashSet;
 use std::os::fd::AsFd;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 
-/// Linux input event code for the left mouse button (`BTN_LEFT`).
-const BTN_LEFT: u32 = 0x110;
-/// Linux input event code for the right mouse button (`BTN_RIGHT`).
-const BTN_RIGHT: u32 = 0x111;
-/// Linux input event code for the middle mouse button (`BTN_MIDDLE`).
-const BTN_MIDDLE: u32 = 0x112;
 /// External display pixels the cursor moves per phone pixel the finger moves.
 const TRACKPAD_SPEED: f64 = 1.5;
 /// What the phone shows while it is a trackpad.
@@ -53,7 +42,7 @@ const WHEEL_STEP: f64 = 15.0;
 /// Physical pointer buttons currently held by Android.
 ///
 /// Android's `button_state()` describes the state *after* an event. On some devices a button
-/// release is therefore delivered with an empty mask and winit reports it as a left-button
+/// release is therefore delivered with an empty mask and arrives here as a left-button
 /// release. Retaining the compositor-side state lets us reconcile that malformed release with
 /// the one button that is actually held, preventing a permanent Wayland pointer grab.
 static PRESSED_POINTER_BUTTONS: LazyLock<Mutex<HashSet<u32>>> =
@@ -80,12 +69,7 @@ fn pointer_focus(
     get_surface(state).map(|surface| (surface.wl_surface().clone(), (0f64, 0f64).into()))
 }
 
-fn emit_pointer_motion(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    x: f64,
-    y: f64,
-    time: u32,
-) {
+fn emit_pointer_motion(compositor: &mut Compositor, x: f64, y: f64, time: u32) {
     let pointer = compositor.pointer.clone();
     let state = &mut compositor.state;
     if let Some(focus) = pointer_focus(state) {
@@ -115,7 +99,7 @@ fn emit_pointer_motion(
     }
 }
 
-fn focus_keyboard(compositor: &mut crate::android::backend::wayland::Compositor) {
+fn focus_keyboard(compositor: &mut Compositor) {
     let state = &mut compositor.state;
     if let Some(surface) = get_surface(state) {
         compositor.keyboard.set_focus(
@@ -126,12 +110,7 @@ fn focus_keyboard(compositor: &mut crate::android::backend::wayland::Compositor)
     }
 }
 
-fn emit_pointer_button(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    button: u32,
-    state: ButtonState,
-    time: u32,
-) {
+fn emit_pointer_button(compositor: &mut Compositor, button: u32, state: ButtonState, time: u32) {
     let pointer = compositor.pointer.clone();
     let compositor_state = &mut compositor.state;
     pointer.button(
@@ -147,29 +126,18 @@ fn emit_pointer_button(
 }
 
 /// Press a button. Also moves keyboard focus to the surface under the pointer.
-fn emit_pointer_press(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    button: u32,
-    time: u32,
-) {
+fn emit_pointer_press(compositor: &mut Compositor, button: u32, time: u32) {
     focus_keyboard(compositor);
     emit_pointer_button(compositor, button, ButtonState::Pressed, time);
 }
 
 /// Release a button.
-fn emit_pointer_release(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    button: u32,
-    time: u32,
-) {
+fn emit_pointer_release(compositor: &mut Compositor, button: u32, time: u32) {
     emit_pointer_button(compositor, button, ButtonState::Released, time);
 }
 
 /// Release every physical pointer button known to be held.
-fn release_physical_pointer_buttons(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    time: u32,
-) {
+fn release_physical_pointer_buttons(compositor: &mut Compositor, time: u32) {
     let buttons = {
         let mut pressed = PRESSED_POINTER_BUTTONS
             .lock()
@@ -182,7 +150,7 @@ fn release_physical_pointer_buttons(
     }
 }
 
-/// Reconcile an Android/winit button event with the compositor's known button state.
+/// Reconcile an Android button event with the compositor's known button state.
 fn reconcile_pointer_button(button: u32, state: ButtonState) -> u32 {
     let mut pressed = PRESSED_POINTER_BUTTONS
         .lock()
@@ -197,8 +165,8 @@ fn reconcile_pointer_button(button: u32, state: ButtonState) -> u32 {
             let resolved = if pressed.contains(&button) {
                 button
             } else if pressed.len() == 1 {
-                // Android reports an empty post-release mask on several devices. winit maps that
-                // to BTN_LEFT, so use the sole held button as the real release target.
+                // Android reports an empty post-release mask on several devices, which arrives
+                // as BTN_LEFT, so use the sole held button as the real release target.
                 *pressed.iter().next().expect("set length was checked")
             } else {
                 button
@@ -210,13 +178,7 @@ fn reconcile_pointer_button(button: u32, state: ButtonState) -> u32 {
 }
 
 /// A full tap: move to the location, then a press immediately followed by a release.
-fn emit_pointer_click(
-    compositor: &mut crate::android::backend::wayland::Compositor,
-    button: u32,
-    x: f64,
-    y: f64,
-    time: u32,
-) {
+fn emit_pointer_click(compositor: &mut Compositor, button: u32, x: f64, y: f64, time: u32) {
     emit_pointer_motion(compositor, x, y, time);
     emit_pointer_press(compositor, button, time);
     emit_pointer_release(compositor, button, time);
@@ -228,7 +190,7 @@ fn long_press_remaining(backend: &WaylandBackend) -> Option<Duration> {
         return None;
     }
     let down_time = backend.touch_down_time?;
-    let now = backend.clock.now().as_millis() as u64;
+    let now = backend.now_ms();
     let deadline = down_time + backend.long_press_timeout_ms;
     Some(Duration::from_millis(deadline.saturating_sub(now)))
 }
@@ -245,7 +207,7 @@ fn poll_long_press(backend: &mut WaylandBackend) {
     let Some(down_position) = backend.touch_down_position else {
         return;
     };
-    let now = backend.clock.now().as_millis() as u64;
+    let now = backend.now_ms();
 
     backend.touch_mode = TouchMode::LongPress;
     if backend.is_trackpad() {
@@ -260,12 +222,39 @@ fn poll_long_press(backend: &mut WaylandBackend) {
     );
 }
 
-pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop: &ActiveEventLoop) {
-    match event {
-        CentralizedEvent::CloseRequested => {
-            event_loop.exit();
+/// Turn a mouse wheel by this many notches.
+fn emit_wheel(compositor: &mut Compositor, x: f64, y: f64, time: u32) {
+    // Android scrolls up with positive values, Wayland down.
+    let mut frame = pointer::AxisFrame::new(time).source(AxisSource::Wheel);
+    for (axis, notches) in [(Axis::Horizontal, x), (Axis::Vertical, -y)] {
+        if notches != 0.0 {
+            frame = frame
+                .value(axis, notches * WHEEL_STEP)
+                .v120(axis, (notches * 120.0) as i32);
         }
-        CentralizedEvent::Redraw => {
+    }
+    emit_axis(compositor, frame);
+}
+
+fn emit_axis(compositor: &mut Compositor, frame: pointer::AxisFrame) {
+    let pointer = compositor.pointer.clone();
+    pointer.axis(&mut compositor.state, frame);
+    pointer.frame(&mut compositor.state);
+}
+
+/// Let go of the button a drag is holding, if any.
+fn end_drag(backend: &mut WaylandBackend, time: u32) -> bool {
+    let dragging = std::mem::take(&mut backend.pointer_pressed);
+    if dragging {
+        emit_pointer_release(&mut backend.compositor, BTN_LEFT, time);
+    }
+    dragging
+}
+
+pub fn handle(event: WindowEvent, backend: &mut WaylandBackend) {
+    let time = backend.now_ms() as u32;
+    match event {
+        WindowEvent::Redraw => {
             if backend.is_trackpad() {
                 paint_trackpad(backend);
             }
@@ -274,153 +263,113 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
             backend.rendered_since_vsync = false;
             schedule_frame(backend);
         }
-        CentralizedEvent::Input(event) => match event {
-            InputEvent::Keyboard { event } => {
-                let compositor = &mut backend.compositor;
-                let state = &mut compositor.state;
-                let serial = SERIAL_COUNTER.next_serial();
-                let time = compositor.start_time.elapsed().as_millis() as u32;
-                compositor.keyboard.input::<(), _>(
-                    state,
-                    event.key_code(),
-                    event.state(),
-                    serial,
-                    time,
-                    |_, _, _| {
-                        //
-                        FilterResult::Forward
-                    },
-                );
-            }
-            InputEvent::TouchDown { event } => {
-                // Just move the cursor. Which button (if any) this gesture sends is only known
-                // once the finger moves, lifts, or sits still long enough to be a long press.
-                emit_pointer_motion(
-                    &mut backend.compositor,
-                    event.x(),
-                    event.y(),
-                    event.time_msec(),
-                );
-            }
-            InputEvent::TouchMotion { event } => {
-                let time = event.time_msec();
-
-                // The centralizer only emits motion in Drag mode, and flips into it on the
-                // first move after a long press — that transition is where the grab starts.
-                if !backend.pointer_pressed {
-                    emit_pointer_press(&mut backend.compositor, BTN_LEFT, time);
-                    backend.pointer_pressed = true;
-                }
-
-                emit_pointer_motion(&mut backend.compositor, event.x(), event.y(), time);
-            }
-            InputEvent::TouchUp { event } => {
-                let time = event.time_msec();
-
-                if backend.pointer_pressed {
-                    // End of a drag.
-                    emit_pointer_motion(&mut backend.compositor, event.x, event.y, time);
-                    emit_pointer_release(&mut backend.compositor, BTN_LEFT, time);
-                    backend.pointer_pressed = false;
+        WindowEvent::Key { scancode, pressed } => {
+            let compositor = &mut backend.compositor;
+            compositor.keyboard.input::<(), _>(
+                &mut compositor.state,
+                // XKB key codes are evdev's plus 8.
+                (scancode + 8).into(),
+                if pressed {
+                    KeyState::Pressed
                 } else {
-                    match event.mode {
-                        // A tap: left click where the finger lifted.
-                        TouchMode::Undecided => emit_pointer_click(
-                            &mut backend.compositor,
-                            BTN_LEFT,
-                            event.x,
-                            event.y,
-                            time,
-                        ),
-                        // Held still, then lifted without moving: a context menu, as on Android.
-                        TouchMode::LongPress => emit_pointer_click(
-                            &mut backend.compositor,
-                            BTN_RIGHT,
-                            event.x,
-                            event.y,
-                            time,
-                        ),
-                        // A scroll consumed the gesture; nothing to click.
-                        TouchMode::Scroll | TouchMode::Drag | TouchMode::Move => {}
-                    }
-                }
+                    KeyState::Released
+                },
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+        }
+        WindowEvent::PointerMoved(position) => {
+            emit_pointer_motion(&mut backend.compositor, position.x, position.y, time);
+        }
+        WindowEvent::PointerButton { button, pressed } => {
+            let state = if pressed {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            };
+            let button = reconcile_pointer_button(button, state);
+            focus_keyboard(&mut backend.compositor);
+            emit_pointer_button(&mut backend.compositor, button, state, time);
+        }
+        WindowEvent::Wheel { x, y } => {
+            end_drag(backend, time);
+            emit_wheel(&mut backend.compositor, x, y, time);
+        }
+        // The desktop is on the external display, so the phone's own window doesn't size it.
+        WindowEvent::Resized { .. } if backend.is_trackpad() => paint_trackpad(backend),
+        WindowEvent::Resized { width, height } => {
+            backend.guest_scale_factor = ndk::scale_factor(&backend.android_app);
+            resize_desktop(backend, (width, height).into());
+        }
+        WindowEvent::Focused(true) => clipboard::on_focus(backend.android_app.clone()),
+        WindowEvent::Focused(false) => {
+            // Android can interrupt a gesture without delivering its release/cancel event.
+            // Unwind both synthesized touch drags and physical mouse grabs before the app is
+            // backgrounded so input works immediately when focus returns.
+            end_drag(backend, time);
+            release_physical_pointer_buttons(&mut backend.compositor, time);
+            backend.reset_touch_state();
+        }
+        WindowEvent::Touch(touch) => {
+            if let Some(gesture) = gestures::resolve(touch, backend) {
+                on_gesture(gesture, backend);
             }
-            InputEvent::TouchCancel { event } => {
-                if backend.pointer_pressed {
-                    emit_pointer_release(&mut backend.compositor, BTN_LEFT, event.time() as u32);
-                    backend.pointer_pressed = false;
-                }
-            }
-            InputEvent::PointerMotionAbsolute { event, .. } => {
-                emit_pointer_motion(
-                    &mut backend.compositor,
-                    event.x(),
-                    event.y(),
-                    event.time_msec(),
-                );
-            }
-            InputEvent::PointerButton { event, .. } => {
-                let state = event.state();
-                let button = reconcile_pointer_button(event.button_code(), state);
-                focus_keyboard(&mut backend.compositor);
-                emit_pointer_button(&mut backend.compositor, button, state, event.time_msec());
-            }
-            InputEvent::PointerAxis { event } => {
-                // A second finger can turn an in-progress drag into a scroll; drop the button
-                // the drag was holding rather than scrolling with it down.
-                if backend.pointer_pressed {
-                    emit_pointer_release(&mut backend.compositor, BTN_LEFT, event.time_msec());
-                    backend.pointer_pressed = false;
-                }
-                let horizontal_amount = event
-                    .amount(Axis::Horizontal)
-                    .unwrap_or_else(|| event.amount_v120(Axis::Horizontal).unwrap_or(0.0) / 120.);
-                let vertical_amount = event
-                    .amount(Axis::Vertical)
-                    .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) / 120.);
-                let horizontal_amount_discrete = event.amount_v120(Axis::Horizontal);
-                let vertical_amount_discrete = event.amount_v120(Axis::Vertical);
+        }
+    }
+}
 
-                {
-                    let mut frame =
-                        pointer::AxisFrame::new(event.time_msec()).source(event.source());
-                    if horizontal_amount != 0.0 {
-                        frame = frame.relative_direction(
-                            Axis::Horizontal,
-                            event.relative_direction(Axis::Horizontal),
-                        );
-                        frame = frame.value(Axis::Horizontal, horizontal_amount);
-                        if let Some(discrete) = horizontal_amount_discrete {
-                            frame = frame.v120(Axis::Horizontal, discrete as i32);
-                        }
-                    }
-                    if vertical_amount != 0.0 {
-                        frame = frame.relative_direction(
-                            Axis::Vertical,
-                            event.relative_direction(Axis::Vertical),
-                        );
-                        frame = frame.value(Axis::Vertical, vertical_amount);
-                        if let Some(discrete) = vertical_amount_discrete {
-                            frame = frame.v120(Axis::Vertical, discrete as i32);
-                        }
-                    }
-                    if event.amount(Axis::Horizontal) == Some(0.0) {
-                        frame = frame.stop(Axis::Horizontal);
-                    }
-                    if event.amount(Axis::Vertical) == Some(0.0) {
-                        frame = frame.stop(Axis::Vertical);
-                    }
-                    let compositor = &mut backend.compositor;
-                    let pointer = compositor.pointer.clone();
-                    pointer.axis(&mut compositor.state, frame);
-                    pointer.frame(&mut compositor.state);
-                }
+fn on_gesture(gesture: Gesture, backend: &mut WaylandBackend) {
+    let time = backend.now_ms() as u32;
+    match gesture {
+        // Just move the cursor. Which button (if any) this sends is only known once the finger
+        // moves, lifts, or sits still long enough to be a long press.
+        Gesture::Down(position) => {
+            emit_pointer_motion(&mut backend.compositor, position.x, position.y, time);
+        }
+        Gesture::Drag(position) => {
+            if !backend.pointer_pressed {
+                emit_pointer_press(&mut backend.compositor, BTN_LEFT, time);
+                backend.pointer_pressed = true;
             }
-            _ => {}
-        },
-        CentralizedEvent::TrackpadMotion { dx, dy, time } => {
+            emit_pointer_motion(&mut backend.compositor, position.x, position.y, time);
+        }
+        Gesture::Scroll { dx, dy } => {
+            // A second finger can turn an in-progress drag into a scroll; drop the button the
+            // drag was holding rather than scrolling with it down.
+            end_drag(backend, time);
+            // The content follows the finger, the way Android does.
+            let mut frame = pointer::AxisFrame::new(time).source(AxisSource::Continuous);
+            for (axis, delta) in [(Axis::Horizontal, dx), (Axis::Vertical, dy)] {
+                frame = match delta {
+                    0.0 => frame.stop(axis),
+                    _ => frame.value(axis, -delta),
+                };
+            }
+            emit_axis(&mut backend.compositor, frame);
+        }
+        Gesture::Up { mode, position } => {
+            let Position { x, y } = position;
+            if backend.pointer_pressed {
+                emit_pointer_motion(&mut backend.compositor, x, y, time);
+                end_drag(backend, time);
+                return;
+            }
+            let button = match mode {
+                TouchMode::Undecided => BTN_LEFT,
+                // Held still, then lifted without moving: a context menu, as on Android.
+                TouchMode::LongPress => BTN_RIGHT,
+                // A scroll consumed the gesture; nothing to click.
+                TouchMode::Scroll | TouchMode::Drag | TouchMode::Move => return,
+            };
+            emit_pointer_click(&mut backend.compositor, button, x, y, time);
+        }
+        Gesture::Cancel => {
+            end_drag(backend, time);
+        }
+        Gesture::TrackpadMotion { dx, dy } => {
             if backend.touch_mode == TouchMode::Drag && !backend.pointer_pressed {
-                emit_pointer_press(&mut backend.compositor, BTN_LEFT, time as u32);
+                emit_pointer_press(&mut backend.compositor, BTN_LEFT, time);
                 backend.pointer_pressed = true;
             }
             let size = backend.compositor.state.size;
@@ -428,54 +377,23 @@ pub fn handle(event: CentralizedEvent, backend: &mut WaylandBackend, event_loop:
             cursor.x = (cursor.x + dx * TRACKPAD_SPEED).clamp(0.0, (size.w - 1).max(0) as f64);
             cursor.y = (cursor.y + dy * TRACKPAD_SPEED).clamp(0.0, (size.h - 1).max(0) as f64);
             let cursor = backend.cursor_position;
-            emit_pointer_motion(&mut backend.compositor, cursor.x, cursor.y, time as u32);
+            emit_pointer_motion(&mut backend.compositor, cursor.x, cursor.y, time);
             backend.compositor.state.render_pending = true;
             schedule_frame(backend);
         }
-        CentralizedEvent::TrackpadUp {
-            mode,
-            fingers,
-            time,
-        } => {
-            let cursor = backend.cursor_position;
-            if backend.pointer_pressed {
-                emit_pointer_release(&mut backend.compositor, BTN_LEFT, time as u32);
-                backend.pointer_pressed = false;
+        Gesture::TrackpadUp { mode, fingers } => {
+            if end_drag(backend, time) {
                 return;
             }
+            let cursor = backend.cursor_position;
             let button = match (mode, fingers) {
                 (TouchMode::Undecided, 1) => BTN_LEFT,
                 (TouchMode::Undecided, 2) | (TouchMode::LongPress, 1) => BTN_RIGHT,
                 (TouchMode::Undecided, _) => BTN_MIDDLE,
                 _ => return,
             };
-            emit_pointer_click(
-                &mut backend.compositor,
-                button,
-                cursor.x,
-                cursor.y,
-                time as u32,
-            );
+            emit_pointer_click(&mut backend.compositor, button, cursor.x, cursor.y, time);
         }
-        // The desktop is on the external display, so the phone's own window doesn't size it.
-        CentralizedEvent::Resized { .. } if backend.is_trackpad() => paint_trackpad(backend),
-        CentralizedEvent::Resized { size, .. } => resize_desktop(backend, size),
-        CentralizedEvent::Focus(true) => clipboard::on_focus(backend.android_app.clone()),
-        CentralizedEvent::Focus(false) => {
-            let time = backend.compositor.start_time.elapsed().as_millis() as u32;
-
-            // Android can interrupt a gesture without delivering its release/cancel event.
-            // Unwind both synthesized touch drags and physical mouse grabs before the app is
-            // backgrounded so input works immediately when focus returns.
-            if backend.pointer_pressed {
-                emit_pointer_release(&mut backend.compositor, BTN_LEFT, time);
-                backend.pointer_pressed = false;
-            }
-            release_physical_pointer_buttons(&mut backend.compositor, time);
-            backend.reset_touch_state();
-            backend.key_counter = 0;
-        }
-        _ => (),
     }
 }
 
@@ -511,8 +429,8 @@ fn resize_desktop(backend: &mut WaylandBackend, window: Size<i32, Physical>) {
 
 /// Show the phone's screen as a blank trackpad; `TrackpadControls` draws its outline on top.
 pub fn paint_trackpad(backend: &mut WaylandBackend) {
-    if let Some(winit) = backend.graphic_renderer.as_mut() {
-        if let Err(error) = winit.paint_window(TRACKPAD_COLOR) {
+    if let Some(graphics) = backend.graphic_renderer.as_mut() {
+        if let Err(error) = graphics.paint_window(TRACKPAD_COLOR) {
             log::warn!("Failed to paint the trackpad: {error}");
         }
     }
@@ -529,7 +447,7 @@ pub fn set_keyboard_inset(backend: &mut WaylandBackend, inset: i32) {
         return;
     }
     let window = match &backend.graphic_renderer {
-        Some(winit) => winit.window_size(),
+        Some(graphics) => graphics.window_size(),
         None => return,
     };
     resize_desktop(backend, window);
@@ -569,22 +487,12 @@ pub fn on_external_pointer(backend: &mut WaylandBackend, event: PointerEvent) {
     backend.external_buttons = event.buttons;
 
     if event.scroll_x != 0.0 || event.scroll_y != 0.0 {
-        // Android scrolls up and left with positive values, Wayland down and right.
-        let mut frame = pointer::AxisFrame::new(time).source(AxisSource::Wheel);
-        if event.scroll_x != 0.0 {
-            frame = frame
-                .value(Axis::Horizontal, event.scroll_x * WHEEL_STEP)
-                .v120(Axis::Horizontal, (event.scroll_x * 120.0) as i32);
-        }
-        if event.scroll_y != 0.0 {
-            frame = frame
-                .value(Axis::Vertical, -event.scroll_y * WHEEL_STEP)
-                .v120(Axis::Vertical, (-event.scroll_y * 120.0) as i32);
-        }
-        let compositor = &mut backend.compositor;
-        let pointer = compositor.pointer.clone();
-        pointer.axis(&mut compositor.state, frame);
-        pointer.frame(&mut compositor.state);
+        emit_wheel(
+            &mut backend.compositor,
+            event.scroll_x,
+            event.scroll_y,
+            time,
+        );
     }
 
     backend.compositor.state.render_pending = true;
@@ -592,7 +500,7 @@ pub fn on_external_pointer(backend: &mut WaylandBackend, event: PointerEvent) {
 }
 
 /// Start waking up for client requests and display refreshes instead of polling every frame.
-pub fn start_frame_loop(backend: &mut WaylandBackend, proxy: &EventLoopProxy<AppUserEvent>) {
+pub fn start_frame_loop(backend: &mut WaylandBackend, proxy: &EventLoopProxy) {
     if backend.watcher.is_none() {
         let compositor = &mut backend.compositor;
         let fds = [
@@ -670,9 +578,9 @@ pub fn on_vsync(backend: &mut WaylandBackend) {
     schedule_frame(backend);
 }
 
-/// Called when the event loop runs out of events: deliver what input produced and sleep until
-/// the next thing that needs attention.
-pub fn idle(backend: &mut WaylandBackend, event_loop: &ActiveEventLoop) {
+/// Called when the event loop runs out of events: deliver what input produced, and return when
+/// something next needs attention.
+pub fn idle(backend: &mut WaylandBackend) -> Option<Instant> {
     poll_long_press(backend);
 
     if let Some(deadline) = backend.frame_clock.as_ref().and_then(FrameClock::deadline) {
@@ -687,10 +595,7 @@ pub fn idle(backend: &mut WaylandBackend, event_loop: &ActiveEventLoop) {
 
     let long_press = long_press_remaining(backend).map(|remaining| Instant::now() + remaining);
     let frame = backend.frame_clock.as_ref().and_then(FrameClock::deadline);
-    event_loop.set_control_flow(match long_press.into_iter().chain(frame).min() {
-        Some(deadline) => ControlFlow::WaitUntil(deadline),
-        None => ControlFlow::Wait,
-    });
+    long_press.into_iter().chain(frame).min()
 }
 
 /// Draw new content right away unless a frame already went out for this refresh, and keep
@@ -735,16 +640,16 @@ render_elements! {
 }
 
 fn render(backend: &mut WaylandBackend) -> Result<(), String> {
-    let Some(winit) = backend.graphic_renderer.as_mut() else {
+    let Some(graphics) = backend.graphic_renderer.as_mut() else {
         return Ok(());
     };
 
-    let size = winit.output_size();
+    let size = graphics.output_size();
     let damage = Rectangle::from_size(size);
-    let display = winit.egl_display();
-    let trackpad = winit.external_surface().is_some();
+    let display = graphics.egl_display();
+    let trackpad = graphics.external_surface().is_some();
     {
-        let (renderer, mut framebuffer) = winit
+        let (renderer, mut framebuffer) = graphics
             .bind()
             .map_err(|error| format!("Failed to bind EGL surface: {error}"))?;
 
@@ -824,7 +729,7 @@ fn render(backend: &mut WaylandBackend) -> Result<(), String> {
         hardware_buffer::frame_submitted(display, &from_hardware_buffers);
     }
 
-    winit
+    graphics
         .submit(Some(&[damage]))
         .map_err(|error| format!("Failed to submit frame: {error}"))?;
 

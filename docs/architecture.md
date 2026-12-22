@@ -15,7 +15,7 @@
 
 Local Desktop is an Android [`NativeActivity`](https://developer.android.com/ndk/reference/group/native-activity): there is no Java `main`, no `onCreate` we write. The NDK glue calls a single exported symbol, `android_main`, on a dedicated thread, and everything in this document hangs off that call.
 
-`android_main` does four things in order: wire up logging and crash reporting, capture the Android handles we need later, build the winit event loop, and hand control to it. The last two lines are the whole program in miniature — **Phase 1: Setup** decides *what* we are (installer or desktop), **Phase 2: Run** drives it forever.
+`android_main` does four things in order: wire up logging and crash reporting, capture the Android handles we need later, build the event loop, and hand control to it. The last two lines are the whole program in miniature — **Phase 1: Setup** decides *what* we are (installer or desktop), **Phase 2: Run** drives it forever.
 
 <!--snippet file=src/android/main.rs fn=android_main-->
 
@@ -31,7 +31,7 @@ The two backends are the two halves of this chapter. There is no third option: a
 
 <!--snippet file=src/android/proot/setup.rs fn=setup-->
 
-Once a backend exists, Phase 2 takes over. winit calls `resumed` every time the activity becomes visible, and this is the runtime fork that mirrors the setup fork: the WebView backend shows an HTML progress page; the Wayland backend brings up the GPU renderer and launches the desktop.
+Once a backend exists, Phase 2 takes over. The event loop calls `resumed` every time the activity becomes visible, and this is the runtime fork that mirrors the setup fork: the WebView backend shows an HTML progress page; the Wayland backend brings up the GPU renderer and launches the desktop.
 
 <!--snippet file=src/android/app/run.rs fn=resumed-->
 
@@ -72,13 +72,13 @@ When the pipeline reaches 100%, it asks the user to restart. On the next launch 
 
 This is what Local Desktop *is*: a Wayland compositor running inside the Android NDK, with an Xfce desktop running as its client inside proot, rendered back into the native activity. The `Wayland` arm of `resumed` is its entry point. On every resume it (re)creates the GPU renderer, configures the output to match the Android window, marks the runtime active, draws one frame, and launches the desktop session.
 
-The backend struct is the compositor's live state — the smithay `Compositor`, the winit GPU renderer (dropped on suspend, rebuilt on resume), the input clock, and the touch-gesture bookkeeping that turns finger gestures into pointer events.
+The backend struct is the compositor's live state — the smithay `Compositor`, the GPU renderer (dropped on suspend, rebuilt on resume), the input clock, and the touch-gesture bookkeeping that turns finger gestures into pointer events.
 
 <!--snippet file=src/android/backend/wayland/mod.rs struct=WaylandBackend-->
 
-`bind` constructs the winit + smithay GLES renderer against the activity's surface. It returns a `Result` because GPU init can fail (notably on resume races), and `resumed` degrades gracefully when it does.
+`Graphics::new` constructs the smithay GLES renderer against the activity's surface. It returns a `Result` because GPU init can fail (notably on resume races), and `resumed` degrades gracefully when it does.
 
-<!--snippet file=src/android/backend/wayland/winit_backend.rs fn=bind-->
+<!--snippet file=src/android/backend/wayland/graphics.rs fn=new-->
 
 `configure_output` reconciles the compositor with the physical Android window every time the surface changes: it sets the compositor size, creates or updates the smithay `Output` (mode and transform, with the parent output scale fixed at 1 because rendering uses physical pixels), writes the host geometry and guest UI scale to a file the in-chroot `wlr-randr` script watches, and resizes any existing toplevel windows to fill the screen.
 
@@ -88,7 +88,7 @@ With the compositor live, `launch` starts the desktop. It guards against double-
 
 <!--snippet file=src/android/proot/launch.rs fn=launch-->
 
-The other half of the product is input. Android delivers events to winit; `window_event` is the per-frame entry. It funnels every raw event through `centralize` (which normalises winit/touch events into our own `CentralizedEvent`, including two-finger-scroll detection) and then `handle` (which feeds them into the smithay compositor and requests redraws). Physical-keyboard events injected by the accessibility service take a parallel route through `user_event` → `centralize_injected_keyboard`.
+The other half of the product is input. `app/event_loop.rs` reads Android's events and `window_event` is their entry. It goes to `handle`, which feeds it into the smithay compositor and requests redraws; touches are first resolved into taps, scrolls and drags (`gestures.rs`). Physical-keyboard events injected by the accessibility service take a parallel route through `user_event`.
 
 <!--snippet file=src/android/app/run.rs fn=window_event-->
 

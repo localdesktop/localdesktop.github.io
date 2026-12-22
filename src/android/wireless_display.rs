@@ -12,14 +12,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use android_activity::AndroidApp;
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jbyteArray, jfloat, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
-use winit::event::ElementState;
-use winit::event_loop::EventLoopProxy;
-use winit::platform::android::activity::AndroidApp;
 
 use crate::android::accessibility::{self, AppUserEvent};
+use crate::android::app::event_loop::EventLoopProxy;
 use crate::android::external_display::{self, ExternalSurface, PointerEvent};
 use crate::android::utils::application_context::get_application_context;
 use crate::android::utils::ndk::run_in_jvm;
@@ -34,7 +33,7 @@ use crate::core::wireless::{
 const WIRELESS_DIALOG_REQUEST: &str = "tmp/localdesktop-wireless";
 
 struct BridgeState {
-    proxy: Option<EventLoopProxy<AppUserEvent>>,
+    proxy: Option<EventLoopProxy>,
     android_app: Option<AndroidApp>,
     server: Option<Arc<WirelessServer>>,
     width: u32,
@@ -65,12 +64,12 @@ fn bridge() -> &'static Mutex<BridgeState> {
     BRIDGE.get_or_init(|| Mutex::new(BridgeState::default()))
 }
 
-pub fn register_event_loop_proxy(proxy: EventLoopProxy<AppUserEvent>) {
+pub fn register_event_loop_proxy(proxy: EventLoopProxy) {
     bridge().lock().unwrap().proxy = Some(proxy.clone());
     watch_dialog_requests(proxy);
 }
 
-fn watch_dialog_requests(proxy: EventLoopProxy<AppUserEvent>) {
+fn watch_dialog_requests(proxy: EventLoopProxy) {
     thread::spawn(move || {
         let path = PathBuf::from(config::arch_fs_root()).join(WIRELESS_DIALOG_REQUEST);
         let modified = || fs::metadata(&path).and_then(|it| it.modified()).ok();
@@ -314,12 +313,7 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
                         b.pressed_keys.remove(&scancode);
                     }
                 }
-                let state = if pressed {
-                    ElementState::Pressed
-                } else {
-                    ElementState::Released
-                };
-                accessibility::inject_key(scancode, state, now_ms);
+                accessibility::inject_key(scancode, pressed);
             }
             RemoteInputEvent::ReleaseAll => {
                 let (keys, had_buttons) = {
@@ -330,7 +324,7 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
                     (keys, had_buttons)
                 };
                 for scancode in keys {
-                    accessibility::inject_key(scancode, ElementState::Released, now_ms);
+                    accessibility::inject_key(scancode, false);
                 }
                 if had_buttons {
                     external_display::push_pointer_event(PointerEvent {

@@ -123,7 +123,7 @@ Fun fact: [Termux:X11](https://github.com/termux/termux-x11) also implements a d
 
 ### The frame loop
 
-The compositor only works when something happens. A `wayland-watcher` thread polls the client sockets and wakes the winit event loop (`AppUserEvent::WaylandReady`) when a client connects or sends requests. When a client attaches a new buffer, the compositor draws it right away, at most once per display refresh. Frame callbacks, which tell clients to draw their next frame, are released on the next vsync (`AChoreographer`, delivered as `AppUserEvent::Vsync`). With nothing changing on screen, the compositor sleeps and presents no frames.
+The compositor only works when something happens. A `wayland-watcher` thread polls the client sockets and wakes the event loop (`AppUserEvent::WaylandReady`) when a client connects or sends requests. When a client attaches a new buffer, the compositor draws it right away, at most once per display refresh. Frame callbacks, which tell clients to draw their next frame, are released on the next vsync (`AChoreographer`, delivered as `AppUserEvent::Vsync`). With nothing changing on screen, the compositor sleeps and presents no frames.
 
 labwc hands over its frames as shared memory (`wl_shm`). Uploading them with `glTexSubImage2D` makes Adreno's driver re-tile every damaged pixel on the CPU, so `hardware_buffer.rs` copies the damaged rows into one of two `AHardwareBuffer`s instead, and the GPU samples that linear memory directly. Other buffers, and devices without `AHardwareBuffer` (Android 7 and older) or GLES 3, keep Smithay's upload path.
 
@@ -147,9 +147,9 @@ The guest connects to it through the socket in the shared `/tmp` (`PIPEWIRE_RUNT
 
 ## Input
 
-- **Touch** on the phone is turned into pointer events by the compositor (`event_centralizer.rs`, `event_handler.rs`): tap to click, slide to scroll, long press for right click or drag.
+- **Touch** on the phone is turned into pointer events by the compositor (`gestures.rs`, `event_handler.rs`): tap to click, slide to scroll, long press for right click or drag.
 - **The Android keyboard** is opened by `PhoneKeyboard.java`. Inside the guest, Squeekboard tells when a text field gets focus, and a small relay script asks the app to show the Android keyboard instead.
-- **Physical keyboards** come through winit. Shortcuts that Android keeps for itself (`Alt+Tab`, `Meta`) come through an optional accessibility service (`KeyboardAccessibilityService.java`, `accessibility.rs`).
+- **Physical keyboards** come through the event loop (`app/event_loop.rs`). Shortcuts that Android keeps for itself (`Alt+Tab`, `Meta`) come through an optional accessibility service (`KeyboardAccessibilityService.java`, `accessibility.rs`).
 - **External displays** use Android's Presentation API (`ExternalDisplay.java`, `external_display.rs`). The compositor draws to the monitor's surface, and the phone shows `TrackpadControls`.
 
 ## Settings

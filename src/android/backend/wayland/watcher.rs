@@ -1,10 +1,9 @@
-use crate::android::accessibility::AppUserEvent;
+use crate::android::{accessibility::AppUserEvent, app::event_loop::EventLoopProxy};
 use smithay::reexports::rustix::event::{poll, PollFd, PollFlags};
 use smithay::reexports::rustix::io::Errno;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc;
 use std::thread;
-use winit::event_loop::EventLoopProxy;
 
 /// Wakes the event loop with `AppUserEvent::WaylandReady` when a client connects or sends
 /// requests, so the compositor can sleep instead of polling its sockets every frame.
@@ -14,7 +13,7 @@ pub struct WaylandWatcher {
 
 impl WaylandWatcher {
     /// `fds` are the display's poll fd and the listening socket.
-    pub fn spawn(fds: Vec<OwnedFd>, proxy: EventLoopProxy<AppUserEvent>) -> Self {
+    pub fn spawn(fds: Vec<OwnedFd>, proxy: EventLoopProxy) -> Self {
         let (rearm, rearmed) = mpsc::channel();
         thread::Builder::new()
             .name("wayland-watcher".into())

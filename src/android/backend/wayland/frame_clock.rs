@@ -1,15 +1,14 @@
-use crate::android::accessibility::AppUserEvent;
+use crate::android::{accessibility::AppUserEvent, app::event_loop::EventLoopProxy};
 use libloading::Library;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
-use winit::event_loop::EventLoopProxy;
 
 type FrameCallback = unsafe extern "C" fn(frame_time_nanos: i64, data: *mut c_void);
 type GetInstance = unsafe extern "C" fn() -> *mut c_void;
 type PostFrameCallback = unsafe extern "C" fn(*mut c_void, FrameCallback, *mut c_void);
 
-static PROXY: OnceLock<EventLoopProxy<AppUserEvent>> = OnceLock::new();
+static PROXY: OnceLock<EventLoopProxy> = OnceLock::new();
 
 unsafe extern "C" fn on_frame(_frame_time_nanos: i64, _data: *mut c_void) {
     if let Some(proxy) = PROXY.get() {
@@ -61,7 +60,7 @@ pub struct FrameClock {
 const LOST_CALLBACK_AFTER: Duration = Duration::from_millis(250);
 
 impl FrameClock {
-    pub fn new(proxy: EventLoopProxy<AppUserEvent>, refresh_millihz: i32) -> Self {
+    pub fn new(proxy: EventLoopProxy, refresh_millihz: i32) -> Self {
         let _ = PROXY.set(proxy);
         let choreographer = Choreographer::load();
         if choreographer.is_none() {

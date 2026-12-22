@@ -14,7 +14,7 @@ use std::time::Duration;
 use jni::objects::{GlobalRef, JClass, JObject, JValue};
 use jni::JNIEnv;
 use libloading::Library;
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 use crate::android::utils::application_context::get_application_context;
 use crate::core::config;

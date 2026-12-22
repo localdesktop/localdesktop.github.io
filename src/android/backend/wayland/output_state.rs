@@ -4,7 +4,7 @@ use std::path::PathBuf;
 /// Persist host window geometry for guest-side labwc autostart (`localdesktop-wlroots-output`).
 ///
 /// The file lives in the proot-visible `/tmp` directory so scripts running inside the
-/// Xfce/labwc session can align wlroots output mode/scale with the Android winit window.
+/// Xfce/labwc session can align wlroots output mode/scale with the Android window.
 /// `touch_keyboard` is on when Squeekboard types rather than the Android keyboard: the setting is
 /// off, and the desktop is on the phone's screen (see `localdesktop-keyboard-relay`).
 pub fn write_guest_output_state(width: i32, height: i32, scale: i32, touch_keyboard: bool) {

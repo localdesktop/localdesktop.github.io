@@ -7,7 +7,7 @@ use super::process::ArchProcess;
 use crate::{
     android::{
         accessibility::AppUserEvent,
-        app::build::PolarBearBackend,
+        app::{build::PolarBearBackend, event_loop::EventLoopProxy},
         backend::{
             wayland::{Compositor, TouchMode, WaylandBackend},
             webview::WebviewBackend,
@@ -22,6 +22,7 @@ use crate::{
         PIPEWIRE_GUEST_RUNTIME_DIR, PULSE_GUEST_SERVER,
     },
 };
+use android_activity::AndroidApp;
 use pacman::{cache_size, Pacman};
 use pathdiff::diff_paths;
 use progress::{megabytes, Meter};
@@ -42,8 +43,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tar::Archive;
-use winit::event_loop::EventLoopProxy;
-use winit::platform::android::activity::AndroidApp;
 use xz2::read::XzDecoder;
 
 /// The slow part of the first run, shown on the setup screen.
@@ -1406,7 +1405,7 @@ fn fix_xkb_symlink(_: &AndroidApp) {
     }
 }
 
-pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> PolarBearBackend {
+pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy) -> PolarBearBackend {
     if !ArchProcess::is_supported(&android_app) {
         log::info!("PRoot support check failed, showing Device Unsupported page");
         return PolarBearBackend::WebView(WebviewBackend::unsupported());
@@ -1439,7 +1438,7 @@ pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> Po
 
 fn run_setup(
     android_app: AndroidApp,
-    proxy: EventLoopProxy<AppUserEvent>,
+    proxy: EventLoopProxy,
     reporter: Reporter,
     steps: Vec<Step>,
 ) {
@@ -1499,7 +1498,6 @@ pub fn wayland_backend(android_app: AndroidApp) -> WaylandBackend {
         compositor: Compositor::build().expect("Failed to build compositor"),
         graphic_renderer: None,
         clock: Clock::new(),
-        key_counter: 0,
         guest_scale_factor: scale_factor(&android_app),
         refresh_millihz: refresh_rate_millihz(&android_app),
         touch_points: std::collections::HashMap::new(),

@@ -1,3 +1,4 @@
+use android_activity::{input::Keycode, AndroidApp};
 use std::{
     collections::VecDeque,
     ffi::c_void,
@@ -14,16 +15,12 @@ use jni::{
     sys::{jboolean, jfloat, jint, jlong, jobject, JNI_TRUE},
     JNIEnv,
 };
-use winit::{
-    event::ElementState,
-    event_loop::EventLoopProxy,
-    platform::android::{self, activity::AndroidApp},
-};
 
 use crate::{
     android::{
         accessibility::{self, AppUserEvent},
-        backend::wayland::physicalkey_to_scancode,
+        app::event_loop::EventLoopProxy,
+        backend::wayland::scancode,
     },
     core::config,
 };
@@ -107,7 +104,7 @@ pub struct PointerEvent {
 
 #[derive(Default)]
 struct Bridge {
-    proxy: Option<EventLoopProxy<AppUserEvent>>,
+    proxy: Option<EventLoopProxy>,
     physical_surface: Option<Arc<ExternalSurface>>,
     wireless_surface: Option<Arc<ExternalSurface>>,
     /// The exact surface the event loop currently holds an EGL surface on, if any.
@@ -126,12 +123,12 @@ fn bridge() -> &'static (Mutex<Bridge>, Condvar) {
     BRIDGE.get_or_init(Default::default)
 }
 
-pub fn register_event_loop_proxy(proxy: EventLoopProxy<AppUserEvent>) {
+pub fn register_event_loop_proxy(proxy: EventLoopProxy) {
     bridge().0.lock().unwrap().proxy = Some(proxy.clone());
     watch_keyboard_requests(proxy);
 }
 
-fn watch_keyboard_requests(proxy: EventLoopProxy<AppUserEvent>) {
+fn watch_keyboard_requests(proxy: EventLoopProxy) {
     thread::spawn(move || {
         let path = PathBuf::from(config::arch_fs_root()).join(KEYBOARD_REQUEST);
         let modified = || fs::metadata(&path).and_then(|it| it.modified()).ok();
@@ -390,17 +387,11 @@ pub extern "system" fn Java_io_github_localdesktop_TrackpadControls_nativeOnKey(
     _class: JClass,
     down: jboolean,
     key_code: jint,
-    event_time_ms: jlong,
+    _event_time_ms: jlong,
 ) {
-    let Some(scancode) = physicalkey_to_scancode(android::physical_key(key_code as u32)) else {
-        return;
-    };
-    let state = if down == JNI_TRUE {
-        ElementState::Pressed
-    } else {
-        ElementState::Released
-    };
-    accessibility::inject_key(scancode, state, event_time_ms.max(0) as u64);
+    if let Some(scancode) = scancode(Keycode::from(key_code as u32)) {
+        accessibility::inject_key(scancode, down == JNI_TRUE);
+    }
 }
 
 #[no_mangle]

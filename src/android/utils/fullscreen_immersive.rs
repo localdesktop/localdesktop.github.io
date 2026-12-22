@@ -1,7 +1,7 @@
 use jni::objects::JObject;
 use jni::sys::_jobject;
 use jni::JNIEnv;
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
 // We need this function to enable fullscreen immersive mode because the below is not enough:
 // android_app.set_window_flags(WindowManagerFlags::FULLSCREEN, WindowManagerFlags::empty());

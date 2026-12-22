@@ -1,6 +1,6 @@
 ---
 title: Patching dependencies
-description: Which upstream projects Local Desktop patches (Smithay, winit, libxkbcommon, Mesa), what each patch does, and why.
+description: Which upstream projects Local Desktop patches (Smithay, libxkbcommon, Mesa), what each patch does, and why.
 ---
 
 There is a `patches` folder at the root of the repository. If you check it out, it contains source code of other libraries/dependencies that Local Desktop uses.
@@ -17,15 +17,7 @@ What have we patched so far?
 
 The first version of the patched code can be found [here](https://github.com/localdesktop/localdesktop.github.io/commit/58ffc6fc37da2d799db0d68b8549abe57fa2e636).
 
-## winit
-
-[winit](https://github.com/rust-windowing/winit) gives us the Android window and its input events. Our patches:
-
-- Report mouse and touchpad pointer events, not only touches, so a real mouse works.
-- Run on Android versions before 13.
-- Expose `physical_key()` and make the key code module public, so keys from the [accessibility service](/docs/user/using-a-physical-keyboard) and the trackpad's keyboard can be mapped like real key presses ([#343](https://github.com/localdesktop/localdesktop.github.io/pull/343)).
-
-Both Smithay and winit are wired in with `[patch.crates-io]` in `Cargo.toml`.
+Smithay is wired in with `[patch.crates-io]` in `Cargo.toml`.
 
 ## build-libxkbcommon
 
