@@ -11,12 +11,11 @@ The `src` folder is the most important one. It contains all the Rust code, and t
 
 Other important files and folders:
 
-- `apk`: `cargo apk`, our APK builder. It cross-compiles the crate with the NDK, compiles the Android manifest and resources, then packages and signs the APK. What it packages (assets, prebuilt libraries, PRoot) is set in `[package.metadata.android]` in `Cargo.toml`. See [Building the app](/docs/developer/building-the-app).
-- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (libxkbcommon, the guest's GPU drivers) for the APK to pick up.
-- `patches`: Our patched copies of upstream projects, like `smithay`. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
+- `apk`: `cargo apk`, our APK builder. It cross-compiles the crate with the NDK, compiles the Android manifest and resources, then packages and signs the APK. What it packages (assets, PRoot) is set in `[package.metadata.android]` in `Cargo.toml`. See [Building the app](/docs/developer/building-the-app).
+- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the guest's GPU drivers.
+- `patches`: The patched Mesa build that the guest's GPU drivers come from. See [Patching dependencies](/docs/developer/patching-dependencies).
 - `proot` (at the root): Our PRoot, written in Rust. `cargo apk` builds it and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`.
 - `scripts`: The 16 KB ELF alignment check and the [Termux build script](/docs/developer/building-the-app#can-i-build-on-termux).
-- `build.rs`: Tells Cargo where the prebuilt native libraries are, so the crate can link against them.
 - `Makefile`, `Dockerfile`: Build shortcuts, see [Building the app](/docs/developer/building-the-app).
 - `docs/architecture.md`: A short architecture overview that goes into the [PDF manuals](/docs/developer/building-the-offline-manuals).
 - `gh-pages`: This website (Docusaurus), and the Bear War game on the home page.
@@ -60,15 +59,15 @@ So `android/main.rs` is the genesis of all the spaghetti code. In case you get l
 | `app/event_loop.rs` | The main loop on top of `android-activity`: waits for window, input and user events |
 | `app/run.rs` | What the app does for each of them: resume, suspend, resize, and user events |
 | `backend/webview.rs` | The installer and "Device Unsupported" pages, and the WebSocket that sends them progress |
-| `backend/wayland/compositor.rs` | The Smithay compositor state: surfaces, seats, the clipboard, xdg-shell |
+| `backend/wayland/server.rs` | Our Wayland server: what it offers to clients, and what changed since the last frame |
+| `backend/wayland/window.rs` | Its surfaces, shared memory buffers and windows |
+| `backend/wayland/seat.rs` | Its mouse and keyboard |
+| `backend/wayland/screen.rs` | Copies the desktop into an Android window |
 | `backend/wayland/gestures.rs` | Turns touches into gestures: decides between tap, scroll, long press and drag |
-| `backend/wayland/event_handler.rs` | Sends that input to the Wayland clients, and draws frames |
-| `backend/wayland/graphics.rs` | EGL setup and rendering to the Android window |
-| `backend/wayland/hardware_buffer.rs` | Fast `AHardwareBuffer` uploads for `wl_shm` clients |
-| `backend/wayland/frame_clock.rs`, `watcher.rs` | The vsync-driven frame loop, and the thread that wakes it when a client writes |
+| `backend/wayland/event_handler.rs` | Passes that input on to the desktop, reads what it sent and draws frames |
+| `backend/wayland/frame_clock.rs` | Paces the frames to the display |
 | `backend/wayland/output_state.rs` | Writes the screen size and scale to `/tmp/localdesktop-output` for the guest |
 | `backend/wayland/keymap.rs` | Maps Android's key codes to Linux scan codes |
-| `backend/wayland/bind.rs` | Creates the `wayland-0` socket in the guest's `/tmp` |
 | `proot/setup.rs`, `proot/setup/` | The first-run setup and the fixes applied on every start, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
 | `proot/process.rs` | Builds the `proot` command line: binds, environment, user |
 | `proot/launch.rs` | Runs the **Launch** command once the compositor is ready |
@@ -113,7 +112,6 @@ flowchart TD
     subgraph App
         PolarBearApp["🐻‍❄️ PolarBearApp"]
 
-        PolarBearApp --> Frontend["❄️ PolarBearFrontend"]
         PolarBearApp --> Backend["🐻 PolarBearBackend"]
 
         Backend --> Webview["🌐 WebviewBackend"]
@@ -123,7 +121,7 @@ flowchart TD
         WebviewProgress["⏳ Send progress over a local WebSocket"]
         WebviewBg["⚙️ Download, unpack and install in the background"]
 
-        WaylandStart["🖼️ Start the Smithay compositor with EGL, listen on /tmp/wayland-0"]
+        WaylandStart["🖼️ Start the Wayland server, listen on /tmp/wayland-0"]
         Audio["🔊 Start PulseAudio in Arch and play its pipe"]
         GuestLaunch["🐧 PRoot runs the Launch command inside Arch"]
         XfceWayland["🧩 startxfce4-localdesktop: labwc connects to wayland-0"]
@@ -140,4 +138,4 @@ flowchart TD
     WaylandStart --> GuestLaunch --> XfceWayland
 ```
 
-The names `PolarBearApp`, `PolarBearFrontend` and `PolarBearBackend` are from the project's first name, Polar Bear 🐻‍❄️, which is also why the app icon is a bear.
+The names `PolarBearApp` and `PolarBearBackend` are from the project's first name, Polar Bear 🐻‍❄️, which is also why the app icon is a bear.

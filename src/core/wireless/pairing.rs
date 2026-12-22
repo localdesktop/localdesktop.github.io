@@ -104,11 +104,6 @@ impl PairingState {
             .any(|stored| ct_eq(stored.as_bytes(), token.as_bytes()))
     }
 
-    pub fn revoke_session(&mut self, token: &str) {
-        self.sessions
-            .retain(|stored| !ct_eq(stored.as_bytes(), token.as_bytes()));
-    }
-
     fn issue_session(&mut self) -> String {
         let token = generate_hex_token(24);
         // Keep the set bounded to recent paired browsers.

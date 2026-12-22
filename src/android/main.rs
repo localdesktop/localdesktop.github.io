@@ -1,14 +1,11 @@
 use crate::{
     android::{
-        accessibility::register_event_loop_proxy,
         app::{build::PolarBearApp, event_loop::EventLoop},
-        external_display,
         utils::{
             application_context::ApplicationContext,
             fullscreen_immersive::{enable_fullscreen_immersive_mode, keep_screen_on},
             ndk::run_in_jvm,
         },
-        wireless_display,
     },
     core::config,
 };
@@ -63,12 +60,9 @@ fn android_main(android_app: AndroidApp) {
     run_in_jvm(keep_screen_on, android_app.clone());
 
     let event_loop = EventLoop::new(android_app.clone());
-    register_event_loop_proxy(event_loop.create_proxy());
-    external_display::register_event_loop_proxy(event_loop.create_proxy());
-    wireless_display::register_event_loop_proxy(event_loop.create_proxy());
 
     // Phase 1: Setup
-    let mut app = PolarBearApp::build(android_app, event_loop.create_proxy());
+    let mut app = PolarBearApp::build(android_app);
 
     // Phase 2: Run
     event_loop.run(&mut app);

@@ -1,30 +1,35 @@
-pub mod bind;
-mod compositor;
 mod event_handler;
 mod frame_clock;
 mod gestures;
-mod graphics;
-mod hardware_buffer;
 mod keymap;
 mod output_state;
-mod watcher;
+mod screen;
+mod seat;
+mod server;
+mod window;
 
-pub use keymap::scancode;
-pub use output_state::write_guest_output_state;
-
-pub use compositor::{Compositor, State};
 pub use event_handler::{
-    dispatch_clients, handle, idle, on_external_pointer, on_vsync, paint_trackpad,
-    set_keyboard_inset, start_frame_loop,
+    handle, idle, on_external_display, on_external_pointer, resize_desktop, set_keyboard_inset,
 };
-pub use frame_clock::FrameClock;
-pub use graphics::Graphics;
-pub use watcher::WaylandWatcher;
+pub use keymap::scancode;
 
-use crate::android::app::event_loop::Position;
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{Duration, Instant},
+};
+
 use android_activity::AndroidApp;
-use smithay::utils::{Clock, Logical, Monotonic, Point};
-use std::collections::HashMap;
+use wayland_server::{Display, ListeningSocket};
+
+use self::{frame_clock::FrameClock, server::Server};
+use crate::{
+    android::{
+        app::event_loop::Position,
+        utils::ndk::{long_press_timeout, touch_slop_px},
+    },
+    core::config,
+};
 
 /// What the fingers currently on screen are doing, following Android's gesture conventions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,76 +47,80 @@ pub enum TouchMode {
 }
 
 pub struct WaylandBackend {
-    pub compositor: Compositor,
-    pub graphic_renderer: Option<Graphics>,
     pub android_app: AndroidApp,
-    pub clock: Clock<Monotonic>,
-    pub guest_scale_factor: f64,
-    /// Display refresh rate, as advertised in the `wl_output` mode.
-    pub refresh_millihz: i32,
+    display: Display<Server>,
+    listener: ListeningSocket,
+    server: Server,
+    frame_clock: FrameClock,
+    /// A frame was already drawn for the upcoming refresh, so the next one waits for it.
+    drawn_since_refresh: bool,
+    /// The desktop is on an external display, with the phone as its trackpad.
+    trackpad: bool,
     /// Active touch points keyed by pointer id.
-    pub touch_points: HashMap<i32, Position>,
+    touch_points: HashMap<i32, Position>,
     /// Centroid of the active touch points at the last scroll update.
-    pub scroll_centroid: Option<Position>,
+    scroll_centroid: Option<Position>,
     /// What the current gesture has been resolved to.
-    pub touch_mode: TouchMode,
-    /// Location where the gesture's first finger landed.
-    pub touch_down_position: Option<Position>,
-    /// When that finger landed, in `clock` milliseconds.
-    pub touch_down_time: Option<u64>,
+    touch_mode: TouchMode,
+    /// Where and when the gesture's first finger landed.
+    touch_down: Option<(Position, Instant)>,
     /// `ViewConfiguration.getScaledTouchSlop()`.
-    pub touch_slop_px: f64,
-    /// `ViewConfiguration.getLongPressTimeout()`.
-    pub long_press_timeout_ms: u64,
+    touch_slop_px: f64,
+    long_press_timeout: Duration,
     /// Whether a synthesized button press is currently held (an in-progress drag).
-    pub pointer_pressed: bool,
+    dragging: bool,
     /// Most fingers down at once during the current gesture.
-    pub touch_fingers: usize,
-    /// Where the trackpad has moved the cursor to on the external display.
-    pub cursor_position: Point<f64, Logical>,
+    touch_fingers: usize,
     /// Buttons held by a mouse on the external display (`MotionEvent.getButtonState()`).
-    pub external_buttons: i32,
-    /// Wakes the event loop for client requests; started on the first resume.
-    pub watcher: Option<WaylandWatcher>,
-    /// Vsync source; created on the first resume, on the thread that owns the looper.
-    pub frame_clock: Option<FrameClock>,
-    /// A frame was already submitted for the upcoming refresh, so the next one waits for vsync.
-    pub rendered_since_vsync: bool,
+    external_buttons: i32,
     /// How much of the bottom of the phone's screen the Android keyboard covers, in pixels.
-    pub keyboard_inset: i32,
+    keyboard_inset: i32,
 }
 
 impl WaylandBackend {
-    pub fn now_ms(&self) -> u64 {
-        self.clock.now().as_millis() as u64
+    pub fn new(android_app: AndroidApp) -> Self {
+        let display = Display::new().expect("Failed to create the Wayland display");
+        let socket = Path::new(config::arch_fs_root())
+            .join("tmp")
+            .join(config::WAYLAND_SOCKET_NAME);
+        Self {
+            listener: ListeningSocket::bind_absolute(socket)
+                .expect("Failed to open the Wayland socket"),
+            server: Server::new(&display.handle()),
+            display,
+            frame_clock: FrameClock::default(),
+            drawn_since_refresh: false,
+            trackpad: false,
+            touch_points: HashMap::new(),
+            scroll_centroid: None,
+            touch_mode: TouchMode::Undecided,
+            touch_down: None,
+            touch_slop_px: touch_slop_px(&android_app),
+            long_press_timeout: long_press_timeout(&android_app),
+            dragging: false,
+            touch_fingers: 0,
+            external_buttons: 0,
+            keyboard_inset: 0,
+            android_app,
+        }
     }
 
     /// Forget the in-flight gesture. Callers holding a pressed button must release it first.
-    pub fn reset_touch_state(&mut self) {
+    fn reset_touch_state(&mut self) {
         self.touch_points.clear();
         self.scroll_centroid = None;
         self.touch_mode = TouchMode::Undecided;
-        self.touch_down_position = None;
-        self.touch_down_time = None;
+        self.touch_down = None;
         self.touch_fingers = 0;
     }
 
     /// Whether the phone's own window is there to draw to (not while the app is in the background).
     pub fn window_visible(&self) -> bool {
-        self.graphic_renderer
-            .as_ref()
-            .is_some_and(|graphics| graphics.window_visible())
+        self.android_app.native_window().is_some()
     }
 
     /// Whether the desktop is on an external monitor, with the phone as its trackpad.
     pub fn is_trackpad(&self) -> bool {
-        self.graphic_renderer
-            .as_ref()
-            .is_some_and(|graphics| graphics.external_surface().is_some())
-    }
-
-    /// Whether there is currently a live surface (phone window or external/wireless display) to draw to.
-    pub fn can_render(&self) -> bool {
-        self.window_visible() || self.is_trackpad()
+        self.trackpad
     }
 }

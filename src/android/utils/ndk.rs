@@ -2,9 +2,10 @@ use jni::objects::{JClass, JObject, JValue, JValueOwned};
 use jni::sys::{_jobject, jobject, JNIInvokeInterface_};
 use jni::{JNIEnv, JavaVM};
 use android_activity::AndroidApp;
+use std::time::Duration;
 
 /// Logical density baseline: 160 dpi is Android's 1x bucket.
-const BASELINE_DPI: f64 = 160.0;
+pub const BASELINE_DPI: f64 = 160.0;
 
 /// A higher-order function to run a provided JNI function within the JVM context.
 pub fn run_in_jvm<F, T>(jni_function: F, android_app: AndroidApp) -> T
@@ -115,45 +116,6 @@ pub fn density_dpi(android_app: &AndroidApp) -> i32 {
     .unwrap_or(BASELINE_DPI as i32)
 }
 
-/// Guest UI scale factor derived from the device density, never below 1x.
-pub fn scale_factor(android_app: &AndroidApp) -> f64 {
-    (density_dpi(android_app) as f64 / BASELINE_DPI).max(1.0)
-}
-
-/// Refresh rate of the display the activity is on, in mHz (`Display.getRefreshRate()`).
-pub fn refresh_rate_millihz(android_app: &AndroidApp) -> i32 {
-    run_in_jvm(
-        |env, app| {
-            let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as *mut _jobject) };
-            let window_manager = env
-                .call_method(
-                    activity,
-                    "getWindowManager",
-                    "()Landroid/view/WindowManager;",
-                    &[],
-                )
-                .and_then(|it| it.l())
-                .ok()?;
-            let display = env
-                .call_method(
-                    window_manager,
-                    "getDefaultDisplay",
-                    "()Landroid/view/Display;",
-                    &[],
-                )
-                .and_then(|it| it.l())
-                .ok()?;
-            env.call_method(display, "getRefreshRate", "()F", &[])
-                .and_then(|it| it.f())
-                .ok()
-        },
-        android_app.clone(),
-    )
-    .filter(|hz| *hz >= 1.0)
-    .map(|hz| (hz * 1000.0).round() as i32)
-    .unwrap_or(60_000)
-}
-
 /// How far a finger may travel before the gesture counts as a scroll rather than a tap
 /// (`ViewConfiguration.getScaledTouchSlop()`, already in physical pixels).
 pub fn touch_slop_px(android_app: &AndroidApp) -> f64 {
@@ -182,7 +144,7 @@ pub fn touch_slop_px(android_app: &AndroidApp) -> f64 {
 /// How long a finger must stay put to count as a long press
 /// (`ViewConfiguration.getLongPressTimeout()`, 500 ms by default, tunable in accessibility
 /// settings).
-pub fn long_press_timeout_ms(android_app: &AndroidApp) -> u64 {
+pub fn long_press_timeout(android_app: &AndroidApp) -> Duration {
     run_in_jvm(
         |env, _| {
             env.call_static_method(
@@ -196,6 +158,7 @@ pub fn long_press_timeout_ms(android_app: &AndroidApp) -> u64 {
         },
         android_app.clone(),
     )
-    .map(|timeout| timeout.max(0) as u64)
-    .unwrap_or(500)
+    .map_or(Duration::from_millis(500), |timeout| {
+        Duration::from_millis(timeout.max(0) as u64)
+    })
 }

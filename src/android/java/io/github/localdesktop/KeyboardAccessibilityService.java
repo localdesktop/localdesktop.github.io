@@ -18,7 +18,6 @@ public class KeyboardAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
 
         Log.i(TAG, "Keyboard accessibility service connected");
-        nativeSetServiceConnected(true);
 
         AccessibilityServiceInfo info = new AccessibilityServiceInfo();
         info.packageNames = new String[] {getPackageName()};
@@ -31,11 +30,7 @@ public class KeyboardAccessibilityService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
-        return nativeOnKeyEvent(
-                event.getAction(),
-                event.getKeyCode(),
-                event.getScanCode(),
-                event.getEventTime())
+        return nativeOnKeyEvent(event.getAction(), event.getKeyCode(), event.getScanCode())
             || super.onKeyEvent(event);
     }
 
@@ -45,18 +40,5 @@ public class KeyboardAccessibilityService extends AccessibilityService {
     @Override
     public void onInterrupt() {}
 
-    @Override
-    public void onDestroy() {
-        nativeSetServiceConnected(false);
-        super.onDestroy();
-    }
-
-    private static native void nativeSetServiceConnected(boolean connected);
-
-    private static native boolean nativeOnKeyEvent(
-        int action,
-        int keyCode,
-        int scanCode,
-        long eventTime
-    );
+    private static native boolean nativeOnKeyEvent(int action, int keyCode, int scanCode);
 }

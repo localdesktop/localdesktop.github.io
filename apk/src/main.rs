@@ -33,7 +33,6 @@ Options:
   -r, --release            Build with the release profile
       --[no-]debuggable    Mark the app debuggable (run-as, lldb); default: on unless --release
       --aab                Build an Android App Bundle instead of an APK
-      --features <F>       Cargo features of the app
       --keystore <PATH>    Sign with this PKCS#12 or JKS keystore (passwords from
                            ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, alias from
                            ANDROID_KEY_ALIAS)
@@ -50,7 +49,6 @@ struct Args {
     release: bool,
     debuggable: Option<bool>,
     aab: bool,
-    features: Option<String>,
     keystore: Option<PathBuf>,
     pem: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -74,7 +72,6 @@ fn parse_args() -> Result<Args> {
             "--aab" => a.aab = true,
             "--debuggable" => a.debuggable = Some(true),
             "--no-debuggable" => a.debuggable = Some(false),
-            "--features" | "-F" => a.features = Some(value()?),
             "--keystore" => a.keystore = Some(value()?.into()),
             "--pem" => a.pem = Some(value()?.into()),
             "-o" | "--out" => a.out = Some(value()?.into()),
@@ -136,18 +133,9 @@ fn build(args: &Args) -> Result<PathBuf> {
 
     step("Compiling");
     let toolchain = native::Toolchain::find(&project)?;
-    let app_lib = toolchain.build_app(&project, abi, args.release, args.features.as_deref())?;
+    let app_lib = toolchain.build_app(&project, abi, args.release)?;
     let mut libs = vec![(format!("lib{}.so", project.lib_name), app_lib)];
-    for (name, path) in toolchain.build_bins(&project, abi)? {
-        libs.push((name, path));
-    }
-    for path in project.prebuilt_libs(abi)? {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if libs.iter().any(|(n, _)| *n == name) {
-            bail!("{} would replace a library the build produces", path.display());
-        }
-        libs.push((name, path));
-    }
+    libs.extend(toolchain.build_bins(&project, abi)?);
 
     step("Packaging");
     let compiled = res::compile(

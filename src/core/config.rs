@@ -57,8 +57,6 @@ pub fn user_manual_url() -> String {
 
 pub const WAYLAND_SOCKET_NAME: &str = "wayland-0";
 
-pub const MAX_PANEL_LOG_ENTRIES: usize = 100;
-
 pub const SENTRY_DSN: &str = "https://d8af27f864ade027ff81ecadea91b02e@o4509548388417536.ingest.de.sentry.io/4509548392480848";
 
 /// PulseAudio socket as seen from inside the proot guest.

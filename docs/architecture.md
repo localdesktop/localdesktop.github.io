@@ -27,11 +27,11 @@ The two backends are the two halves of this chapter. There is no third option: a
 
 <!--snippet file=src/android/app/build.rs enum=PolarBearBackend-->
 
-`setup` is the dispatcher. It first rejects unsupported devices outright, then runs the install pipeline. The crucial design choice is that `setup` **never blocks**: each stage reports whether its work was already done on a previous launch. If every stage was already done, the device is ready and we return the `Wayland` backend immediately. If any stage still has work to do, that work is spawned onto a background thread and we return the `WebView` backend so the main thread is free to render install progress.
+`setup` is the dispatcher. It first rejects unsupported devices outright, then runs the install pipeline. The crucial design choice is that `setup` **never blocks**: if the desktop is already installed we return the `Wayland` backend immediately, and otherwise the work is spawned onto a background thread and we return the `WebView` backend so the main thread is free to render install progress.
 
 <!--snippet file=src/android/proot/setup.rs fn=setup-->
 
-Once a backend exists, Phase 2 takes over. The event loop calls `resumed` every time the activity becomes visible, and this is the runtime fork that mirrors the setup fork: the WebView backend shows an HTML progress page; the Wayland backend brings up the GPU renderer and launches the desktop.
+Once a backend exists, Phase 2 takes over. The event loop calls `resumed` every time the activity becomes visible, and this is the runtime fork that mirrors the setup fork: the WebView backend shows an HTML progress page; the Wayland backend sizes the desktop to the screen and launches it.
 
 <!--snippet file=src/android/app/run.rs fn=resumed-->
 
@@ -41,58 +41,53 @@ This path runs once in a device's life: the first time the app opens, before the
 
 The user sees a local HTML page (`setup-progress.html`) in an Android WebView. The `resumed` arm above points that WebView at the page and passes it a port; the page opens a WebSocket back to the app to receive live progress.
 
-`setup` builds an ordered list of stages and walks it. Each stage is idempotent and returns `None` if its work was already done, or a `JoinHandle` if it spawned work. The orchestration loop runs the first unfinished stage, then chains the rest on a background thread, pushing a percentage to the progress channel as it goes — which is why the main thread stayed free to draw the page.
+`setup` works out which steps are left: download the root filesystem, unpack it, install the packages, and start the desktop. `run_setup` walks them on a background thread, which is why the main thread stays free to draw the page. A step that fails shows its error with a **Try again** button and runs again from where it stopped.
 
-The stages, in order:
+<!--snippet file=src/android/proot/setup.rs fn=run_steps-->
 
-1. `setup_arch_fs` — download and extract the Arch Linux ARM64 root filesystem.
-2. `simulate_linux_sysdata_stage` — fabricate the `/proc` and `/sys` files proot can't provide.
-3. `install_dependencies` — `pacman -S` the desktop, retrying through a flaky network.
-4. `setup_firefox_config` — pre-seed Firefox prefs so it runs unsandboxed under proot.
-5. `setup_fake_bwrap` — replace Bubblewrap with a shim (Android has no user namespaces).
-6. `setup_onboard_signal_fix` — wrap the on-screen keyboard around a proot `fstat` quirk.
-7. `setup_xfce_wayland` — write the Xfce/labwc session config and HiDPI scaling.
-8. `fix_xkb_symlink` — repoint an absolute xkb symlink to a relative one (it's resolved from NDK, not the chroot root).
+Installing the desktop is the step worth reading. `pacman` over a phone's network is unreliable, so `install_packages` clears any stale lock and retries, and turns each line of pacman's output into progress on the page.
 
-The first stage is the heaviest and the most illustrative — note that it is one big retry loop: a corrupt download deletes the archive and starts over rather than failing the install.
+<!--snippet file=src/android/proot/setup.rs fn=install_packages-->
 
-<!--snippet file=src/android/proot/setup.rs fn=setup_arch_fs-->
+The last step, `apply_fixes`, also runs on every later start, so that existing installs get them too: it fakes the `/proc` and `/sys` files Android hides, replaces Bubblewrap with a shim (Android has no user namespaces), unpacks the GPU drivers, and writes the Firefox, Xfce and labwc configuration.
 
-Installing the desktop is the other stage worth reading. `pacman` over a phone's network is unreliable, so `install_dependencies` clears any stale lock and retries up to ten times, streaming each line of pacman output to the progress page, and only gives up — loudly — after the last attempt.
-
-<!--snippet file=src/android/proot/setup.rs fn=install_dependencies-->
+<!--snippet file=src/android/proot/setup.rs fn=apply_fixes-->
 
 Behind the progress page is `WebviewBackend::build`. It binds an ephemeral localhost port, then spins up two threads: one forwards `SetupMessage`s from the install pipeline to the connected browser, the other accepts the browser's WebSocket connection. The port it picked is the one handed to the WebView URL up in `resumed`.
 
 <!--snippet file=src/android/backend/webview.rs fn=build-->
 
-When the pipeline reaches 100%, it asks the user to restart. On the next launch every stage reports "already done", `setup` returns the `Wayland` backend, and the device never visits this path again.
+When the last step is done, the app swaps the page for the `Wayland` backend (`AppUserEvent::SetupFinished`), and the device never visits this path again.
 
 ## The Wayland path — the product
 
-This is what Local Desktop *is*: a Wayland compositor running inside the Android NDK, with an Xfce desktop running as its client inside proot, rendered back into the native activity. The `Wayland` arm of `resumed` is its entry point. On every resume it (re)creates the GPU renderer, configures the output to match the Android window, marks the runtime active, draws one frame, and launches the desktop session.
+This is what Local Desktop *is*: a Wayland compositor running inside the Android NDK, with an Xfce desktop running as its client inside proot, shown in the native activity. The `Wayland` arm of `resumed` is its entry point. On every resume it sizes the desktop to the screen, marks the runtime active and launches the desktop session.
 
-The backend struct is the compositor's live state — the smithay `Compositor`, the GPU renderer (dropped on suspend, rebuilt on resume), the input clock, and the touch-gesture bookkeeping that turns finger gestures into pointer events.
+The desktop is one client with one window, because Xfce's own compositor, labwc, already arranged everything in it. So ours only does what labwc needs: a window that fills the screen, shared memory to draw it in, a mouse and a keyboard. `Server` (`server.rs`, `window.rs`, `seat.rs`) speaks the protocol, and the backend around it holds the sockets, the frame clock, and the touch-gesture bookkeeping that turns finger gestures into pointer events.
 
 <!--snippet file=src/android/backend/wayland/mod.rs struct=WaylandBackend-->
 
-`Graphics::new` constructs the smithay GLES renderer against the activity's surface. It returns a `Result` because GPU init can fail (notably on resume races), and `resumed` degrades gracefully when it does.
+`idle` runs after every batch of events. It reads what the client sent, draws what changed, at most once per display refresh, and tells the client when it may draw again. With nothing changing on screen it isn't called at all.
 
-<!--snippet file=src/android/backend/wayland/graphics.rs fn=new-->
+<!--snippet file=src/android/backend/wayland/event_handler.rs fn=idle-->
 
-`configure_output` reconciles the compositor with the physical Android window every time the surface changes: it sets the compositor size, creates or updates the smithay `Output` (mode and transform, with the parent output scale fixed at 1 because rendering uses physical pixels), writes the host geometry and guest UI scale to a file the in-chroot `wlr-randr` script watches, and resizes any existing toplevel windows to fill the screen.
+Drawing is a copy: `show` locks the window's own buffer, copies the changed rows from the client's shared memory, and posts it. There is no GPU context to set up, lose and restore, and the same function draws to the phone, a monitor and the wireless display's video encoder.
 
-<!--snippet file=src/android/app/run.rs fn=configure_output-->
+<!--snippet file=src/android/backend/wayland/screen.rs fn=show-->
+
+`resize_desktop` runs every time the screen changes: it asks the window to fill the new size, and writes the size and UI scale to a file that a script in the guest watches, to pass them on to labwc with `wlr-randr`.
+
+<!--snippet file=src/android/backend/wayland/event_handler.rs fn=resize_desktop-->
 
 With the compositor live, `launch` starts the desktop. It guards against double-launch with an atomic flag, clears stale X11 lock files, then runs `startxfce4 --wayland` as the configured user *inside proot* on a background thread. From here, Xfce is a normal Wayland client of our compositor.
 
 <!--snippet file=src/android/proot/launch.rs fn=launch-->
 
-The other half of the product is input. `app/event_loop.rs` reads Android's events and `window_event` is their entry. It goes to `handle`, which feeds it into the smithay compositor and requests redraws; touches are first resolved into taps, scrolls and drags (`gestures.rs`). Physical-keyboard events injected by the accessibility service take a parallel route through `user_event`.
+The other half of the product is input. `app/event_loop.rs` reads Android's events and `window_event` is their entry. It goes to `handle`, which passes it on to the client; touches are first resolved into taps, scrolls and drags (`gestures.rs`). Physical-keyboard events injected by the accessibility service take a parallel route through `user_event`.
 
 <!--snippet file=src/android/app/run.rs fn=window_event-->
 
-That is the whole runtime loop: resume → bind renderer → configure output → launch desktop → translate input → render, suspend tears the renderer down, and the next resume rebuilds it. Everything below this line is about producing the `.apk` that ships all of the above.
+That is the whole runtime loop: resume → size the desktop → launch it → translate input → copy frames. While the app is in the background the client gets no frame callbacks, so it stops drawing. Everything below this line is about producing the `.apk` that ships all of the above.
 
 # `cargo apk`: building the APK
 

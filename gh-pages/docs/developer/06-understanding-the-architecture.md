@@ -7,7 +7,7 @@ In one paragraph:
 
 1. An Arch Linux ARM64 filesystem is downloaded and set up inside the app's internal storage.
 2. PRoot runs it in a chroot-like environment, without root.
-3. A small Wayland compositor, written in Rust with Smithay, runs inside the Android app.
+3. A small Wayland compositor, written in Rust, runs inside the Android app.
 4. Xfce launches inside the chroot as a Wayland client of that compositor, and its pixels end up in the Android window.
 
 The rest of this page explains each part, and why it's built that way.
@@ -76,7 +76,6 @@ Some fixes have to be applied to every installation, old or new, so they run on 
 8. Wrap Onboard so it survives a PRoot limitation.
 9. Unpack the Turnip and Zink GPU drivers, on Qualcomm devices.
 10. Write the Xfce and labwc configuration: the Wayland launch script, HiDPI scaling and the keyboard relay.
-11. Fix the XKB data symlink (see [the XKB bug](/docs/developer/bug-cheat-sheet/xkb-error)).
 
 ## Wayland
 
@@ -123,9 +122,11 @@ Fun fact: [Termux:X11](https://github.com/termux/termux-x11) also implements a d
 
 ### The frame loop
 
-The compositor only works when something happens. A `wayland-watcher` thread polls the client sockets and wakes the event loop (`AppUserEvent::WaylandReady`) when a client connects or sends requests. When a client attaches a new buffer, the compositor draws it right away, at most once per display refresh. Frame callbacks, which tell clients to draw their next frame, are released on the next vsync (`AChoreographer`, delivered as `AppUserEvent::Vsync`). With nothing changing on screen, the compositor sleeps and presents no frames.
+The compositor only works when something happens: the app's main loop sleeps until Android has input for it, a client writes to the Wayland socket, or the display refreshes (`AChoreographer`). When labwc hands over a new picture, the compositor draws it right away, at most once per display refresh. Frame callbacks, which tell labwc to draw its next frame, are sent on the next refresh. With nothing changing on screen, no frames are drawn.
 
-labwc hands over its frames as shared memory (`wl_shm`). Uploading them with `glTexSubImage2D` makes Adreno's driver re-tile every damaged pixel on the CPU, so `hardware_buffer.rs` copies the damaged rows into one of two `AHardwareBuffer`s instead, and the GPU samples that linear memory directly. Other buffers, and devices without `AHardwareBuffer` (Android 7 and older) or GLES 3, keep Smithay's upload path.
+labwc has already put all windows into one picture, in shared memory (`wl_shm`). `screen.rs` copies the rows that changed into the Android window's own buffer (`ANativeWindow_lock`), and Android puts that on the screen. A monitor and the wireless display's video encoder are Android windows too, so they work the same way.
+
+Up to version 4.0 this went through [Smithay](https://github.com/Smithay/smithay) and OpenGL ES. For a single full-screen picture that is a detour: it has to be uploaded to the GPU, only to be drawn once more. The direct copy took less than half the CPU time when we measured it on an emulator, and has no OpenGL context that a phone can refuse or lose.
 
 ### GPU acceleration in the guest
 

@@ -6,8 +6,6 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-use crate::native::Abi;
-
 /// The repository root: this crate lives in `<root>/apk`.
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -34,7 +32,6 @@ pub struct Project {
     pub java: PathBuf,
     pub dex: PathBuf,
     assets: Vec<PathBuf>,
-    libs: Option<PathBuf>,
     pub bins: Vec<Bins>,
 }
 
@@ -88,7 +85,6 @@ impl Project {
             java: path("java", "src/android/java"),
             dex: path("dex", "src/android/dex/classes.dex"),
             assets: android["assets"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(|a| root.join(a)).collect(),
-            libs: android["libs"].as_str().map(|l| root.join(l)),
             bins,
             manifest,
             root,
@@ -114,23 +110,6 @@ impl Project {
             walk(a, &name, &mut out).with_context(|| format!("asset {}", a.display()))?;
         }
         Ok(out)
-    }
-
-    /// Prebuilt shared libraries for `abi` from the `libs` directory (`<libs>/<abi>/*.so`).
-    pub fn prebuilt_libs(&self, abi: Abi) -> Result<Vec<PathBuf>> {
-        let Some(dir) = &self.libs else { return Ok(Vec::new()) };
-        let dir = dir.join(abi.name);
-        if !dir.is_dir() {
-            return Ok(Vec::new());
-        }
-        let mut libs: Vec<PathBuf> = std::fs::read_dir(&dir)?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "so"))
-            .collect();
-        libs.sort();
-        Ok(libs)
     }
 }
 

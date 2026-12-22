@@ -21,7 +21,7 @@ use jni::{
     sys::jobject,
     JNIEnv,
 };
-use smithay::reexports::rustix::{
+use rustix::{
     fs::{
         inotify::{self, CreateFlags, ReadFlags, WatchFlags},
         OFlags,

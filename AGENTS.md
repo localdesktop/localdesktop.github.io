@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in proot and shows its desktop through a Smithay Wayland compositor. The developer manual lives in `gh-pages/docs/developer/`.
+Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in proot and shows its desktop through a small Wayland compositor of its own. The developer manual lives in `gh-pages/docs/developer/`.
 
 ## Layout
 
@@ -9,9 +9,9 @@ Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in pr
 | `src/android/` | The app: `main.rs` (`android_main`), compositor backend, proot, sound, accessibility keyboard (Java under `src/android/java/`) |
 | `src/android/AndroidManifest.xml`, `src/android/res/` | The Android manifest and resources. **The package name comes from the manifest's `package` attribute**; don't hard-code it |
 | `src/bin/` | `build_docs` (PDF manuals) |
-| `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, prebuilt libs, proot) is `[package.metadata.android]` in `Cargo.toml` |
+| `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, proot) is `[package.metadata.android]` in `Cargo.toml` |
 | `proot/` | Our PRoot in Rust (tracer and loader). `cargo apk` always builds it in release and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so` |
-| `patches/` | Vendored, patched smithay and libxkbcommon builds, plus the guest's GPU Mesa (`build-mesa`) |
+| `patches/` | The guest's GPU Mesa (`build-mesa`) |
 | `gh-pages/` | Docusaurus website: `blog/`, `docs/user/`, `docs/developer/`, plus `bear-war/`, the game shown on the home page (CI builds it into `static/bear-war/`) |
 | `vscode-extension/` | The "Local Desktop Dev" editor extension and the device tools described below |
 

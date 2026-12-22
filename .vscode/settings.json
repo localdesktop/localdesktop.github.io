@@ -3,10 +3,7 @@
     "archlinux",
     "eframe",
     "egui",
-    "Fourcc",
-    "gles",
     "PROOT",
-    "smithay",
     "Wgpu"
   ],
   "rust-analyzer.cargo.target": "aarch64-linux-android",

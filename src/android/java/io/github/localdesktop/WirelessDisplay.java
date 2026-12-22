@@ -13,6 +13,8 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -50,7 +52,7 @@ import java.util.List;
 /**
  * Coordinates Android-side Wireless Display components:
  * <ul>
- *   <li>Hardware H.264 {@link MediaCodec} surface encoder fed directly by the Smithay EGL compositor</li>
+ *   <li>Hardware H.264 {@link MediaCodec} surface encoder fed by a private {@link VirtualDisplay}, which {@link ExternalDisplay} shows the desktop on</li>
  *   <li>Pairing dialog with scannable QR code, LAN/hotspot URLs, and 6-digit PIN</li>
  *   <li>Foreground service updates ({@link WirelessDisplayService}) and mDNS registration ({@link NsdManager})</li>
  *   <li>Live settings sync from {@link SettingsActivity} (which runs in its own {@code :settings} process)</li>
@@ -83,6 +85,7 @@ public final class WirelessDisplay {
     // Hardware H.264 encoder state.
     private static MediaCodec videoCodec;
     private static Surface videoSurface;
+    private static VirtualDisplay virtualDisplay;
     private static Thread videoDrainThread;
     private static volatile boolean encoderRunning;
     private static byte[] cachedSpsPps;
@@ -305,7 +308,7 @@ public final class WirelessDisplay {
             final int densityDpi,
             final int requestedFps) {
         synchronized (ENCODER_LOCK) {
-            stopEncoderLocked(act, false);
+            stopEncoderLocked();
 
             int fps = Math.max(15, Math.min(60, requestedFps));
             String encoderName = findBestAvcEncoderName();
@@ -367,29 +370,31 @@ public final class WirelessDisplay {
                 Log.i(TAG, "Started H.264 encoder (" + (encoderName != null ? encoderName : "default")
                         + ") " + width + "x" + height + "@" + fps + "fps " + (bitrate / 1000) + "kbps");
 
-                nativeSurfaceChanged(inputSurface, width, height, densityDpi, (float) fps);
-                ExternalDisplay.setWirelessActive(act, true);
+                nativeOnResolution(width, height);
+                virtualDisplay = ((DisplayManager) act.getSystemService(Context.DISPLAY_SERVICE))
+                        .createVirtualDisplay("Local Desktop", width, height, densityDpi, inputSurface,
+                                DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+                                        | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
             } catch (Throwable t) {
                 Log.e(TAG, "Failed to start H.264 MediaCodec encoder", t);
                 if (codec != null) {
                     try { codec.release(); } catch (Throwable ignored) {}
                 }
-                stopEncoderLocked(act, true);
+                stopEncoderLocked();
             }
         }
     }
 
     public static void stopEncoder(final Activity act) {
         synchronized (ENCODER_LOCK) {
-            stopEncoderLocked(act, true);
+            stopEncoderLocked();
         }
     }
 
-    private static void stopEncoderLocked(Activity act, boolean notifyTrackpadOff) {
-        boolean hadSurface = videoSurface != null || videoCodec != null;
-        if (hadSurface) {
-            // Must detach EGL surface BEFORE stopping/releasing MediaCodec + Surface.
-            nativeSurfaceDestroyed();
+    private static void stopEncoderLocked() {
+        if (virtualDisplay != null) {
+            virtualDisplay.release();
+            virtualDisplay = null;
         }
         encoderRunning = false;
         if (videoCodec != null) {
@@ -419,9 +424,6 @@ public final class WirelessDisplay {
             videoSurface = null;
         }
         cachedSpsPps = null;
-        if (notifyTrackpadOff && act != null) {
-            ExternalDisplay.setWirelessActive(act, false);
-        }
     }
 
     public static void requestKeyFrame(Activity act) {
@@ -449,6 +451,7 @@ public final class WirelessDisplay {
         // Re-emit static desktop frames every 100 ms so browsers stay responsive when idle.
         format.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L);
         if (Build.VERSION.SDK_INT >= 29) {
+            format.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
             format.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
             if (!isSoftware) {
                 format.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
@@ -502,18 +505,11 @@ public final class WirelessDisplay {
                 if (!supportsAvc) {
                     continue;
                 }
-                String name = info.getName();
-                boolean isSoftware = name.startsWith("OMX.google.")
-                        || name.startsWith("c2.android.")
-                        || name.toLowerCase().contains(".sw.");
-                if (Build.VERSION.SDK_INT >= 29) {
-                    isSoftware = info.isSoftwareOnly();
-                }
-                if (!isSoftware) {
-                    return name;
+                if (!isSoftwareCodec(info)) {
+                    return info.getName();
                 }
                 if (fallbackSoftware == null) {
-                    fallbackSoftware = name;
+                    fallbackSoftware = info.getName();
                 }
             }
             return fallbackSoftware;
@@ -973,13 +969,10 @@ public final class WirelessDisplay {
     // ------------------------------------------------------------------------
 
     private static native void nativeSetEnabled(boolean enabled, int port, boolean audio);
-    private static native boolean nativeToggle();
     private static native boolean nativeIsRunning();
     private static native void nativeRegeneratePin();
     private static native void nativeDisconnectClient();
     private static native byte[] nativeGetQrMatrix(String url);
-    private static native void nativeSurfaceChanged(
-            Surface surface, int width, int height, int densityDpi, float refreshRate);
-    private static native void nativeSurfaceDestroyed();
+    private static native void nativeOnResolution(int width, int height);
     private static native void nativeOnEncodedVideo(byte[] data, long ptsUs, boolean keyframe);
 }

@@ -1,55 +1,25 @@
-use std::{
-    collections::VecDeque,
-    sync::{Mutex, Once, OnceLock},
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Once,
 };
 
 use jni::{
     objects::JObject,
-    sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE},
+    sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
 
-use super::{app::event_loop::EventLoopProxy, utils::ndk::call_java};
+use super::{
+    app::event_loop::{send_event, AppUserEvent},
+    external_display::with_surface,
+    utils::ndk::call_java,
+};
 use android_activity::AndroidApp;
 
-#[derive(Clone, Copy, Debug)]
-pub enum AppUserEvent {
-    AccessibilityInputReady,
-    /// A Wayland client connected or sent requests.
-    WaylandReady,
-    /// The display is about to refresh.
-    Vsync,
-    /// An external monitor's surface appeared, changed or went away.
-    ExternalDisplayChanged,
-    /// A mouse (or touch) on the external monitor moved, clicked or scrolled.
-    ExternalPointer,
-    /// A text field on the desktop took focus.
-    KeyboardRequested,
-    /// The Android keyboard on the phone's screen came up, changed height or went away.
-    KeyboardInset,
-    /// Force a compositor redraw (e.g., to push a keyframe into the wireless video encoder).
-    WirelessRedraw,
-    /// The guest requested the Wireless Display pairing UI (via `/tmp/localdesktop-wireless`).
-    WirelessDialogRequested,
-    /// The first-run setup is done; swap the setup screen for the desktop.
-    SetupFinished,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct AccessibilityKeyEvent {
-    pub scancode: u32,
-    pub pressed: bool,
-}
-
-#[derive(Default)]
-struct AccessibilityBridgeState {
-    proxy: Option<EventLoopProxy>,
-    runtime_active: bool,
-    service_connected: bool,
-    pending_events: VecDeque<AccessibilityKeyEvent>,
-}
-
-static ACCESSIBILITY_BRIDGE: OnceLock<Mutex<AccessibilityBridgeState>> = OnceLock::new();
+/// Whether the desktop is there to type into.
+static RUNTIME_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Whether it has the phone's focus, and not another app next to it.
+static FOCUSED: AtomicBool = AtomicBool::new(false);
 
 const ACTION_DOWN: jint = 0;
 const ACTION_UP: jint = 1;
@@ -57,17 +27,6 @@ const ACTION_UP: jint = 1;
 const KEYCODE_VOLUME_UP: jint = 24;
 const KEYCODE_VOLUME_DOWN: jint = 25;
 const KEYCODE_POWER: jint = 26;
-
-fn bridge() -> &'static Mutex<AccessibilityBridgeState> {
-    ACCESSIBILITY_BRIDGE.get_or_init(|| Mutex::new(AccessibilityBridgeState::default()))
-}
-
-pub fn register_event_loop_proxy(proxy: EventLoopProxy) {
-    let mut bridge = bridge()
-        .lock()
-        .expect("Failed to lock accessibility bridge");
-    bridge.proxy = Some(proxy);
-}
 
 /// Asks once, with a physical keyboard attached, whether to turn on the keyboard service.
 pub fn show_keyboard_shortcuts_prompt(android_app: &AndroidApp) {
@@ -83,28 +42,17 @@ pub fn show_keyboard_shortcuts_prompt(android_app: &AndroidApp) {
 }
 
 pub fn set_runtime_active(active: bool) {
-    let mut bridge = bridge()
-        .lock()
-        .expect("Failed to lock accessibility bridge");
-    bridge.runtime_active = active;
-    if !active {
-        bridge.pending_events.clear();
-    }
+    RUNTIME_ACTIVE.store(active, Ordering::Relaxed);
 }
 
-pub fn drain_pending_events() -> Vec<AccessibilityKeyEvent> {
-    let mut bridge = bridge()
-        .lock()
-        .expect("Failed to lock accessibility bridge");
-    bridge.pending_events.drain(..).collect()
+pub fn set_focused(focused: bool) {
+    FOCUSED.store(focused, Ordering::Relaxed);
 }
 
-fn set_service_connected(connected: bool) {
-    let mut bridge = bridge()
-        .lock()
-        .expect("Failed to lock accessibility bridge");
-    bridge.service_connected = connected;
-    log::info!("Accessibility keyboard service connected={connected}");
+/// With the desktop on an external display, that has the focus, or the trackpad's buttons do.
+fn takes_keys() -> bool {
+    RUNTIME_ACTIVE.load(Ordering::Relaxed)
+        && (FOCUSED.load(Ordering::Relaxed) || with_surface(|surface| surface.is_some()))
 }
 
 fn should_ignore_keycode(key_code: jint) -> bool {
@@ -125,42 +73,15 @@ fn enqueue_key_event(action: jint, key_code: jint, scan_code: jint) -> bool {
         _ => return false,
     };
 
-    if scan_code <= 0 || !bridge().lock().unwrap().runtime_active {
+    if scan_code <= 0 || !takes_keys() {
         return false;
     }
 
-    inject_key(scan_code as u32, pressed)
-}
-
-/// Type a key into the desktop.
-pub fn inject_key(scancode: u32, pressed: bool) -> bool {
-    let mut bridge = bridge()
-        .lock()
-        .expect("Failed to lock accessibility bridge");
-
-    bridge
-        .pending_events
-        .push_back(AccessibilityKeyEvent { scancode, pressed });
-
-    let proxy = bridge.proxy.clone();
-    drop(bridge);
-
-    if let Some(proxy) = proxy {
-        if let Err(err) = proxy.send_event(AppUserEvent::AccessibilityInputReady) {
-            log::warn!("Failed to wake event loop for accessibility input: {err}");
-        }
-    }
-
+    send_event(AppUserEvent::Key {
+        scancode: scan_code as u32,
+        pressed,
+    });
     true
-}
-
-#[no_mangle]
-pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_nativeSetServiceConnected(
-    _env: JNIEnv,
-    _service: JObject,
-    connected: jboolean,
-) {
-    set_service_connected(connected == JNI_TRUE);
 }
 
 #[no_mangle]
@@ -170,7 +91,6 @@ pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_
     action: jint,
     key_code: jint,
     scan_code: jint,
-    _event_time_ms: jlong,
 ) -> jboolean {
     if enqueue_key_event(action, key_code, scan_code) {
         JNI_TRUE

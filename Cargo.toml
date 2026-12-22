@@ -2,7 +2,6 @@
 name = "localdesktop"
 version = "4.0.1"
 edition = "2021"
-build = "build.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [lib]
@@ -17,8 +16,6 @@ assets = [
     "assets/ld-linux-aarch64.so.1",
     "assets/guest-mesa.tar.xz",
 ]
-# Prebuilt shared libraries, one directory per ABI.
-libs = "assets/libs"
 # Built in release for the app's target and packaged as lib<name>.so, with - as _.
 bins = [{ manifest = "proot/Cargo.toml", bins = ["localdesktop-proot", "localdesktop-proot-loader"] }]
 
@@ -29,14 +26,13 @@ lto = true
 codegen-units = 1
 
 [target.'cfg(target_os = "android")'.dependencies] # Deps used for Local Desktop
-tracing = "0.1.41"
 android-activity = { version = "0.6", features = ["native-activity"] }
 jni = "0.21.1"
-mockall = "0.13.1"
 android_logger = { version = "0.14", default-features = false }
-wayland-protocols = "0.32.6"
-khronos-egl = { version = "6.0.0", features = ["dynamic"] }
-libloading = "0.8.6"
+ndk = { version = "0.9", default-features = false }
+ndk-sys = "0.6"
+wayland-protocols = { version = "0.32.6", features = ["server", "unstable"] }
+wayland-server = "0.31.9"
 websocket = { version = "0.27.1", default-features = false, features = [
     "sync",
 ] }
@@ -50,27 +46,20 @@ sentry = { version = "0.41.0", default-features = false, features = [
     "logs",
     "log",
 ] }
-pathdiff = "0.2"
-rustix = { version = "0.38", features = ["event", "fs", "param", "pipe"] }
-smithay = { version = "0.5.0", default-features = false, features = [
-    "wayland-protocols",
-    "wayland-server",
-    "renderer_glow",
-    "wayland_frontend",
-] }
+rustix = { version = "0.38", features = ["fs", "mm", "param", "pipe"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies] # Deps used only for setting up cross testing
 typst-as-lib = { version = "0.15", features = ["typst-kit-embed-fonts"] }
 typst-pdf = "0.14"
 pulldown-cmark = { version = "0.12", default-features = false }
 regex = "1"
-
-[dependencies] # Deps used for both target
 anyhow = "1.0.68"
 image = { version = "0.24.5", default-features = false, features = [
     "png",
     "webp",
 ] }
+
+[dependencies] # Deps used for both target
 log = "0.4"
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 reqwest = { version = "0.12.20", default-features = false, features = [
@@ -83,6 +72,3 @@ sha2 = "0.10.6"
 str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }
 tar = "0.4.43"
 xz2 = { version = "0.1.7", features = ["static"] }
-
-[patch.crates-io]
-smithay = { path = "patches/smithay" }

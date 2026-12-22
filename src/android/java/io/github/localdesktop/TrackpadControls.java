@@ -285,7 +285,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
             scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
         }
-        nativeOnMouse(dx, dy, event.getButtonState(), scrollX, scrollY, event.getEventTime());
+        ExternalDisplay.nativeOnPointer(dx, dy, true, event.getButtonState(), scrollX, scrollY);
         return true;
     }
 
@@ -624,12 +624,9 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             return;
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
-            nativeOnKey(event.getAction() == KeyEvent.ACTION_DOWN, event.getKeyCode(), event.getEventTime());
+            nativeOnKey(event.getAction() == KeyEvent.ACTION_DOWN, event.getKeyCode());
         }
     }
 
-    private static native void nativeOnKey(boolean down, int keyCode, long eventTimeMs);
-
-    private static native void nativeOnMouse(
-        float dx, float dy, int buttons, float scrollX, float scrollY, long eventTimeMs);
+    private static native void nativeOnKey(boolean down, int keyCode);
 }

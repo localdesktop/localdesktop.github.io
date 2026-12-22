@@ -204,10 +204,6 @@ impl WebRtcSession {
         }
     }
 
-    pub fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
-
     fn wake(&self) {
         let _ = self.wake_tx.send_to(&[1u8], self.wake_target);
     }

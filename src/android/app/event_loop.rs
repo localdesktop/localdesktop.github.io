@@ -1,8 +1,12 @@
 //! The app's main loop, on top of `android-activity`: hands window, input and [`AppUserEvent`]s to
 //! [`PolarBearApp`], and sleeps in between.
 
-use std::sync::mpsc::{self, Receiver, SendError, Sender};
-use std::time::Instant;
+use std::fs;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use android_activity::{
     input::{Axis, InputEvent, KeyAction, MotionAction, MotionEvent, Pointer, Source, ToolType},
@@ -10,7 +14,8 @@ use android_activity::{
 };
 
 use super::build::PolarBearApp;
-use crate::android::{accessibility::AppUserEvent, backend::wayland::scancode};
+use crate::android::{backend::wayland::scancode, external_display::PointerEvent};
+use crate::core::config::arch_fs_root;
 
 extern "C" {
     fn _exit(status: i32) -> !;
@@ -48,10 +53,7 @@ pub struct Touch {
 /// What happened to the phone's window.
 #[derive(Clone, Copy, Debug)]
 pub enum WindowEvent {
-    Resized {
-        width: i32,
-        height: i32,
-    },
+    Resized,
     Redraw,
     Focused(bool),
     Key {
@@ -63,7 +65,7 @@ pub enum WindowEvent {
         button: u32,
         pressed: bool,
     },
-    /// Wheel notches, positive up and left as Android reports them.
+    /// Wheel notches, positive up and right as Android reports them.
     Wheel {
         x: f64,
         y: f64,
@@ -71,40 +73,70 @@ pub enum WindowEvent {
     Touch(Touch),
 }
 
-/// Sends events to the main loop from any thread, and wakes it up.
-#[derive(Clone)]
-pub struct EventLoopProxy {
-    events: Sender<AppUserEvent>,
-    waker: AndroidAppWaker,
+/// What the rest of the app tells the main loop.
+#[derive(Clone, Copy, Debug)]
+pub enum AppUserEvent {
+    /// The first-run setup is done; swap the setup screen for the desktop.
+    SetupFinished,
+    /// A key from the keyboard service, the Android keyboard or a wireless viewer.
+    Key {
+        scancode: u32,
+        pressed: bool,
+    },
+    /// An external display's surface appeared, changed or went away.
+    ExternalDisplayChanged,
+    ExternalPointer(PointerEvent),
+    /// How much of the phone's screen the Android keyboard now covers, in pixels.
+    KeyboardInset(i32),
+    /// A text field on the desktop took focus.
+    KeyboardRequested,
+    /// The wireless video encoder needs a new frame, even if nothing changed.
+    WirelessRedraw,
 }
 
-impl EventLoopProxy {
-    pub fn send_event(&self, event: AppUserEvent) -> Result<(), SendError<AppUserEvent>> {
-        self.events.send(event)?;
-        self.waker.wake();
-        Ok(())
+static SENDER: OnceLock<(Sender<AppUserEvent>, AndroidAppWaker)> = OnceLock::new();
+
+/// Tell the main loop something, from any thread.
+pub fn send_event(event: AppUserEvent) {
+    if let Some((events, waker)) = SENDER.get() {
+        let _ = events.send(event);
+        waker.wake();
+    }
+}
+
+/// `localdesktop-keyboard-relay` touches this file when the desktop wants the Android keyboard.
+const KEYBOARD_REQUEST: &str = "tmp/localdesktop-keyboard";
+
+fn watch_keyboard_requests() {
+    let modified = || {
+        let metadata = fs::metadata(Path::new(arch_fs_root()).join(KEYBOARD_REQUEST));
+        metadata.and_then(|it| it.modified()).ok()
+    };
+    let mut last = modified();
+    loop {
+        thread::sleep(Duration::from_millis(200));
+        let now = modified();
+        if now.is_some() && now != last {
+            send_event(AppUserEvent::KeyboardRequested);
+        }
+        last = now;
     }
 }
 
 pub struct EventLoop {
     android_app: AndroidApp,
-    proxy: EventLoopProxy,
     user_events: Receiver<AppUserEvent>,
 }
 
 impl EventLoop {
     pub fn new(android_app: AndroidApp) -> Self {
         let (events, user_events) = mpsc::channel();
-        let waker = android_app.create_waker();
+        let _ = SENDER.set((events, android_app.create_waker()));
+        thread::spawn(watch_keyboard_requests);
         Self {
             android_app,
-            proxy: EventLoopProxy { events, waker },
             user_events,
         }
-    }
-
-    pub fn create_proxy(&self) -> EventLoopProxy {
-        self.proxy.clone()
     }
 
     pub fn run(self, app: &mut PolarBearApp) -> ! {
@@ -128,7 +160,7 @@ impl EventLoop {
                     MainEvent::WindowResized { .. } => resized = true,
                     MainEvent::RedrawNeeded { .. } => redraw = true,
                     // The density may have changed, even when the size didn't.
-                    MainEvent::ConfigChanged { .. } => self.notify_size(app),
+                    MainEvent::ConfigChanged { .. } => app.window_event(WindowEvent::Resized),
                     MainEvent::GainedFocus => app.window_event(WindowEvent::Focused(true)),
                     MainEvent::LostFocus => app.window_event(WindowEvent::Focused(false)),
                     // Android's main thread now waits for this one to end, but others still hold
@@ -143,21 +175,12 @@ impl EventLoop {
                 app.user_event(event);
             }
             if running && std::mem::take(&mut resized) {
-                self.notify_size(app);
+                app.window_event(WindowEvent::Resized);
             }
             if running && std::mem::take(&mut redraw) {
                 app.window_event(WindowEvent::Redraw);
             }
             deadline = app.about_to_wait();
-        }
-    }
-
-    fn notify_size(&self, app: &mut PolarBearApp) {
-        if let Some(window) = self.android_app.native_window() {
-            app.window_event(WindowEvent::Resized {
-                width: window.width(),
-                height: window.height(),
-            });
         }
     }
 
@@ -227,8 +250,11 @@ fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
         | MotionAction::Down
         | MotionAction::Up
         | MotionAction::Cancel => {
+            // A pen doesn't always hover before it touches.
+            app.window_event(WindowEvent::PointerMoved(position(pointer)));
             // `action_button()` crashes before Android 13. This is the state after the event, so
-            // it can be empty on release: see `reconcile_pointer_button`.
+            // it can be empty on release: see `WindowEvent::PointerButton` in
+            // `event_handler.rs`.
             let buttons = motion.button_state();
             let button = if buttons.primary() {
                 BTN_LEFT

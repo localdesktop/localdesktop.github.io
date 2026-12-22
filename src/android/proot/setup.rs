@@ -6,16 +6,13 @@ pub use progress::Reporter;
 use super::process::ArchProcess;
 use crate::{
     android::{
-        accessibility::AppUserEvent,
-        app::{build::PolarBearBackend, event_loop::EventLoopProxy},
-        backend::{
-            wayland::{Compositor, TouchMode, WaylandBackend},
-            webview::WebviewBackend,
+        app::{
+            build::PolarBearBackend,
+            event_loop::{send_event, AppUserEvent},
         },
+        backend::{wayland::WaylandBackend, webview::WebviewBackend},
         utils::application_context::get_application_context,
-        utils::ndk::{
-            density_dpi, long_press_timeout_ms, refresh_rate_millihz, scale_factor, touch_slop_px,
-        },
+        utils::ndk::density_dpi,
     },
     core::config::{
         self, arch_fs_root, CommandConfig, ARCH_FS_ARCHIVE, DOCS_HOME_URL, PULSE_GUEST_SERVER,
@@ -23,9 +20,7 @@ use crate::{
 };
 use android_activity::AndroidApp;
 use pacman::{cache_size, Pacman};
-use pathdiff::diff_paths;
 use progress::{megabytes, Meter};
-use smithay::utils::Clock;
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
@@ -87,7 +82,6 @@ const FIXES: &[fn(&AndroidApp)] = &[
     setup_onboard_signal_fix,
     setup_guest_mesa,
     setup_xfce_wayland,
-    fix_xkb_symlink,
 ];
 
 const GUEST_MESA_ASSET: &str = "guest-mesa.tar.xz";
@@ -1301,43 +1295,7 @@ done
 
     let _ = fs::remove_file(home_dir.join(".config/labwc/autostart"));
 }
-fn fix_xkb_symlink(_: &AndroidApp) {
-    let fs_root = Path::new(arch_fs_root());
-    let xkb_path = fs_root.join("usr/share/X11/xkb");
-
-    if let Ok(meta) = fs::symlink_metadata(&xkb_path) {
-        if meta.file_type().is_symlink() {
-            if let Ok(target) = fs::read_link(&xkb_path) {
-                if target.is_absolute() {
-                    log::info!(
-                        "Absolute symlink target detected: {} -> {}. This is a problem because libxkbcommon is loaded in NDK, whose / is not Arch FS root!",
-                        xkb_path.display(),
-                        target.display()
-                    );
-                    // Compute the relative path from /usr/share/X11/xkb to /usr/share/xkeyboard-config-2
-                    // Both are inside the chroot, so strip the fs_root prefix
-                    let xkb_inside = Path::new("/usr/share/X11/xkb");
-                    let target_inside = Path::new("/usr/share/xkeyboard-config-2");
-                    let rel_target = diff_paths(target_inside, xkb_inside.parent().unwrap())
-                        .unwrap_or_else(|| target_inside.to_path_buf());
-                    log::info!(
-                        "Fixing with new relative symlink: {} -> {}",
-                        xkb_path.display(),
-                        rel_target.display()
-                    );
-                    // Remove the old symlink
-                    let _ = fs::remove_file(&xkb_path);
-                    // Create the new relative symlink
-                    if let Err(e) = symlink(&rel_target, &xkb_path) {
-                        log::warn!("Failed to create relative symlink for xkb: {e}");
-                    }
-                }
-            }
-        }
-    }
-}
-
-pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy) -> PolarBearBackend {
+pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
     if !ArchProcess::is_supported(&android_app) {
         log::info!("PRoot support check failed, showing Device Unsupported page");
         return PolarBearBackend::WebView(WebviewBackend::unsupported());
@@ -1348,7 +1306,7 @@ pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy) -> PolarBearBackend
         simulate_linux_sysdata(&android_app);
         if desktop_installed() {
             apply_fixes(&android_app);
-            return PolarBearBackend::Wayland(wayland_backend(android_app));
+            return PolarBearBackend::Wayland(WaylandBackend::new(android_app));
         }
     }
 
@@ -1364,16 +1322,11 @@ pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy) -> PolarBearBackend
         reporter.set_weight(0, 0.0);
     }
     let backend = WebviewBackend::build(reporter.clone());
-    thread::spawn(move || run_setup(android_app, proxy, reporter, steps));
+    thread::spawn(move || run_setup(android_app, reporter, steps));
     PolarBearBackend::WebView(backend)
 }
 
-fn run_setup(
-    android_app: AndroidApp,
-    proxy: EventLoopProxy,
-    reporter: Reporter,
-    steps: Vec<Step>,
-) {
+fn run_setup(android_app: AndroidApp, reporter: Reporter, steps: Vec<Step>) {
     loop {
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
             run_steps(&android_app, &reporter, &steps)
@@ -1390,7 +1343,7 @@ fn run_setup(
                 reporter.finish();
                 reporter.log("All set, starting the desktop");
                 thread::sleep(Duration::from_millis(1200));
-                let _ = proxy.send_event(AppUserEvent::SetupFinished);
+                send_event(AppUserEvent::SetupFinished);
                 return;
             }
             Err(error) => {
@@ -1422,31 +1375,5 @@ fn run_steps(android_app: &AndroidApp, r: &Reporter, steps: &[Step]) -> Result<(
 fn apply_fixes(android_app: &AndroidApp) {
     for fix in FIXES {
         fix(android_app);
-    }
-}
-
-pub fn wayland_backend(android_app: AndroidApp) -> WaylandBackend {
-    WaylandBackend {
-        compositor: Compositor::build().expect("Failed to build compositor"),
-        graphic_renderer: None,
-        clock: Clock::new(),
-        guest_scale_factor: scale_factor(&android_app),
-        refresh_millihz: refresh_rate_millihz(&android_app),
-        touch_points: std::collections::HashMap::new(),
-        scroll_centroid: None,
-        touch_mode: TouchMode::Undecided,
-        touch_down_position: None,
-        touch_down_time: None,
-        touch_slop_px: touch_slop_px(&android_app),
-        long_press_timeout_ms: long_press_timeout_ms(&android_app),
-        pointer_pressed: false,
-        watcher: None,
-        frame_clock: None,
-        rendered_since_vsync: false,
-        touch_fingers: 0,
-        cursor_position: (0.0, 0.0).into(),
-        external_buttons: 0,
-        keyboard_inset: 0,
-        android_app,
     }
 }

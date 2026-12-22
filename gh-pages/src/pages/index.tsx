@@ -29,7 +29,7 @@ const FEATURES = [
     title: "Native Wayland compositor",
     icon: "window" as PixelIconName,
     color: "yellow",
-    body: "The desktop is drawn by a Wayland compositor written in Rust with Smithay and running inside the Android activity. Windows reach the screen without a network protocol in between, which keeps input latency low.",
+    body: "The desktop is drawn by a Wayland compositor written in Rust and running inside the Android activity. Windows reach the screen without a network protocol in between, which keeps input latency low.",
   },
   {
     title: "GPU acceleration",
@@ -47,7 +47,7 @@ const FEATURES = [
     title: "Sound, keyboards and mice",
     icon: "keyboard" as PixelIconName,
     color: "cyan",
-    body: "PipeWire plays audio through Android's AAudio, physical keyboards and mice work with the usual shortcuts, and the Android keyboard can type straight into Linux apps.",
+    body: "Linux audio plays through Android, physical keyboards and mice work with the usual shortcuts, and the Android keyboard can type straight into Linux apps.",
   },
 ];
 
@@ -75,7 +75,7 @@ const STEPS = [
   },
   {
     title: "Input and audio bridged in",
-    body: "Touch, mouse and keyboard events are translated into Wayland input, and a small PipeWire sink sends Linux audio to AAudio, so the desktop behaves like an ordinary Android app.",
+    body: "Touch, mouse and keyboard events are translated into Wayland input, and Linux audio is piped to Android, so the desktop behaves like an ordinary Android app.",
   },
 ];
 

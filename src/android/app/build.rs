@@ -1,19 +1,13 @@
 use android_activity::AndroidApp;
 
 use crate::android::{
-    app::event_loop::EventLoopProxy,
     backend::{wayland::WaylandBackend, webview::WebviewBackend},
     proot::setup::setup,
 };
 
 pub struct PolarBearApp {
-    pub frontend: PolarBearFrontend,
-    pub backend: PolarBearBackend,
-}
-
-pub struct PolarBearFrontend {
     pub android_app: AndroidApp,
-    pub proxy: EventLoopProxy,
+    pub backend: PolarBearBackend,
 }
 
 pub enum PolarBearBackend {
@@ -26,10 +20,10 @@ pub enum PolarBearBackend {
 }
 
 impl PolarBearApp {
-    pub fn build(android_app: AndroidApp, proxy: EventLoopProxy) -> Self {
+    pub fn build(android_app: AndroidApp) -> Self {
         Self {
-            backend: setup(android_app.clone(), proxy.clone()),
-            frontend: PolarBearFrontend { android_app, proxy },
+            backend: setup(android_app.clone()),
+            android_app,
         }
     }
 }

@@ -70,14 +70,11 @@ impl Toolchain {
     }
 
     /// Builds the app's cdylib and returns its path.
-    pub fn build_app(&self, project: &Project, abi: Abi, release: bool, features: Option<&str>) -> Result<PathBuf> {
+    pub fn build_app(&self, project: &Project, abi: Abi, release: bool) -> Result<PathBuf> {
         let mut cmd = self.cargo(abi, &project.root.join("Cargo.toml"));
         cmd.arg("--lib");
         if release {
             cmd.arg("--release");
-        }
-        if let Some(f) = features {
-            cmd.args(["--features", f]);
         }
         let artifacts = run(cmd)?;
         artifacts

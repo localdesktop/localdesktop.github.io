@@ -1,58 +1,28 @@
-use crate::android::{accessibility::AppUserEvent, app::event_loop::EventLoopProxy};
-use libloading::Library;
-use std::ffi::c_void;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::{
+    ffi::{c_long, c_void},
+    ptr::null_mut,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
-type FrameCallback = unsafe extern "C" fn(frame_time_nanos: i64, data: *mut c_void);
-type GetInstance = unsafe extern "C" fn() -> *mut c_void;
-type PostFrameCallback = unsafe extern "C" fn(*mut c_void, FrameCallback, *mut c_void);
+use ndk_sys::{
+    AChoreographer_getInstance, AChoreographer_postFrameCallback, ALooper_forThread, ALooper_wake,
+};
 
-static PROXY: OnceLock<EventLoopProxy> = OnceLock::new();
+static REFRESHED: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "C" fn on_frame(_frame_time_nanos: i64, _data: *mut c_void) {
-    if let Some(proxy) = PROXY.get() {
-        let _ = proxy.send_event(AppUserEvent::Vsync);
-    }
+unsafe extern "C" fn on_frame(_frame_time_nanos: c_long, _data: *mut c_void) {
+    REFRESHED.store(true, Ordering::Relaxed);
+    // Android doesn't return to our loop for a callback alone.
+    ALooper_wake(ALooper_forThread());
 }
 
-struct Choreographer {
-    _lib: Library,
-    instance: *mut c_void,
-    post: PostFrameCallback,
-}
-
-impl Choreographer {
-    /// `AChoreographer` is API 24+, and must be created on the thread whose looper delivers it.
-    fn load() -> Option<Self> {
-        let lib = unsafe { Library::new("libandroid.so") }.ok()?;
-        let get_instance =
-            *unsafe { lib.get::<GetInstance>(b"AChoreographer_getInstance\0") }.ok()?;
-        let post = unsafe { lib.get::<PostFrameCallback>(b"AChoreographer_postFrameCallback64\0") }
-            .or_else(|_| unsafe {
-                lib.get::<PostFrameCallback>(b"AChoreographer_postFrameCallback\0")
-            })
-            .map(|symbol| *symbol)
-            .ok()?;
-        let instance = unsafe { get_instance() };
-        if instance.is_null() {
-            return None;
-        }
-        Some(Self {
-            _lib: lib,
-            instance,
-            post,
-        })
-    }
-}
-
-/// Paces the compositor to the display: one `AppUserEvent::Vsync` per requested refresh, so it
-/// renders and releases frame callbacks at most once per frame and sleeps when nothing changes.
+/// Paces the compositor to the display: one tick per requested refresh, so it draws and releases
+/// frame callbacks at most once per frame and sleeps when nothing changes.
+#[derive(Default)]
 pub struct FrameClock {
-    choreographer: Option<Choreographer>,
     requested_at: Option<Instant>,
-    /// Fallback when `AChoreographer` is unavailable: tick on a timer at the refresh rate.
-    period: Duration,
+    /// When to tick without the phone's screen.
     deadline: Option<Instant>,
 }
 
@@ -60,57 +30,39 @@ pub struct FrameClock {
 const LOST_CALLBACK_AFTER: Duration = Duration::from_millis(250);
 
 impl FrameClock {
-    pub fn new(proxy: EventLoopProxy, refresh_millihz: i32) -> Self {
-        let _ = PROXY.set(proxy);
-        let choreographer = Choreographer::load();
-        if choreographer.is_none() {
-            log::warn!("AChoreographer unavailable, pacing frames with a timer");
-        }
-        Self {
-            choreographer,
-            requested_at: None,
-            period: Duration::from_secs_f64(1000.0 / refresh_millihz.max(1000) as f64),
-            deadline: None,
-        }
-    }
-
-    /// Update the fallback timer period when switching display refresh rates.
-    pub fn set_refresh_millihz(&mut self, refresh_millihz: i32) {
-        self.period = Duration::from_secs_f64(1000.0 / refresh_millihz.max(1000) as f64);
-    }
-
-    /// Ask for one `AppUserEvent::Vsync` at the next display refresh.
-    ///
-    /// When `prefer_timer` is true (e.g., streaming wirelessly while the Android activity is in the
-    /// background, where `AChoreographer` may pause), pace directly with the refresh timer instead.
-    pub fn request(&mut self, prefer_timer: bool) {
+    /// Ask for a tick at the phone's next refresh. Call it on the main thread, whose looper
+    /// delivers it.
+    pub fn request(&mut self) {
         let now = Instant::now();
-        if self
-            .requested_at
-            .is_some_and(|at| now.duration_since(at) < LOST_CALLBACK_AFTER)
-        {
-            return;
-        }
-        self.requested_at = Some(now);
-        if prefer_timer {
-            self.deadline = Some(now + self.period);
-            return;
-        }
-        match &self.choreographer {
-            Some(choreographer) => unsafe {
-                (choreographer.post)(choreographer.instance, on_frame, std::ptr::null_mut());
-            },
-            None => self.deadline = Some(now + self.period),
+        let waiting = |at| now.duration_since(at) < LOST_CALLBACK_AFTER;
+        if !self.requested_at.is_some_and(waiting) {
+            self.requested_at = Some(now);
+            unsafe {
+                AChoreographer_postFrameCallback(
+                    AChoreographer_getInstance(),
+                    Some(on_frame),
+                    null_mut(),
+                )
+            };
         }
     }
 
-    /// Called when the `AppUserEvent::Vsync` arrives.
-    pub fn ticked(&mut self) {
-        self.requested_at = None;
-        self.deadline = None;
+    /// Ask for a tick after `period` instead: Android may stop the refreshes of an app that is in
+    /// the background.
+    pub fn request_after(&mut self, period: Duration) {
+        self.deadline.get_or_insert_with(|| Instant::now() + period);
     }
 
-    /// When the timer fallback should fire, if it is in use.
+    /// Whether the display refreshed since the last call.
+    pub fn tick(&mut self) -> bool {
+        let timer = self.deadline.is_some_and(|at| at <= Instant::now());
+        let tick = REFRESHED.swap(false, Ordering::Relaxed) || timer;
+        if tick {
+            *self = Self::default();
+        }
+        tick
+    }
+
     pub fn deadline(&self) -> Option<Instant> {
         self.deadline
     }

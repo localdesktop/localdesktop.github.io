@@ -1,6 +1,6 @@
 use crate::android::app::event_loop::{Position, Touch, TouchPhase};
 use crate::android::backend::wayland::{TouchMode, WaylandBackend};
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 /// What touches mean on the desktop.
 #[derive(Debug)]
@@ -60,12 +60,11 @@ fn on_screen(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
             }
 
             backend.touch_mode = TouchMode::Undecided;
-            backend.touch_down_position = Some(position);
-            backend.touch_down_time = Some(backend.now_ms());
+            backend.touch_down = Some((position, Instant::now()));
             Some(Gesture::Down(position))
         }
         TouchPhase::Moved => {
-            backend.touch_points.insert(id, position);
+            *backend.touch_points.get_mut(&id)? = position;
 
             if backend.touch_mode == TouchMode::Undecided && travelled_past_slop(backend, position)
             {
@@ -88,7 +87,8 @@ fn on_screen(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
             }
         }
         TouchPhase::Ended | TouchPhase::Cancelled => {
-            backend.touch_points.remove(&id);
+            // Unknown after the touch state was reset under a finger.
+            backend.touch_points.remove(&id)?;
             if !backend.touch_points.is_empty() {
                 // Don't lift the button while other fingers are still down; re-anchor the
                 // centroid so the remaining fingers don't jump the scroll.
@@ -129,8 +129,7 @@ fn on_trackpad(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
             backend.scroll_centroid = Some(centroid(&backend.touch_points));
             if backend.touch_points.len() == 1 {
                 backend.touch_mode = TouchMode::Undecided;
-                backend.touch_down_position = Some(position);
-                backend.touch_down_time = Some(backend.now_ms());
+                backend.touch_down = Some((position, Instant::now()));
             } else if backend.touch_mode == TouchMode::LongPress {
                 // Could still be a two-finger tap, until the fingers move together.
                 backend.touch_mode = TouchMode::Undecided;
@@ -138,7 +137,7 @@ fn on_trackpad(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
             None
         }
         TouchPhase::Moved => {
-            let last = backend.touch_points.insert(id, position);
+            let last = std::mem::replace(backend.touch_points.get_mut(&id)?, position);
 
             if backend.touch_points.len() >= 2 {
                 if backend.touch_mode != TouchMode::Scroll {
@@ -160,8 +159,8 @@ fn on_trackpad(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
                 TouchMode::Scroll => return scroll(backend),
                 _ => {}
             }
-            match (backend.touch_mode, last) {
-                (TouchMode::Move | TouchMode::Drag, Some(last)) => Some(Gesture::TrackpadMotion {
+            match backend.touch_mode {
+                TouchMode::Move | TouchMode::Drag => Some(Gesture::TrackpadMotion {
                     dx: position.x - last.x,
                     dy: position.y - last.y,
                 }),
@@ -169,7 +168,8 @@ fn on_trackpad(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
             }
         }
         TouchPhase::Ended | TouchPhase::Cancelled => {
-            backend.touch_points.remove(&id);
+            // Unknown after the touch state was reset under a finger.
+            backend.touch_points.remove(&id)?;
             if !backend.touch_points.is_empty() {
                 backend.scroll_centroid = Some(centroid(&backend.touch_points));
                 return None;
@@ -189,8 +189,8 @@ fn on_trackpad(touch: Touch, backend: &mut WaylandBackend) -> Option<Gesture> {
 /// Whether the finger has moved far enough from where it landed to stop being a tap.
 fn travelled_past_slop(backend: &WaylandBackend, position: Position) -> bool {
     backend
-        .touch_down_position
-        .is_some_and(|start| past_slop(backend, start, position))
+        .touch_down
+        .is_some_and(|(start, _)| past_slop(backend, start, position))
 }
 
 fn past_slop(backend: &WaylandBackend, from: Position, to: Position) -> bool {

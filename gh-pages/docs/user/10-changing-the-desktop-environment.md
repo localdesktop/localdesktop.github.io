@@ -82,7 +82,7 @@ Start with the exports, then load the GPU drivers if they are there, then start 
 
 For a legacy **X11 session through Xwayland**, start Xwayland first, wait for its socket, and point the desktop at `DISPLAY=:1`:
 
-`Xwayland -hidpi :1 2>&1 & while [ ! -e /tmp/.X11-unix/X1 ]; do sleep 0.1; done; XDG_SESSION_TYPE=x11 DISPLAY=:1 dbus-launch startxfce4 2>&1`
+`XDG_RUNTIME_DIR=/tmp Xwayland -hidpi :1 2>&1 & while [ ! -e /tmp/.X11-unix/X1 ]; do sleep 0.1; done; XDG_SESSION_TYPE=x11 DISPLAY=:1 dbus-launch startxfce4 2>&1`
 :::
 
 ## Config templates
