@@ -46,6 +46,8 @@ pub struct Tracee {
     /// The next SIGSYS this tracee gets is one the tracer caused (a skipped syscall on a kernel
     /// whose seccomp policy traps syscall -1): swallow it.
     pub ignore_next_sigsys: bool,
+    /// Just created, with SIGSYS still blocked: see `Supervisor::on_start_syscall`.
+    pub starting: bool,
     /// The rootfs and binds after a `chroot` into a guest directory (inherited by children).
     pub root: Option<Rc<Config>>,
     /// Per-thread extension state (fake ids, attached SysV shm segments...).

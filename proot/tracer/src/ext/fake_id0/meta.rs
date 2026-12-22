@@ -34,8 +34,8 @@ impl MetaPath {
     /// `None` when the result would not fit in `PATH_MAX` or its name in `NAME_MAX`.
     pub fn of(path: &Path) -> Option<MetaPath> {
         let mut p = path.as_os_str().as_bytes();
-        // "dir/" names "dir": its meta file goes next to it, not inside it.
-        while p.len() > 1 && p.ends_with(b"/") {
+        // "dir/" and "dir/." name "dir": its meta file goes next to it, not inside it.
+        while p.len() > 1 && (p.ends_with(b"/") || p.ends_with(b"/.")) {
             p = &p[..p.len() - 1];
         }
         let dir = dir_of(p);

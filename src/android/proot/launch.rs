@@ -26,22 +26,21 @@ pub fn launch() {
     thread::spawn(move || {
         let _guard = LaunchRunningGuard;
 
-        // Clean up potential leftover files for display :1
-        ArchProcess {
-            command: "rm -f /tmp/.X1-lock".into(),
-            user: None,
-            log: None,
-        }
-        .run();
-        ArchProcess {
-            command: "rm -f /tmp/.X11-unix/X1".into(),
-            user: None,
-            log: None,
-        }
-        .run();
-
         let local_config = get_application_context().local_config;
         let username = local_config.user.username;
+
+        // Clean up what the last session left: the files of display :1, and those of another user,
+        // which this one can't overwrite. The excluded ones are the app's own.
+        ArchProcess {
+            command: format!(
+                "rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+                find /tmp -mindepth 1 -maxdepth 1 ! -user '{username}' ! -name 'wayland-0*' \\
+                    ! -name localdesktop-output ! -name pulse ! -name 'pipewire-0*' -exec rm -rf {{}} +"
+            ),
+            user: None,
+            log: None,
+        }
+        .run();
 
         ArchProcess {
             command: local_config.command.launch,

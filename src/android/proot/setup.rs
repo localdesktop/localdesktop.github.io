@@ -1202,17 +1202,7 @@ OnlyShowIn=XFCE;
             r#"#!/bin/sh
 # Keep labwc's wlroots output aligned with the Android host window.
 state_file="/tmp/localdesktop-output"
-lock_file="/tmp/localdesktop-wlroots-output.pid"
 fallback_scale="{ui_scale}"
-
-if [ -r "$lock_file" ]; then
-    old_pid=$(cat "$lock_file" 2>/dev/null)
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        exit 0
-    fi
-fi
-echo "$$" > "$lock_file"
-trap 'rm -f "$lock_file"' EXIT INT TERM
 
 first_output() {{
     wlr-randr 2>/dev/null | awk 'NF > 0 && $1 !~ /^Modes:/ && $1 !~ /^Current:/ && $1 !~ /^Position:/ && $1 !~ /^Transform:/ && $1 !~ /^Scale:/ {{ print $1; exit }}'
@@ -1309,16 +1299,8 @@ done
         &fs_root.join("usr/local/bin/localdesktop-clipboard"),
         r#"#!/bin/sh
 dir=/tmp/localdesktop-clipboard
-lock_file=/tmp/localdesktop-clipboard.pid
 
 command -v wl-copy >/dev/null 2>&1 && command -v wl-paste >/dev/null 2>&1 || exit 0
-if [ -r "$lock_file" ]; then
-    old_pid=$(cat "$lock_file" 2>/dev/null)
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        exit 0
-    fi
-fi
-echo "$$" > "$lock_file"
 
 # Always a new FIFO: the app sees it appear, and sends what was copied on Android meanwhile.
 mkdir -p "$dir"

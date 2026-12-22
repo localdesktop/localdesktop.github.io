@@ -90,24 +90,25 @@ fn emit_pointer_motion(
     let state = &mut compositor.state;
     if let Some(focus) = pointer_focus(state) {
         let serial = SERIAL_COUNTER.next_serial();
-        let delta = Point::from((x, y)) - pointer.current_location();
-        pointer.motion(
-            state,
-            Some(focus.clone()),
-            &pointer::MotionEvent {
-                location: (x, y).into(),
-                serial,
-                time,
-            },
-        );
-        // In the same frame, so Xwayland moves its relative pointer device (see `State`).
+        // For Xwayland (see `State`). labwc moves the cursor by this too, in its own scaled
+        // pixels, so the position comes last or the cursor would overshoot.
+        let delta = (Point::from((x, y)) - pointer.current_location()).downscale(state.scale);
         pointer.relative_motion(
             state,
-            Some(focus),
+            Some(focus.clone()),
             &pointer::RelativeMotionEvent {
                 delta,
                 delta_unaccel: delta,
                 utime: time as u64 * 1000,
+            },
+        );
+        pointer.motion(
+            state,
+            Some(focus),
+            &pointer::MotionEvent {
+                location: (x, y).into(),
+                serial,
+                time,
             },
         );
         pointer.frame(state);
@@ -496,6 +497,7 @@ fn resize_desktop(backend: &mut WaylandBackend, window: Size<i32, Physical>) {
     }
 
     let guest_scale = backend.guest_scale_factor.round().max(1.0) as i32;
+    backend.compositor.state.scale = guest_scale as f64;
     let touch_keyboard = !get_application_context().local_config.android_keyboard;
     write_guest_output_state(size.w, size.h, guest_scale, touch_keyboard);
 

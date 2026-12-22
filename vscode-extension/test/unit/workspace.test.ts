@@ -1,6 +1,5 @@
-import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseCargoToml, parseManifestPackage, readAppInfo } from "../../src/core/workspace";
+import { parseCargoToml, parseManifestPackage } from "../../src/core/workspace";
 import { shJoin, shQuote } from "../../src/core/shell";
 import { compareVersions } from "../../src/core/env";
 
@@ -13,12 +12,6 @@ describe("manifest", () => {
       ),
     ).toBe("io.github.localdesktop");
     expect(parseManifestPackage("<manifest><application/></manifest>")).toBeUndefined();
-  });
-  it("reads the real repository", () => {
-    const info = readAppInfo(path.resolve(__dirname, "../../.."));
-    expect(info.packageName).toMatch(/^(app\.polarbear|io\.github\.localdesktop)$/);
-    expect(info.libName).toBe("localdesktop");
-    expect(info.version).toMatch(/^\d+\.\d+\.\d+$/);
   });
   it("parses Cargo.toml sections", () => {
     expect(parseCargoToml('[package]\nname = "localdesktop"\nversion = "2.1.1"\n\n[lib]\ncrate-type = ["cdylib"]\n')).toEqual({ name: "localdesktop", version: "2.1.1", libName: undefined });

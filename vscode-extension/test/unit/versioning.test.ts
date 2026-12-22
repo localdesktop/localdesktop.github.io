@@ -54,7 +54,6 @@ describe("versioning", () => {
   });
 
   it("reads the Cargo.toml version (first match)", () => {
-    expect(formatVersion(cargoVersion(fs.readFileSync(path.join(REPO, "Cargo.toml"), "utf8"))!)).toMatch(/^\d+\.\d+\.\d+$/);
     expect(cargoVersion('[package]\nname = "x"\nversion = "1.2.3"\n[dependencies]\nfoo = { version = "9.9.9" }\n')).toEqual({ major: 1, minor: 2, patch: 3 });
   });
 

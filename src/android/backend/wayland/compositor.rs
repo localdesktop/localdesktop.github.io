@@ -65,6 +65,8 @@ pub struct State {
     /// pointer switch devices around every scroll and GTK drops the scroll.
     pub relative_pointer_state: RelativePointerManagerState,
     pub size: Size<i32, Logical>,
+    /// How much labwc scales the desktop up.
+    pub scale: f64,
     /// A client attached a new buffer since the last render.
     pub render_pending: bool,
     /// A client committed since frame callbacks were last released.
@@ -242,6 +244,7 @@ impl Compositor {
             seat_state,
             relative_pointer_state: RelativePointerManagerState::new::<State>(&dh),
             size: (1920, 1080).into(),
+            scale: 1.0,
             render_pending: false,
             frame_pending: false,
             cursor_image: CursorImageStatus::default_named(),

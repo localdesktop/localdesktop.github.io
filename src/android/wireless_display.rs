@@ -92,9 +92,14 @@ fn watch_dialog_requests(proxy: EventLoopProxy<AppUserEvent>) {
     });
 }
 
+/// Doesn't keep the bridge locked: the server calls back into it, also from its own threads.
+fn server() -> Option<Arc<WirelessServer>> {
+    bridge().lock().unwrap().server.clone()
+}
+
 /// True while the wireless display HTTP/WebRTC server is running.
 pub fn is_running() -> bool {
-    bridge().lock().unwrap().server.is_some()
+    server().is_some()
 }
 
 /// Called from `PolarBearApp::resumed` once the compositor is active.
@@ -109,7 +114,7 @@ pub fn on_resumed(android_app: AndroidApp) {
     if cfg.enabled && !is_running() {
         start_server(cfg.port, cfg.audio);
     } else if is_running() {
-        if let Some(server) = bridge().lock().unwrap().server.clone() {
+        if let Some(server) = server() {
             let status = server.status();
             push_status_to_java(&android_app, status);
         }
@@ -589,7 +594,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeRegener
     _env: JNIEnv,
     _class: JClass,
 ) {
-    if let Some(server) = bridge().lock().unwrap().server.clone() {
+    if let Some(server) = server() {
         server.regenerate_pin();
     }
 }
@@ -599,7 +604,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeDisconn
     _env: JNIEnv,
     _class: JClass,
 ) {
-    if let Some(server) = bridge().lock().unwrap().server.clone() {
+    if let Some(server) = server() {
         server.disconnect_client();
     }
 }
@@ -656,7 +661,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeSurface
         b.height = height.max(1) as u32;
     }
     external_display::set_wireless_surface(ext_surface);
-    if let Some(server) = bridge().lock().unwrap().server.clone() {
+    if let Some(server) = server() {
         server.notify_actual_resolution(width.max(1) as u32, height.max(1) as u32);
     }
 }
@@ -681,7 +686,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeOnEncod
     let Ok(bytes) = env.convert_byte_array(data) else {
         return;
     };
-    if let Some(server) = bridge().lock().unwrap().server.clone() {
+    if let Some(server) = server() {
         server.push_video_frame(bytes, pts_us.max(0) as u64, keyframe == JNI_TRUE);
     }
 }
@@ -696,7 +701,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessAudioEncoder_nativeOn
     let Ok(bytes) = env.convert_byte_array(data) else {
         return;
     };
-    if let Some(server) = bridge().lock().unwrap().server.clone() {
+    if let Some(server) = server() {
         server.push_audio_packet(bytes, pts_us.max(0) as u64);
     }
 }

@@ -24,6 +24,7 @@ pub mod pt {
     pub const SETREGSET: u32 = 0x4205;
     pub const SEIZE: u32 = 0x4206;
     pub const LISTEN: u32 = 0x4208;
+    pub const GETSIGMASK: u32 = 0x420a;
 
     pub const O_TRACESYSGOOD: u32 = 0x1;
     pub const O_TRACEFORK: u32 = 0x2;
@@ -92,6 +93,19 @@ pub fn get_siginfo(pid: i32) -> Result<libc::siginfo_t> {
     ptrace(pt::GETSIGINFO, pid, 0, info.as_mut_ptr() as usize)?;
     // SAFETY: zero-initialised and filled by the kernel.
     Ok(unsafe { info.assume_init() })
+}
+
+/// Whether a stopped tracee blocks `sig` (`PTRACE_GETSIGMASK`).
+pub fn blocks_signal(pid: i32, sig: i32) -> bool {
+    let mut mask = 0u64;
+    ptrace(
+        pt::GETSIGMASK,
+        pid,
+        size_of::<u64>(),
+        &mut mask as *mut _ as usize,
+    )
+    .is_ok()
+        && mask & (1 << (sig - 1)) != 0
 }
 
 /// The syscall number of a `SYS_SECCOMP` SIGSYS (`si_syscall`, not exposed by the `libc` crate).

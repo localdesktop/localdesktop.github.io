@@ -67,6 +67,7 @@ pub fn run(mut cfg: Config) -> i32 {
     let mut sup = Supervisor {
         orphans: HashSet::new(),
         first_stop_pending: true,
+        missing: HashSet::new(),
     };
     let code = sup.event_loop(&mut ctx);
     ext::sysvipc::sweep(&ctx.cfg.tmp_dir, true);
@@ -319,10 +320,12 @@ struct Supervisor {
     orphans: HashSet<i32>,
     /// The first guest process's own `SIGSTOP` (see [`child`]) is still to come.
     first_stop_pending: bool,
+    /// Syscalls Android's policy trapped so far that PRoot answers with `ENOSYS`.
+    missing: HashSet<i64>,
 }
 
 fn resume_request(ctx: &Ctx, t: &Tracee) -> u32 {
-    if !ctx.kernel.seccomp || t.sys.is_some() {
+    if !ctx.kernel.seccomp || t.sys.is_some() || t.starting {
         pt::SYSCALL
     } else {
         pt::CONT
@@ -500,6 +503,9 @@ impl Supervisor {
                 }
                 return Resume::Run(0);
             }
+            if t.starting && self.on_start_syscall(t) {
+                return Resume::Run(0);
+            }
             if ctx.kernel.seccomp {
                 // The enter stop that follows a seccomp stop on kernels before 4.8: already
                 // handled.
@@ -516,6 +522,27 @@ impl Supervisor {
         syscall::exit(ctx, t);
         write_back(t, &before, false);
         Resume::Run(0)
+    }
+
+    /// A new thread, or the child of a fork, starts with every signal blocked. The kernel resets
+    /// the handler of a signal it has to force on a thread that blocks it, so one syscall trapped
+    /// by Android there would cost the whole process its SIGSYS handler, and Chromium's sandbox
+    /// dies without it. Answers such a syscall before Android's policy sees it.
+    fn on_start_syscall(&mut self, t: &mut Tracee) -> bool {
+        let nr = t.regs.nr();
+        if matches!(nr, nr::RT_SIGPROCMASK | nr::RT_SIGACTION | nr::EXECVE) {
+            t.starting = false;
+        }
+        // Skipping it with -1 would be trapped as well, so run something harmless instead.
+        if !self.missing.contains(&nr) || sys::set_syscall_nr(t.pid, nr::GETPID).is_err() {
+            return false;
+        }
+        let mut sc = syscall::Syscall::from_regs(&t.regs);
+        sc.new_nr = nr::GETPID;
+        sc.result = Some(Errno::ENOSYS.ret());
+        t.sys = Some(sc);
+        t.expect = Expect::SyscallExit;
+        true
     }
 
     fn on_sigsys(&mut self, ctx: &mut Ctx, t: &mut Tracee) -> Resume {
@@ -544,6 +571,9 @@ impl Supervisor {
         let suppress =
             std::mem::take(&mut t.ignore_next_sigsys) || ext::android::on_sigsys(ctx, t, nr);
         write_back(t, &before, false);
+        if suppress && t.sys.is_none() && t.regs.ret() == Errno::ENOSYS.ret() {
+            self.missing.insert(nr);
+        }
         Resume::Run(if suppress { 0 } else { libc::SIGSYS })
     }
 
@@ -553,7 +583,10 @@ impl Supervisor {
         };
         let pid = pid as i32;
         let flags = clone_flags(parent, event);
-        let child = Tracee::child_of(parent, pid, flags);
+        let mut child = Tracee::child_of(parent, pid, flags);
+        child.starting = ctx.kernel.host_seccomp
+            && !ctx.kernel.seccomp_before_ptrace_enter
+            && sys::blocks_signal(parent.pid, libc::SIGSYS);
         log!(2, "[{}] new child {pid} (flags {flags:#x})", parent.pid);
         if self.orphans.remove(&pid) {
             resume(ctx, &child, Resume::Run(0));

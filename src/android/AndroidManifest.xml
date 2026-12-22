@@ -38,7 +38,7 @@
         <!-- The desktop. -->
         <activity
             android:name="android.app.NativeActivity"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation|touchscreen|colorMode|fontWeightAdjustment|grammaticalGender|assetsPaths"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:hardwareAccelerated="true"
