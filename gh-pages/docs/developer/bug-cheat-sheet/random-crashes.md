@@ -21,7 +21,7 @@ node vscode-extension/bin/localdesktop.cjs crash_report
 
 - **Killed by Android**: you'll see `ActivityManager` lines like `Killing <pid>:io.github.localdesktop ... excessive cpu` or `phantom process`, and `crash_report` finds nothing. Or the system ran out of memory (`lowmemorykiller`, `lmkd`).
 - **Crashed**: `crash_report` shows a native crash (tombstone) with a stack trace, a Java exception, or a Rust panic (`panicked at` in `RustStdoutStderr`).
-- **Only the sound stopped**: one of the PipeWire child processes exited. The logcat has a `[PipeWireAAudio]` line that says which one, and why.
+- **Only the sound stopped**: PulseAudio exited, or the app could not play. Look for `[pulseaudio]` and `Speaker` in the logcat. Restart the app to get the sound back.
 
 ## Solution
 

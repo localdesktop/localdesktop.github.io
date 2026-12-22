@@ -61,10 +61,7 @@ pub const MAX_PANEL_LOG_ENTRIES: usize = 100;
 
 pub const SENTRY_DSN: &str = "https://d8af27f864ade027ff81ecadea91b02e@o4509548388417536.ingest.de.sentry.io/4509548392480848";
 
-/// PipeWire runtime path as seen from inside the proot guest.
-pub const PIPEWIRE_GUEST_RUNTIME_DIR: &str = "/tmp";
-
-/// PipeWire-Pulse socket as seen from inside the proot guest.
+/// PulseAudio socket as seen from inside the proot guest.
 pub const PULSE_GUEST_SERVER: &str = "unix:/tmp/pulse/native";
 
 /// Default TCP port for the Wireless Display local HTTP/signaling server.
@@ -75,7 +72,7 @@ pub const DEFAULT_WIRELESS_PORT: u16 = 8080;
 pub struct WirelessDisplayConfig {
     /// Start the wireless display server automatically when Local Desktop opens.
     pub enabled: bool,
-    /// Forward PipeWire desktop audio to the browser over WebRTC Opus.
+    /// Forward desktop audio to the browser over WebRTC Opus.
     pub audio: bool,
     /// TCP port for the local pairing & WebRTC signaling server.
     pub port: u16,
@@ -133,17 +130,17 @@ pub struct CommandConfig {
 }
 
 fn default_check() -> String {
-    "pacman -Q noto-fonts && pacman -Q xfce4-session && pacman -Q xfce4-panel && pacman -Q xfce4-settings && pacman -Q xfce4-terminal && pacman -Q thunar && pacman -Q xfdesktop && pacman -Q xfconf && pacman -Q labwc && pacman -Q wlr-randr && pacman -Q xorg-xwayland && pacman -Q xdg-desktop-portal && pacman -Q xdg-desktop-portal-gtk && pacman -Q squeekboard && pacman -Q firefox && pacman -Q evince && pacman -Q pipewire && pacman -Q pipewire-audio && pacman -Q pipewire-alsa && pacman -Q wl-clipboard"
+    "pacman -Q noto-fonts xfce4-session xfce4-panel xfce4-settings xfce4-terminal thunar xfdesktop xfconf labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince wl-clipboard"
         .to_string()
 }
 
 fn default_install() -> String {
-    "stdbuf -oL pacman -Syu --needed --noconfirm --noprogressbar noto-fonts xfce4 labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince pipewire pipewire-audio pipewire-alsa wl-clipboard"
+    "stdbuf -oL pacman -Syu --needed --noconfirm --noprogressbar noto-fonts xfce4 labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince wl-clipboard"
         .to_string()
 }
-/// Direct the desktop session to the compositor and the host PipeWire socket.
+/// Direct the desktop session to the compositor and the sound server.
 fn default_launch() -> String {
-    format!("export PIPEWIRE_RUNTIME_DIR={PIPEWIRE_GUEST_RUNTIME_DIR} PULSE_SERVER={PULSE_GUEST_SERVER}; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1")
+    format!("export PULSE_SERVER={PULSE_GUEST_SERVER}; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1")
         .to_string()
 }
 

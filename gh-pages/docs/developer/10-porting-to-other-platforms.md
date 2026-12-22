@@ -16,8 +16,6 @@ Local Desktop's own code is Rust and Java, so it builds for any target Rust supp
 | What | Where | How it's built |
 |---|---|---|
 | libxkbcommon | `assets/libs/arm64-v8a/libxkbcommon.so` | `patches/build-libxkbcommon/` (Docker) |
-| PipeWire, WirePlumber and their modules | `assets/libs/arm64-v8a/` (see `PIPEWIRE_ASSETS_MANIFEST.txt`) | Taken from Termux packages |
-| The PipeWire AAudio sink | `assets/libs/arm64-v8a/` | `scripts/build-pipewire-aaudio-sink.sh` |
 | The guest's GPU drivers | `assets/guest-mesa.tar.xz` | `patches/build-mesa/` (Docker, `--platform linux/arm64`) |
 | The dynamic loader for the guest | `assets/ld-linux-aarch64.so.1` | From Arch Linux ARM |
 

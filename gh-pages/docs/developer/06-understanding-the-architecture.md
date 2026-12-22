@@ -1,6 +1,6 @@
 ---
 title: Understanding the architecture
-description: How Local Desktop runs Arch Linux on Android without root, with PRoot, a Wayland compositor written in Rust, GPU drivers for Adreno, and PipeWire for sound.
+description: How Local Desktop runs Arch Linux on Android without root, with PRoot, a Wayland compositor written in Rust, GPU drivers for Adreno, and PulseAudio for sound.
 ---
 
 In one paragraph:
@@ -141,9 +141,7 @@ labwc renders with pixman and offers no dma-buf, so GPU apps present through sha
 
 ## Sound
 
-Linux apps expect a sound server, and on Arch that's PipeWire. Android apps play sound with AAudio. So Local Desktop runs **PipeWire on the Android side**, as child processes of the app (built from Termux's packages, see `assets/libs/arm64-v8a/`), with WirePlumber and `pipewire-pulse` for apps that speak PulseAudio. A small PipeWire sink module plays everything it receives through AAudio.
-
-The guest connects to it through the socket in the shared `/tmp` (`PIPEWIRE_RUNTIME_DIR=/tmp`, `PULSE_SERVER=unix:/tmp/pulse/native`). The guest's own PipeWire packages are only there for their client libraries, and are held at the same version. See [Bridging sound to Android](/docs/developer/bridging-sound-to-android) for the details.
+Linux apps expect a sound server, so PulseAudio runs in the guest and mixes for them (`PULSE_SERVER=unix:/tmp/pulse/native`). It writes the mix to a named pipe in the shared `/tmp`, and the app plays that pipe through Android's `AudioTrack`. See [Bridging sound to Android](/docs/developer/bridging-sound-to-android) for the details.
 
 ## Input
 

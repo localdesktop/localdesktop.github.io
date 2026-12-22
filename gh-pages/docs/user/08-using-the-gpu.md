@@ -26,7 +26,7 @@ On a supported device this prints a renderer like `zink Vulkan 1.4(Turnip Adreno
 If apps misbehave with the GPU, add `LOCALDESKTOP_GPU=0` to the `export` at the start of the **Launch** command in [Local Desktop settings](/docs/user/changing-settings), like this:
 
 ```bash
-export LOCALDESKTOP_GPU=0 PIPEWIRE_RUNTIME_DIR=/tmp PULSE_SERVER=unix:/tmp/pulse/native; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1
+export LOCALDESKTOP_GPU=0 PULSE_SERVER=unix:/tmp/pulse/native; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1
 ```
 
 To turn it off for a single app, start it with the distro's Mesa instead:

@@ -48,7 +48,7 @@ Local Desktop also picks a scale from your screen's density, the same way Androi
 
 ## Sound
 
-Sound works with no setup on Android 11 or newer. Linux apps play through PipeWire, and Local Desktop passes it to Android, so it comes out of your speaker, headphones or Bluetooth headset like any other app. Use Android's volume buttons, or the volume control in Linux.
+Sound works with no setup. Linux apps play through PulseAudio, and Local Desktop passes it to Android, so it comes out of your speaker, headphones or Bluetooth headset like any other app. Use Android's volume buttons, or the volume control in Linux.
 
 The microphone is not supported yet.
 

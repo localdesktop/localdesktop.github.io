@@ -77,7 +77,7 @@ public final class SettingsActivity extends Activity {
         wirelessAudio.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         wirelessAudio.setPadding(0, dp(12), 0, 0);
         list.addView(wirelessAudio);
-        note(list, "Forward PipeWire audio to the browser over WebRTC Opus (Android 11+). Turn down phone media volume to play audio only on the remote display.");
+        note(list, "Forward sound to the browser over WebRTC Opus (Android 10+). Turn down phone media volume to play audio only on the remote display.");
 
         texts[4] = field(list, "Port", false);
         texts[4].setInputType(InputType.TYPE_CLASS_NUMBER);

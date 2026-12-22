@@ -12,10 +12,10 @@ The `src` folder is the most important one. It contains all the Rust code, and t
 Other important files and folders:
 
 - `apk`: `cargo apk`, our APK builder. It cross-compiles the crate with the NDK, compiles the Android manifest and resources, then packages and signs the APK. What it packages (assets, prebuilt libraries, PRoot) is set in `[package.metadata.android]` in `Cargo.toml`. See [Building the app](/docs/developer/building-the-app).
-- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (libxkbcommon, PipeWire, the guest's GPU drivers) for the APK to pick up.
+- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (libxkbcommon, the guest's GPU drivers) for the APK to pick up.
 - `patches`: Our patched copies of upstream projects, like `smithay`. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
 - `proot` (at the root): Our PRoot, written in Rust. `cargo apk` builds it and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`.
-- `scripts`: The 16 KB ELF alignment check, the [Termux build script](/docs/developer/building-the-app#can-i-build-on-termux), and the PipeWire AAudio sink build.
+- `scripts`: The 16 KB ELF alignment check and the [Termux build script](/docs/developer/building-the-app#can-i-build-on-termux).
 - `build.rs`: Tells Cargo where the prebuilt native libraries are, so the crate can link against them.
 - `Makefile`, `Dockerfile`: Build shortcuts, see [Building the app](/docs/developer/building-the-app).
 - `docs/architecture.md`: A short architecture overview that goes into the [PDF manuals](/docs/developer/building-the-offline-manuals).
@@ -40,7 +40,7 @@ flowchart TD
     Android --> Java["📁 java/"]
     Backend --> Wayland["📁 wayland/"]
     Backend --> Webview["📄 webview.rs"]
-    Backend --> PipeWire["📄 pipewire_standalone_aaudio.rs"]
+    Android --> Sound["📄 sound.rs"]
 ```
 
 - `lib.rs`: This file behaves more like a contact book. You only register the modules here, no actual logic goes here.
@@ -69,13 +69,13 @@ So `android/main.rs` is the genesis of all the spaghetti code. In case you get l
 | `backend/wayland/output_state.rs` | Writes the screen size and scale to `/tmp/localdesktop-output` for the guest |
 | `backend/wayland/keymap.rs` | Maps Android's key codes to Linux scan codes |
 | `backend/wayland/bind.rs` | Creates the `wayland-0` socket in the guest's `/tmp` |
-| `backend/pipewire_standalone_aaudio.rs` | Starts and watches PipeWire, WirePlumber and pipewire-pulse on the Android side |
 | `proot/setup.rs`, `proot/setup/` | The first-run setup and the fixes applied on every start, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
 | `proot/process.rs` | Builds the `proot` command line: binds, environment, user |
 | `proot/launch.rs` | Runs the **Launch** command once the compositor is ready |
 | `AndroidManifest.xml`, `res/` | The Android manifest (package name, permissions, activities, services) and resources (strings, icons). **The package name comes from here**, so don't hard-code it anywhere else |
 | `accessibility.rs` | The bridge to the keyboard accessibility service |
 | `clipboard.rs` | Shares text and images between the Android clipboard and the Linux one (with `ClipboardProvider.java` and `localdesktop-clipboard` in the guest) |
+| `sound.rs` | Starts PulseAudio in the guest and plays what it mixes, with `Speaker.java`. See [Bridging sound to Android](/docs/developer/bridging-sound-to-android) |
 | `external_display.rs` | The bridge to `ExternalDisplay.java`, for monitors |
 | `utils/settings.rs` | Reads the settings saved by `SettingsActivity` |
 | `utils/application_context.rs` | Paths, permissions and other facts about the app, read once at start |
@@ -90,6 +90,7 @@ Some things are much easier in Java than through JNI, so a few small classes liv
 | `SettingsActivity` | The settings page in App info |
 | `PhoneKeyboard` | Shows and hides the Android keyboard, and resizes the desktop above it |
 | `KeyboardAccessibilityService`, `KeyboardShortcutsPrompt` | The [physical keyboard service](/docs/user/using-a-physical-keyboard), and the prompt that suggests it |
+| `Speaker` | Plays the guest's sound |
 | `ExternalDisplay`, `TrackpadControls` | The desktop on a monitor, and the trackpad on the phone |
 
 They are compiled into the committed `src/android/dex/classes.dex`, which `cargo apk` packages. It recompiles it when the Java code changes, see [Changing the Java code](/docs/developer/building-the-app#changing-the-java-code).
@@ -99,7 +100,6 @@ They are compiled into the committed `src/android/dex/classes.dex`, which `cargo
 | File | What it does |
 |---|---|
 | `build_docs.rs` | Builds the [PDF manuals](/docs/developer/building-the-offline-manuals) |
-| `localdesktop_pipewire_aaudio_sink.rs` | The PipeWire sink that plays through AAudio |
 
 ## Execution flow
 
@@ -124,7 +124,7 @@ flowchart TD
         WebviewBg["⚙️ Download, unpack and install in the background"]
 
         WaylandStart["🖼️ Start the Smithay compositor with EGL, listen on /tmp/wayland-0"]
-        Audio["🔊 Start PipeWire and the AAudio sink"]
+        Audio["🔊 Start PulseAudio in Arch and play its pipe"]
         GuestLaunch["🐧 PRoot runs the Launch command inside Arch"]
         XfceWayland["🧩 startxfce4-localdesktop: labwc connects to wayland-0"]
     end

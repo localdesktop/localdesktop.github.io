@@ -8,14 +8,6 @@ build = "build.rs"
 [lib]
 crate-type = ["lib", "cdylib"]
 
-# The standalone PipeWire client that owns the Android AAudio output stream. Off
-# by default: it links libpipewire-0.3, so it needs an Android PipeWire sysroot
-# that the normal APK build does not. See scripts/build-pipewire-aaudio-sink.sh.
-[[bin]]
-name = "localdesktop_pipewire_aaudio_sink"
-path = "src/bin/localdesktop_pipewire_aaudio_sink.rs"
-required-features = ["pipewire-sink"]
-
 # Packaging, read by `cargo apk` (apk/). The manifest, res/, java/ and dex/ live in src/android/.
 [package.metadata.android]
 assets = [
@@ -23,16 +15,12 @@ assets = [
     "assets/unsupported.html",
     "assets/ui",
     "assets/ld-linux-aarch64.so.1",
-    "assets/wireplumber-share.tar",
     "assets/guest-mesa.tar.xz",
 ]
 # Prebuilt shared libraries, one directory per ABI.
 libs = "assets/libs"
 # Built in release for the app's target and packaged as lib<name>.so, with - as _.
 bins = [{ manifest = "proot/Cargo.toml", bins = ["localdesktop-proot", "localdesktop-proot-loader"] }]
-
-[features]
-pipewire-sink = ["dep:pipewire"]
 
 [profile.release]
 strip = true      # Automatically strip symbols from the binary.
@@ -63,7 +51,7 @@ sentry = { version = "0.41.0", default-features = false, features = [
     "log",
 ] }
 pathdiff = "0.2"
-pipewire = { version = "0.10", features = ["v1_0_0"], optional = true }
+rustix = { version = "0.38", features = ["event", "fs", "param", "pipe"] }
 smithay = { version = "0.5.0", default-features = false, features = [
     "wayland-protocols",
     "wayland-server",

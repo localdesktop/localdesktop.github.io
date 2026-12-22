@@ -6,7 +6,6 @@ use super::event_loop::WindowEvent;
 use crate::android::{
     accessibility::{self, AccessibilityKeyEvent, AppUserEvent},
     backend::{
-        pipewire_standalone_aaudio,
         wayland::{
             dispatch_clients, handle, idle, on_external_pointer, on_vsync, paint_trackpad,
             set_keyboard_inset, start_frame_loop, write_guest_output_state, Graphics, State,
@@ -16,10 +15,10 @@ use crate::android::{
     },
     clipboard, external_display,
     proot::{launch::launch, setup::wayland_backend},
+    sound,
     utils::{
         application_context::get_application_context,
-        ndk::{self, run_in_jvm},
-        webview::{hide_webview_popup, show_webview_popup},
+        ndk::{self, call_java},
     },
     wireless_display,
 };
@@ -157,19 +156,12 @@ impl PolarBearApp {
                         format!("file:///android_asset/unsupported.html")
                     }
                 };
-                let android_app = self.frontend.android_app.clone();
-                run_in_jvm(
-                    move |env, app| {
-                        show_webview_popup(env, app, &url);
-                    },
-                    android_app,
-                );
+                call_java(&self.frontend.android_app, "SetupWebView", "show", |env| {
+                    Ok(vec![env.new_string(&url)?.into()])
+                });
             }
             PolarBearBackend::Wayland(ref mut backend) => {
-                run_in_jvm(
-                    accessibility::show_keyboard_shortcuts_prompt,
-                    self.frontend.android_app.clone(),
-                );
+                accessibility::show_keyboard_shortcuts_prompt(&self.frontend.android_app);
                 if backend.graphic_renderer.is_none() {
                     match Graphics::new(&self.frontend.android_app) {
                         Ok(graphics) => backend.graphic_renderer = Some(graphics),
@@ -189,14 +181,13 @@ impl PolarBearApp {
                 apply_external_display(backend);
                 configure_output(backend);
                 accessibility::set_runtime_active(true);
-                run_in_jvm(external_display::start, self.frontend.android_app.clone());
+                external_display::start(&self.frontend.android_app);
 
                 start_frame_loop(backend, &self.frontend.proxy);
                 handle(WindowEvent::Redraw, backend);
                 launch();
                 clipboard::start(self.frontend.android_app.clone());
-                // Start the standalone-client PipeWire/AAudio backend.
-                pipewire_standalone_aaudio::spawn_after_ready(self.frontend.android_app.clone());
+                sound::play(&self.frontend.android_app);
                 wireless_display::on_resumed(self.frontend.android_app.clone());
             }
         }
@@ -207,7 +198,7 @@ impl PolarBearApp {
             if let PolarBearBackend::WebView(_) = self.backend {
                 let android_app = self.frontend.android_app.clone();
                 self.backend = PolarBearBackend::Wayland(wayland_backend(android_app.clone()));
-                run_in_jvm(hide_webview_popup, android_app);
+                call_java(&android_app, "SetupWebView", "hide", |_| Ok(vec![]));
                 self.resumed();
             }
             return;
@@ -239,10 +230,7 @@ impl PolarBearApp {
             }
             AppUserEvent::KeyboardRequested => {
                 if backend.window_visible() {
-                    run_in_jvm(
-                        external_display::show_keyboard,
-                        self.frontend.android_app.clone(),
-                    );
+                    external_display::show_keyboard(&self.frontend.android_app);
                 }
             }
             AppUserEvent::KeyboardInset => {
@@ -290,18 +278,14 @@ impl PolarBearApp {
                 if let Some(graphics) = backend.graphic_renderer.as_mut() {
                     graphics.suspend_window();
                 }
-                run_in_jvm(
-                    external_display::background,
-                    self.frontend.android_app.clone(),
-                );
+                external_display::background(&self.frontend.android_app);
                 return;
             }
 
             backend.graphic_renderer = None;
             external_display::set_in_use_surface(None);
-            run_in_jvm(external_display::stop, self.frontend.android_app.clone());
-            // Kill the standalone-client PipeWire/AAudio backend if it was started.
-            pipewire_standalone_aaudio::shutdown();
+            external_display::stop(&self.frontend.android_app);
+            sound::pause(&self.frontend.android_app);
         }
     }
 }

@@ -36,8 +36,8 @@ These three commands are how Local Desktop checks for, installs and starts the d
 
 | Command | Default |
 |---|---|
-| **Check** | `pacman -Q` for each of the 19 packages the desktop needs, such as `xfce4-session`, `labwc`, `firefox` and `pipewire` |
-| **Install** | `pacman -Syu` with those same packages |
+| **Check** | `pacman -Q` with the packages the desktop needs, such as `xfce4-session`, `labwc` and `firefox` |
+| **Install** | `pacman -Syu` with those packages |
 | **Launch** | Starts the Xfce session with `/usr/local/bin/startxfce4-localdesktop`, with sound and GPU acceleration set up |
 
 The fields are empty, with the hint **Default**, until the app has started once. An empty field means "use the default", and only the commands you actually change are stored. So when an update changes the defaults (to add a package, for example), you get the new ones automatically.

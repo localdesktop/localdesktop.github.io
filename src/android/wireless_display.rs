@@ -2,7 +2,8 @@
 //!
 //! Connects the platform-independent `core::wireless::WirelessServer` (HTTP + PIN/QR + WebRTC)
 //! with `WirelessDisplay.java` (`MediaCodec` H.264 surface encoder, pairing UI, foreground
-//! service, NsdManager mDNS), `external_display`, `accessibility`, and `wireless_audio`.
+//! service, NsdManager mDNS), `external_display`, `accessibility`, and `Speaker.java`,
+//! which hands what it plays to `WirelessAudioEncoder.java`.
 
 use std::collections::HashSet;
 use std::fs;
@@ -13,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use android_activity::AndroidApp;
-use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
+use jni::objects::{JByteArray, JClass, JObject, JString};
 use jni::sys::{jboolean, jbyteArray, jfloat, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 
@@ -21,8 +22,7 @@ use crate::android::accessibility::{self, AppUserEvent};
 use crate::android::app::event_loop::EventLoopProxy;
 use crate::android::external_display::{self, ExternalSurface, PointerEvent};
 use crate::android::utils::application_context::get_application_context;
-use crate::android::utils::ndk::run_in_jvm;
-use crate::android::wireless_audio;
+use crate::android::utils::ndk::{call_java, java_class, run_in_jvm};
 use crate::core::config;
 use crate::core::wireless::{
     generate_qr_matrix, ClientResolution, RemoteInputEvent, WirelessCallbacks, WirelessConfig,
@@ -107,7 +107,9 @@ pub fn on_resumed(android_app: AndroidApp) {
         let mut b = bridge().lock().unwrap();
         b.android_app = Some(android_app.clone());
     }
-    run_in_jvm(call_bind_activity, android_app.clone());
+    call_java(&android_app, "WirelessDisplay", "bindActivity", |_| {
+        Ok(vec![])
+    });
 
     let cfg = get_application_context().local_config.wireless.clone();
     if cfg.enabled && !is_running() {
@@ -126,7 +128,9 @@ pub fn show_pairing_dialog(android_app: AndroidApp) {
         let cfg = get_application_context().local_config.wireless.clone();
         start_server(cfg.port, cfg.audio);
     }
-    run_in_jvm(call_show_pairing_dialog, android_app);
+    call_java(&android_app, "WirelessDisplay", "showPairingDialog", |_| {
+        Ok(vec![])
+    });
 }
 
 /// Shut down wireless display completely (e.g. when the app is exiting).
@@ -147,7 +151,7 @@ fn start_server(port: u16, audio_pref: bool) {
         return;
     };
 
-    let audio_enabled = audio_pref && wireless_audio::is_supported();
+    let audio_enabled = audio_pref && AndroidApp::sdk_version() >= 29;
     let callbacks = Arc::new(AndroidWirelessCallbacks {
         android_app: android_app.clone(),
     });
@@ -188,7 +192,6 @@ fn start_server(port: u16, audio_pref: bool) {
 }
 
 fn stop_server() {
-    wireless_audio::stop();
     let (server, android_app) = {
         let mut b = bridge().lock().unwrap();
         (b.server.take(), b.android_app.clone())
@@ -197,7 +200,7 @@ fn stop_server() {
         server.stop();
     }
     if let Some(app) = android_app {
-        run_in_jvm(call_stop_encoder, app);
+        stop_encoders(&app);
     }
 }
 
@@ -211,21 +214,11 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
     }
 
     fn on_client_connected(&self, res: ClientResolution, audio: bool) {
-        {
-            let mut b = bridge().lock().unwrap();
-            b.width = res.width;
-            b.height = res.height;
-        }
-        let fps = if res.width > 1920 { 30 } else { 60 };
-        let dpi = res.density_dpi();
-        let w = res.width as i32;
-        let h = res.height as i32;
-        run_in_jvm(
-            move |env, app| call_start_encoder(env, app, w, h, dpi, fps),
-            self.android_app.clone(),
-        );
+        self.on_client_resized(res);
         if audio {
-            wireless_audio::start(self.android_app.clone());
+            call_java(&self.android_app, "WirelessAudioEncoder", "start", |_| {
+                Ok(vec![])
+            });
         }
     }
 
@@ -236,22 +229,27 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
             b.height = res.height;
         }
         let fps = if res.width > 1920 { 30 } else { 60 };
-        let dpi = res.density_dpi();
-        let w = res.width as i32;
-        let h = res.height as i32;
-        run_in_jvm(
-            move |env, app| call_start_encoder(env, app, w, h, dpi, fps),
-            self.android_app.clone(),
-        );
+        call_java(&self.android_app, "WirelessDisplay", "startEncoder", |_| {
+            Ok(vec![
+                (res.width as i32).into(),
+                (res.height as i32).into(),
+                res.density_dpi().into(),
+                fps.into(),
+            ])
+        });
     }
 
     fn on_client_disconnected(&self) {
-        wireless_audio::stop();
-        run_in_jvm(call_stop_encoder, self.android_app.clone());
+        stop_encoders(&self.android_app);
     }
 
     fn on_request_keyframe(&self) {
-        run_in_jvm(call_request_keyframe, self.android_app.clone());
+        call_java(
+            &self.android_app,
+            "WirelessDisplay",
+            "requestKeyFrame",
+            |_| Ok(vec![]),
+        );
         if let Some(proxy) = bridge().lock().unwrap().proxy.clone() {
             let _ = proxy.send_event(AppUserEvent::WirelessRedraw);
         }
@@ -350,182 +348,50 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
 // Rust -> Java JNI helpers
 // ----------------------------------------------------------------------------
 
-fn load_wireless_class<'local>(
-    env: &mut JNIEnv<'local>,
-    android_app: &AndroidApp,
-) -> jni::errors::Result<(JObject<'local>, JClass<'local>)> {
-    let activity = unsafe { JObject::from_raw(android_app.activity_as_ptr() as jobject) };
-    let loader = env
-        .call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
-        .l()?;
-    let name = env.new_string("io.github.localdesktop.WirelessDisplay")?;
-    let class = env
-        .call_method(
-            &loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
-            &[(&name).into()],
-        )?
-        .l()?;
-    Ok((activity, JClass::from(class)))
-}
-
-fn call_bind_activity(env: &mut JNIEnv, android_app: &AndroidApp) {
-    let res = (|| -> jni::errors::Result<()> {
-        let (activity, class) = load_wireless_class(env, android_app)?;
-        env.call_static_method(
-            class,
-            "bindActivity",
-            "(Landroid/app/Activity;)V",
-            &[(&activity).into()],
-        )?;
-        Ok(())
-    })();
-    if let Err(err) = res {
-        log::warn!("[WirelessDisplay] bindActivity failed: {err}");
-        let _ = env.exception_clear();
-    }
-}
-
-fn call_show_pairing_dialog(env: &mut JNIEnv, android_app: &AndroidApp) {
-    let res = (|| -> jni::errors::Result<()> {
-        let (activity, class) = load_wireless_class(env, android_app)?;
-        env.call_static_method(
-            class,
-            "showPairingDialog",
-            "(Landroid/app/Activity;)V",
-            &[(&activity).into()],
-        )?;
-        Ok(())
-    })();
-    if let Err(err) = res {
-        log::warn!("[WirelessDisplay] showPairingDialog failed: {err}");
-        let _ = env.exception_clear();
-    }
-}
-
-fn call_start_encoder(
-    env: &mut JNIEnv,
-    android_app: &AndroidApp,
-    width: i32,
-    height: i32,
-    dpi: i32,
-    fps: i32,
-) {
-    let res = (|| -> jni::errors::Result<()> {
-        let (activity, class) = load_wireless_class(env, android_app)?;
-        env.call_static_method(
-            class,
-            "startEncoder",
-            "(Landroid/app/Activity;IIII)V",
-            &[
-                (&activity).into(),
-                JValue::Int(width),
-                JValue::Int(height),
-                JValue::Int(dpi),
-                JValue::Int(fps),
-            ],
-        )?;
-        Ok(())
-    })();
-    if let Err(err) = res {
-        log::warn!("[WirelessDisplay] startEncoder failed: {err}");
-        let _ = env.exception_clear();
-    }
-}
-
-fn call_stop_encoder(env: &mut JNIEnv, android_app: &AndroidApp) {
-    let res = (|| -> jni::errors::Result<()> {
-        let (activity, class) = load_wireless_class(env, android_app)?;
-        env.call_static_method(
-            class,
-            "stopEncoder",
-            "(Landroid/app/Activity;)V",
-            &[(&activity).into()],
-        )?;
-        Ok(())
-    })();
-    if let Err(err) = res {
-        log::warn!("[WirelessDisplay] stopEncoder failed: {err}");
-        let _ = env.exception_clear();
-    }
-}
-
-fn call_request_keyframe(env: &mut JNIEnv, android_app: &AndroidApp) {
-    let res = (|| -> jni::errors::Result<()> {
-        let (_activity, class) = load_wireless_class(env, android_app)?;
-        env.call_static_method(class, "requestKeyFrame", "()V", &[])?;
-        Ok(())
-    })();
-    if let Err(err) = res {
-        log::debug!("[WirelessDisplay] requestKeyFrame failed: {err}");
-        let _ = env.exception_clear();
-    }
+fn stop_encoders(android_app: &AndroidApp) {
+    call_java(android_app, "WirelessAudioEncoder", "stop", |_| Ok(vec![]));
+    call_java(android_app, "WirelessDisplay", "stopEncoder", |_| {
+        Ok(vec![])
+    });
 }
 
 fn push_status_to_java(android_app: &AndroidApp, status: WirelessStatus) {
-    run_in_jvm(
-        move |env, app| {
-            let res = (|| -> jni::errors::Result<()> {
-                let (activity, class) = load_wireless_class(env, app)?;
-                let pin = env.new_string(&status.pin)?;
-                let qr_token = env.new_string(&status.qr_token)?;
-                env.call_static_method(
-                    class,
-                    "onStatusChanged",
-                    "(Landroid/app/Activity;ZILjava/lang/String;Ljava/lang/String;ZIIZ)V",
-                    &[
-                        (&activity).into(),
-                        JValue::Bool(u8::from(status.running)),
-                        JValue::Int(status.port as i32),
-                        (&pin).into(),
-                        (&qr_token).into(),
-                        JValue::Bool(u8::from(status.connected)),
-                        JValue::Int(status.width as i32),
-                        JValue::Int(status.height as i32),
-                        JValue::Bool(u8::from(status.audio_active)),
-                    ],
-                )?;
-                Ok(())
-            })();
-            if let Err(err) = res {
-                log::warn!("[WirelessDisplay] onStatusChanged failed: {err}");
-                let _ = env.exception_clear();
-            }
-        },
-        android_app.clone(),
-    );
+    call_java(android_app, "WirelessDisplay", "onStatusChanged", |env| {
+        Ok(vec![
+            status.running.into(),
+            (status.port as i32).into(),
+            env.new_string(&status.pin)?.into(),
+            env.new_string(&status.qr_token)?.into(),
+            status.connected.into(),
+            (status.width as i32).into(),
+            (status.height as i32).into(),
+            status.audio_active.into(),
+        ])
+    });
 }
 
 fn query_local_ips_from_java(android_app: &AndroidApp) -> Vec<Ipv4Addr> {
-    let Ok(vm) = (unsafe { jni::JavaVM::from_raw(android_app.vm_as_ptr() as *mut _) }) else {
-        return Vec::new();
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        return Vec::new();
-    };
-    let res = (|| -> jni::errors::Result<Vec<Ipv4Addr>> {
-        let (_activity, class) = load_wireless_class(&mut env, android_app)?;
-        let csv_obj = env
-            .call_static_method(class, "getLocalIpv4Csv", "()Ljava/lang/String;", &[])?
-            .l()?;
-        if csv_obj.is_null() {
-            return Ok(Vec::new());
-        }
-        let csv: String = env.get_string(&JString::from(csv_obj))?.into();
-        Ok(csv
-            .split(',')
-            .filter_map(|s| s.trim().parse::<Ipv4Addr>().ok())
-            .collect())
-    })();
-    match res {
-        Ok(ips) => ips,
-        Err(err) => {
-            log::warn!("[WirelessDisplay] getLocalIpv4Csv failed: {err}");
-            let _ = env.exception_clear();
-            Vec::new()
-        }
-    }
+    run_in_jvm(
+        |env, app| {
+            let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jobject) };
+            let csv = (|| -> jni::errors::Result<String> {
+                let class = java_class(env, &activity, "WirelessDisplay")?;
+                let csv = env
+                    .call_static_method(class, "getLocalIpv4Csv", "()Ljava/lang/String;", &[])?
+                    .l()?;
+                Ok(env.get_string(&JString::from(csv))?.into())
+            })();
+            csv.unwrap_or_else(|error| {
+                log::warn!("[WirelessDisplay] getLocalIpv4Csv failed: {error}");
+                let _ = env.exception_clear();
+                String::new()
+            })
+        },
+        android_app.clone(),
+    )
+    .split(',')
+    .filter_map(|ip| ip.trim().parse().ok())
+    .collect()
 }
 
 // ----------------------------------------------------------------------------

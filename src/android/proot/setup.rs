@@ -18,8 +18,7 @@ use crate::{
         },
     },
     core::config::{
-        self, arch_fs_root, CommandConfig, ARCH_FS_ARCHIVE, DOCS_HOME_URL,
-        PIPEWIRE_GUEST_RUNTIME_DIR, PULSE_GUEST_SERVER,
+        self, arch_fs_root, CommandConfig, ARCH_FS_ARCHIVE, DOCS_HOME_URL, PULSE_GUEST_SERVER,
     },
 };
 use android_activity::AndroidApp;
@@ -79,7 +78,8 @@ impl Step {
 const FIXES: &[fn(&AndroidApp)] = &[
     simulate_linux_sysdata,
     setup_machine_id,
-    setup_pipewire_package_lock,
+    |_| release_pipewire_package_lock(),
+    |_| remove_pacman_lock(),
     setup_account_files,
     setup_firefox_config,
     setup_fake_bwrap,
@@ -91,22 +91,6 @@ const FIXES: &[fn(&AndroidApp)] = &[
 ];
 
 const GUEST_MESA_ASSET: &str = "guest-mesa.tar.xz";
-
-/// Older versions held these back with `IgnorePkg`. That turned every `pacman -Syu` into a
-/// partial upgrade, which fails as soon as Arch updates a library they depend on, so the
-/// hold is now removed on every start.
-const PIPEWIRE_LEGACY_LOCK_PACKAGES: &[&str] = &[
-    "libpipewire",
-    "pipewire",
-    "pipewire-alsa",
-    "pipewire-audio",
-    "pipewire-jack",
-    "pipewire-pulse",
-    "pipewire-v4l2",
-    "pipewire-zeroconf",
-    "gst-plugin-pipewire",
-    "wireplumber",
-];
 
 fn rootfs_missing() -> bool {
     Path::new(arch_fs_root())
@@ -317,7 +301,7 @@ fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
     const ATTEMPTS: u32 = 3;
     let mut problem = String::new();
     for attempt in 1..=ATTEMPTS {
-        let _ = fs::remove_file(fs_root.join("var/lib/pacman/db.lck"));
+        remove_pacman_lock();
         let follow = Arc::new(Mutex::new(Follow {
             pacman: Pacman::default(),
             meter: None,
@@ -507,25 +491,28 @@ fn download_user_manual() {
     }
 }
 
-fn release_pipewire_package_lock() {
-    let pacman_conf = Path::new(arch_fs_root()).join("etc/pacman.conf");
-    let content = match fs::read_to_string(&pacman_conf) {
-        Ok(content) => content,
-        Err(error) => {
-            log::warn!(
-                "Skipping PipeWire pacman unlock; failed to read {}: {error}",
-                pacman_conf.display()
-            );
-            return;
-        }
-    };
+/// Older versions held PipeWire back with `IgnorePkg`. That turned every `pacman -Syu` into a
+/// partial upgrade, which fails as soon as Arch updates a library it depends on.
+/// What an app closed during an install leaves. Nothing runs in the guest yet.
+fn remove_pacman_lock() {
+    let _ = fs::remove_file(Path::new(arch_fs_root()).join("var/lib/pacman/db.lck"));
+}
 
-    let updated = remove_pacman_ignore_pkg(&content, PIPEWIRE_LEGACY_LOCK_PACKAGES);
-    if updated != content {
-        match fs::write(&pacman_conf, updated) {
-            Ok(()) => log::info!("Removed the old guest PipeWire package hold from pacman.conf"),
-            Err(error) => log::warn!("Failed to remove the PipeWire package hold: {error}"),
-        }
+fn release_pipewire_package_lock() {
+    let path = Path::new(arch_fs_root()).join("etc/pacman.conf");
+    let Ok(conf) = fs::read_to_string(&path) else {
+        return;
+    };
+    let keep = |word: &&str| !word.contains("pipewire") && *word != "wireplumber";
+    let released: String = conf
+        .lines()
+        .map(|line| match line.starts_with("IgnorePkg") {
+            true => line.split(' ').filter(keep).collect::<Vec<_>>().join(" ") + "\n",
+            false => format!("{line}\n"),
+        })
+        .collect();
+    if released != conf {
+        let _ = fs::write(&path, released);
     }
 }
 
@@ -574,10 +561,6 @@ fn setup_guest_mesa(android_app: &AndroidApp) {
 
     let _ = fs::write(&stamp_path, stamp);
     log::info!("Installed the guest GPU drivers from {GUEST_MESA_ASSET}");
-}
-
-fn setup_pipewire_package_lock(_: &AndroidApp) {
-    release_pipewire_package_lock();
 }
 
 /// pacman runs `systemd-sysusers` when a package adds a system user, and the way it rewrites
@@ -747,56 +730,6 @@ fn upsert_kv_file(path: &Path, delimiter: char, updates: &[(&str, String)]) {
     }
     let content = render_kv_lines(&lines);
     fs::write(path, content).expect("Failed to write key/value file");
-}
-
-fn remove_pacman_ignore_pkg(content: &str, packages: &[&str]) -> String {
-    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-
-    let Some(options_start) = lines.iter().position(|line| line.trim() == "[options]") else {
-        let mut out = lines.join("\n");
-        out.push('\n');
-        return out;
-    };
-
-    let options_end = lines
-        .iter()
-        .enumerate()
-        .skip(options_start + 1)
-        .find(|(_, line)| {
-            let trimmed = line.trim();
-            trimmed.starts_with('[') && trimmed.ends_with(']')
-        })
-        .map(|(index, _)| index)
-        .unwrap_or(lines.len());
-
-    for line in lines.iter_mut().take(options_end).skip(options_start + 1) {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-
-        let Some((key, existing)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "IgnorePkg" {
-            continue;
-        }
-
-        let remaining = existing
-            .split_whitespace()
-            .filter(|value| !packages.iter().any(|package| package == value))
-            .collect::<Vec<_>>()
-            .join(" ");
-        *line = if remaining.is_empty() {
-            "IgnorePkg   =".to_string()
-        } else {
-            format!("IgnorePkg   = {remaining}")
-        };
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
 }
 
 fn setup_fake_bwrap(_: &AndroidApp) {
@@ -1027,9 +960,8 @@ fn setup_xfce_wayland(android_app: &AndroidApp) {
 # Pick up our GSettings defaults (see {GSCHEMA_OVERRIDE}) until a pacman hook recompiles them.
 schemas=/usr/share/glib-2.0/schemas
 [ "$schemas/{GSCHEMA_OVERRIDE}" -nt "$schemas/gschemas.compiled" ] && glib-compile-schemas "$schemas"
-export PIPEWIRE_RUNTIME_DIR={PIPEWIRE_GUEST_RUNTIME_DIR}
 export PULSE_SERVER={PULSE_GUEST_SERVER}
-: "${{XDG_RUNTIME_DIR:={PIPEWIRE_GUEST_RUNTIME_DIR}}}"
+: "${{XDG_RUNTIME_DIR:=/tmp}}"
 export XDG_RUNTIME_DIR
 # Electron adds --no-sandbox when this is set; Android has no user namespaces for it to use.
 export ELECTRON_DISABLE_SANDBOX=1

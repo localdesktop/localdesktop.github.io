@@ -1,5 +1,5 @@
-use jni::objects::{JObject, JValue};
-use jni::sys::{JNIInvokeInterface_, _jobject};
+use jni::objects::{JClass, JObject, JValue, JValueOwned};
+use jni::sys::{_jobject, jobject, JNIInvokeInterface_};
 use jni::{JNIEnv, JavaVM};
 use android_activity::AndroidApp;
 
@@ -22,6 +22,61 @@ where
 
     // Call the provided JNI function
     jni_function(&mut env, &android_app)
+}
+
+/// Load one of our Java classes. `FindClass` only sees Android's own ones on native threads.
+pub fn java_class<'local>(
+    env: &mut JNIEnv<'local>,
+    activity: &JObject,
+    name: &str,
+) -> jni::errors::Result<JClass<'local>> {
+    let loader = env
+        .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+        .l()?;
+    let name = env.new_string(format!("io.github.localdesktop.{name}"))?;
+    let class = env.call_method(
+        &loader,
+        "loadClass",
+        "(Ljava/lang/String;)Ljava/lang/Class;",
+        &[(&name).into()],
+    )?;
+    Ok(JClass::from(class.l()?))
+}
+
+/// Call `class.method(activity, args...)`, one of our static Java methods. `args` may be ints,
+/// booleans and strings.
+pub fn call_java(
+    android_app: &AndroidApp,
+    class: &str,
+    method: &str,
+    args: impl for<'local> FnOnce(&mut JNIEnv<'local>) -> jni::errors::Result<Vec<JValueOwned<'local>>>,
+) {
+    run_in_jvm(
+        |env, android_app| {
+            let activity = unsafe { JObject::from_raw(android_app.activity_as_ptr() as jobject) };
+            let result = (|| {
+                let args = args(env)?;
+                let mut signature = String::from("(Landroid/app/Activity;");
+                for arg in &args {
+                    signature.push_str(match arg {
+                        JValueOwned::Int(_) => "I",
+                        JValueOwned::Bool(_) => "Z",
+                        _ => "Ljava/lang/String;",
+                    });
+                }
+                signature.push_str(")V");
+                let mut values = vec![JValue::from(&activity)];
+                values.extend(args.iter().map(|arg| arg.borrow()));
+                let class = java_class(env, &activity, class)?;
+                env.call_static_method(class, method, signature, &values)
+            })();
+            if let Err(error) = result {
+                log::warn!("{class}.{method} failed: {error}");
+                let _ = env.exception_clear();
+            }
+        },
+        android_app.clone(),
+    )
 }
 
 /// Screen density in dpi, read from `Resources.getDisplayMetrics()`.

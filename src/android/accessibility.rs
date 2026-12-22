@@ -4,12 +4,12 @@ use std::{
 };
 
 use jni::{
-    objects::{JClass, JObject},
-    sys::{jboolean, jint, jlong, jobject, JNI_FALSE, JNI_TRUE},
+    objects::JObject,
+    sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
 
-use super::app::event_loop::EventLoopProxy;
+use super::{app::event_loop::EventLoopProxy, utils::ndk::call_java};
 use android_activity::AndroidApp;
 
 #[derive(Clone, Copy, Debug)]
@@ -70,35 +70,15 @@ pub fn register_event_loop_proxy(proxy: EventLoopProxy) {
 }
 
 /// Asks once, with a physical keyboard attached, whether to turn on the keyboard service.
-pub fn show_keyboard_shortcuts_prompt(env: &mut JNIEnv, android_app: &AndroidApp) {
+pub fn show_keyboard_shortcuts_prompt(android_app: &AndroidApp) {
     static PROMPT: Once = Once::new();
     PROMPT.call_once(|| {
-        let activity = unsafe { JObject::from_raw(android_app.activity_as_ptr() as jobject) };
-        let result = (|| -> jni::errors::Result<()> {
-            let loader = env
-                .call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
-                .l()?;
-            let name = env.new_string("io.github.localdesktop.KeyboardShortcutsPrompt")?;
-            let class = env
-                .call_method(
-                    &loader,
-                    "loadClass",
-                    "(Ljava/lang/String;)Ljava/lang/Class;",
-                    &[(&name).into()],
-                )?
-                .l()?;
-            env.call_static_method(
-                JClass::from(class),
-                "showIfNeeded",
-                "(Landroid/app/Activity;)V",
-                &[(&activity).into()],
-            )?;
-            Ok(())
-        })();
-        if let Err(error) = result {
-            log::warn!("Failed to show the keyboard shortcuts prompt: {error}");
-            let _ = env.exception_clear();
-        }
+        call_java(
+            android_app,
+            "KeyboardShortcutsPrompt",
+            "showIfNeeded",
+            |_| Ok(vec![]),
+        );
     });
 }
 

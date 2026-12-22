@@ -16,7 +16,7 @@ import android.util.Log;
 
 /**
  * Foreground service ({@code connectedDevice}) that keeps the Wireless Display HTTP/WebRTC server,
- * Wayland compositor, hardware encoder, and PipeWire audio alive while the user switches to other
+ * Wayland compositor, hardware encoder, and sound alive while the user switches to other
  * Android apps on the phone.
  */
 public final class WirelessDisplayService extends Service {

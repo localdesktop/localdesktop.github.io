@@ -4,7 +4,7 @@ Maintainer tooling for [Local Desktop](https://localdesktop.github.io), the Andr
 
 - **F5 debugging on Android.** Builds the APK with `cargo apk`, installs it on the selected phone (USB or Wi‑Fi), launches it waiting for the debugger, and attaches LLDB through [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb). Breakpoints in Rust work from `android_main` onwards.
 - **Devices view.** USB, Wi‑Fi (QR or code pairing) and emulators; the selected device is shared with the agent tools.
-- **Logcat that actually shows the app.** Filtered by the app's uid, so it includes proot and PipeWire child processes. Also written to `.localdesktop/logs/logcat.log`.
+- **Logcat that actually shows the app.** Filtered by the app's uid, so it includes proot and its child processes. Also written to `.localdesktop/logs/logcat.log`.
 - **Agent tools (MCP + CLI).** Coding agents can read logs and crash reports, take screenshots, tap, swipe and type on the device, and record and analyse audio. See [AGENTS.md](https://github.com/localdesktop/localdesktop.github.io/blob/main/AGENTS.md).
 - **Releases & CI.** Release status, one-click signed APK builds on GitHub Actions, release labels and notes, and Google Play uploads.
 - **Website.** Blog and docs trees, new-post wizard, live preview, and publishing as a pull request.

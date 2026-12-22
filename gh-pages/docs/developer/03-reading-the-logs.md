@@ -39,7 +39,7 @@ Common issues:
 
 ### Logcat
 
-Local Desktop logs from several processes (the app itself, proot, PipeWire), so the most reliable filter is the app's user ID. Run the following commands to capture its logcat output:
+Local Desktop logs from several processes (the app itself, proot, the Linux programs), so the most reliable filter is the app's user ID. Run the following commands to capture its logcat output:
 
 ```sh
 APP_UID=$(adb shell pm list packages -U io.github.localdesktop | sed 's/.*uid://' | tr -d '\r')
@@ -109,7 +109,7 @@ Local Desktop's lines use these tags:
 | `localdesktop::…` | Local Desktop's own logs, from the Rust `log` crate. The module path is cut to 23 characters, for example `localdesktop::android::` |
 | `LocalDesktopA11y` | The [physical keyboard service](/docs/user/using-a-physical-keyboard) |
 
-Lines that start with `[PipeWireAAudio]` come from the sound server. Debug builds log everything (Trace level), release builds log Info and above.
+Lines with `[pulseaudio]` come from the sound server. Debug builds log everything (Trace level), release builds log Info and above.
 
 When you look for the cause of a crash, start from the end and look for `panicked at`, `FATAL`, `E/` lines, or the last lines from `RustStdoutStderr` before the app stopped. A black screen with no error usually means the **Launch** command exited: the desktop's own error is often a few lines above.
 

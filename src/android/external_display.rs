@@ -21,6 +21,7 @@ use crate::{
         accessibility::{self, AppUserEvent},
         app::event_loop::EventLoopProxy,
         backend::wayland::scancode,
+        utils::ndk::call_java,
     },
     core::config,
 };
@@ -218,57 +219,25 @@ fn notify(bridge: &Bridge, event: AppUserEvent) {
     }
 }
 
-fn call_java(env: &mut JNIEnv, android_app: &AndroidApp, method: &str) {
-    let activity = unsafe { JObject::from_raw(android_app.activity_as_ptr() as jobject) };
-    let result = (|| -> jni::errors::Result<()> {
-        let loader = env
-            .call_method(
-                &activity,
-                "getClassLoader",
-                "()Ljava/lang/ClassLoader;",
-                &[],
-            )?
-            .l()?;
-        let name = env.new_string("io.github.localdesktop.ExternalDisplay")?;
-        let class = env
-            .call_method(
-                &loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[(&name).into()],
-            )?
-            .l()?;
-        env.call_static_method(
-            JClass::from(class),
-            method,
-            "(Landroid/app/Activity;)V",
-            &[(&activity).into()],
-        )?;
-        Ok(())
-    })();
-    if let Err(error) = result {
-        log::warn!("Failed to call ExternalDisplay.{method}: {error}");
-        let _ = env.exception_clear();
-    }
-}
-
 /// Start showing the desktop on an external monitor whenever one is connected.
-pub fn start(env: &mut JNIEnv, android_app: &AndroidApp) {
-    call_java(env, android_app, "start");
+pub fn start(android_app: &AndroidApp) {
+    call_java(android_app, "ExternalDisplay", "start", |_| Ok(vec![]));
 }
 
 /// Open the Android keyboard, over the trackpad or on the phone's screen.
-pub fn show_keyboard(env: &mut JNIEnv, android_app: &AndroidApp) {
-    call_java(env, android_app, "showKeyboard");
+pub fn show_keyboard(android_app: &AndroidApp) {
+    call_java(android_app, "ExternalDisplay", "showKeyboard", |_| {
+        Ok(vec![])
+    });
 }
 
 /// Keep the desktop on the monitor while the app is in the background.
-pub fn background(env: &mut JNIEnv, android_app: &AndroidApp) {
-    call_java(env, android_app, "background");
+pub fn background(android_app: &AndroidApp) {
+    call_java(android_app, "ExternalDisplay", "background", |_| Ok(vec![]));
 }
 
-pub fn stop(env: &mut JNIEnv, android_app: &AndroidApp) {
-    call_java(env, android_app, "stop");
+pub fn stop(android_app: &AndroidApp) {
+    call_java(android_app, "ExternalDisplay", "stop", |_| Ok(vec![]));
 }
 
 #[no_mangle]

@@ -14,7 +14,7 @@ export interface PlayerInfo {
 export function parsePlayers(dumpsysAudio: string): PlayerInfo[] {
   const players: PlayerInfo[] = [];
   for (const line of dumpsysAudio.split(/\r?\n/)) {
-    const m = /AudioPlaybackConfiguration\s+piid:(\d+)\s+type:(\S+)\s+u\/pid:(\d+)\/(\d+)\s+state:(\S+)/.exec(line);
+    const m = /AudioPlaybackConfiguration\s+piid:(\d+)\s.*?\btype:(\S+)\s+u\/pid:(\d+)\/(\d+)\s+state:(\S+)/.exec(line);
     if (!m) continue;
     players.push({
       piid: parseInt(m[1]!, 10),
@@ -51,38 +51,26 @@ export function excerptForPids(text: string, pids: number[], maxLines = 40): str
 }
 
 export interface AudioStatus {
-  sdk?: number;
   processes: ProcessInfo[];
-  pipewireRunning: boolean;
-  sinkRunning: boolean;
+  serverRunning: boolean;
   players: PlayerInfo[];
-  /** The app has an AAudio MMAP stream (playback capture likely can't hear it). */
-  mmapLikely: boolean;
   audioFlinger: string[];
-  aaudioService: string[];
   summary: string;
 }
 
-/** What the app's audio pipeline (PipeWire → AAudio sink) is doing right now. */
-export async function audioStatus(adb: Adb, uid: number, sdk?: number): Promise<AudioStatus> {
+/** What the app's sound (PulseAudio in the guest → pipe → AudioTrack) is doing right now. */
+export async function audioStatus(adb: Adb, uid: number): Promise<AudioStatus> {
   const processes = await appProcesses(adb, uid);
-  const pids = processes.map((p) => p.pid);
-  const [audio, flinger, aaudio] = await Promise.all([
+  const [audio, flinger] = await Promise.all([
     adb.shell("dumpsys audio", { allowFailure: true, timeoutMs: 20_000 }),
     adb.shell("dumpsys media.audio_flinger", { allowFailure: true, timeoutMs: 20_000 }),
-    adb.shell("dumpsys media.aaudio", { allowFailure: true, timeoutMs: 20_000 }),
   ]);
   const players = parsePlayers(audio).filter((p) => p.uid === uid);
-  const aaudioService = excerptForPids(aaudio, pids);
-  const flingerLines = excerptForPids(flinger, pids);
-  const pipewireRunning = processes.some((p) => /pipewire(?!-pulse)/.test(p.name));
-  const sinkRunning = processes.some((p) => /aaudio[-_]sink/.test(p.name));
-  const mmapLikely = aaudioService.length > 0 || flingerLines.some((l) => /mmap/i.test(l));
+  const serverRunning = processes.some((p) => /^pulseaudio/.test(p.name));
   const started = players.filter((p) => p.state === "started");
-  const parts: string[] = [];
-  if (sdk !== undefined && sdk < 30) parts.push(`Android API ${sdk}: Local Desktop only starts PipeWire audio on API 30+.`);
-  parts.push(`PipeWire ${pipewireRunning ? "running" : "not running"}, AAudio sink ${sinkRunning ? "running" : "not running"}.`);
-  parts.push(started.length ? `${started.length} active player(s): ${started.map((p) => `${p.type} (${p.usage ?? "?"})`).join(", ")}.` : players.length ? `${players.length} player(s), none started.` : "No players registered for the app.");
-  if (mmapLikely) parts.push("An MMAP (low-latency exclusive path) stream is in use; playback capture may record silence.");
-  return { sdk, processes, pipewireRunning, sinkRunning, players, mmapLikely, audioFlinger: flingerLines, aaudioService, summary: parts.join(" ") };
+  const parts = [
+    `PulseAudio ${serverRunning ? "running" : "not running"}.`,
+    started.length ? `${started.length} active player(s): ${started.map((p) => `${p.type} (${p.usage ?? "?"})`).join(", ")}.` : players.length ? `${players.length} player(s), none started.` : "No players registered for the app.",
+  ];
+  return { processes, serverRunning, players, audioFlinger: excerptForPids(flinger, processes.map((p) => p.pid)), summary: parts.join(" ") };
 }

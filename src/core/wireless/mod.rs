@@ -1,7 +1,6 @@
 pub mod http;
 pub mod input;
 pub mod pairing;
-pub mod spa_pod;
 pub mod webrtc;
 
 use std::net::Ipv4Addr;

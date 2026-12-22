@@ -30,7 +30,7 @@ After the first run, you have a full Arch Linux ARM system with:
 - **Xfce**, a light and familiar desktop with a panel, a file manager (Thunar) and a terminal.
 - **Firefox**, a real desktop browser, developer tools included.
 - **Evince** to read PDFs. You will find this manual on the desktop as **Local Desktop - User Manual.pdf**, and a **Local Desktop - Online Docs** shortcut next to it.
-- **Sound**, through PipeWire. Videos and games play sound on your phone's speaker or headphones with no setup (Android 11 or newer).
+- **Sound**. Videos and games play sound on your phone's speaker or headphones with no setup.
 - **GPU acceleration** on most Snapdragon phones. See [Using the GPU](/docs/user/using-the-gpu).
 
 The desktop scales itself to your screen's density, so text should be readable without changing anything.

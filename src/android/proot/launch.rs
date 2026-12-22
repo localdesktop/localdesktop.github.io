@@ -35,7 +35,7 @@ pub fn launch() {
             command: format!(
                 "rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
                 find /tmp -mindepth 1 -maxdepth 1 ! -user '{username}' ! -name 'wayland-0*' \\
-                    ! -name localdesktop-output ! -name pulse ! -name 'pipewire-0*' -exec rm -rf {{}} +"
+                    ! -name localdesktop-output ! -name localdesktop-sound ! -name pulse -exec rm -rf {{}} +"
             ),
             user: None,
             log: None,

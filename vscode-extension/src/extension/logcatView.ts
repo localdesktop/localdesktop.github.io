@@ -11,7 +11,7 @@ const LEVEL_NAMES: Record<LogLevel, string> = { V: "verbose", D: "debug", I: "in
 
 /**
  * The "Local Desktop Logcat" output: follows the selected device, filtered by the app's uid (stable
- * across restarts, and it includes proot/pipewire children). Every line also goes to
+ * across restarts, and it includes proot children). Every line also goes to
  * .localdesktop/logs/logcat.log so agents can read it without the editor.
  */
 export class LogcatView implements vscode.Disposable {
@@ -120,7 +120,7 @@ export class LogcatView implements vscode.Disposable {
     const grep = await vscode.window.showInputBox({
       title: "Filter (regex on tag and message, empty = everything)",
       value: this.filter.grep ?? "",
-      placeHolder: "e.g. RustStdoutStderr|panicked|pipewire",
+      placeHolder: "e.g. RustStdoutStderr|panicked|pulseaudio",
     });
     if (grep === undefined) return;
     this.filter = { minLevel: level.label as LogLevel, grep: grep || undefined };

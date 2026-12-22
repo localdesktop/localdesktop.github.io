@@ -6,9 +6,9 @@ Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in pr
 
 | Path | What |
 |---|---|
-| `src/android/` | The app: `main.rs` (`android_main`), compositor backend, proot, PipeWire/AAudio, accessibility keyboard (Java under `src/android/java/`) |
+| `src/android/` | The app: `main.rs` (`android_main`), compositor backend, proot, sound, accessibility keyboard (Java under `src/android/java/`) |
 | `src/android/AndroidManifest.xml`, `src/android/res/` | The Android manifest and resources. **The package name comes from the manifest's `package` attribute**; don't hard-code it |
-| `src/bin/` | `build_docs` (PDF manuals), the PipeWire AAudio sink |
+| `src/bin/` | `build_docs` (PDF manuals) |
 | `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, prebuilt libs, proot) is `[package.metadata.android]` in `Cargo.toml` |
 | `proot/` | Our PRoot in Rust (tracer and loader). `cargo apk` always builds it in release and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so` |
 | `patches/` | Vendored, patched smithay and libxkbcommon builds, plus the guest's GPU Mesa (`build-mesa`) |
@@ -31,11 +31,11 @@ The repository ships an MCP server with tools for the connected Android device. 
 |---|---|
 | `devices`, `select_device`, `connect_device`, `doctor` | See devices (USB, Wi‑Fi, emulator), choose one, connect over Wi‑Fi, check the toolchain |
 | `build_apk`, `install_apk`, `app_start`, `app_stop`, `app_status` | Build, deploy, (re)start and inspect the app |
-| `logcat` | Read the app's logs only (filtered by uid, so proot and PipeWire children are included). `since: "launch"` returns everything since the last start |
+| `logcat` | Read the app's logs only (filtered by uid, so proot and its children are included). `since: "launch"` returns everything since the last start |
 | `crash_report` | Native crashes (symbolicated), Java crashes, ANRs and Rust panics |
 | `screenshot` | See the screen. Returns an image; the full PNG is saved in `.localdesktop/screenshots/` |
 | `tap`, `swipe`, `mouse`, `type_text`, `press_key` | Interact. Coordinates default to the **last screenshot's** pixel space. `type_text` is ASCII only; chords like `ctrl+alt+t` need Android 13+ |
-| `audio_status`, `audio_record` | Is PipeWire/AAudio running? Record N seconds (needs scrcpy) and get levels, silence, dropouts, clipping and the dominant frequency |
+| `audio_status`, `audio_record` | Is the sound server running, and is the app playing? Record N seconds (needs scrcpy) and get levels, silence, dropouts, clipping and the dominant frequency |
 | `screen_record`, `shell`, `pull_file` | MP4 capture, `adb shell` (optionally `runAs` the app to read `files/arch/...`), copy files off the device |
 
 Typical loop: `screenshot` → decide → `tap` / `type_text` / `press_key` → `screenshot` to confirm. For bugs: `app_start` (or `install_apk` first) → reproduce → `logcat since=launch level=W` → `crash_report`.

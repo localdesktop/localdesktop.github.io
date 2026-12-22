@@ -24,14 +24,14 @@ There are 2 modes in Local Desktop:
 
 ### Check
 
-A command that succeeds when everything the desktop needs is installed. The default checks for 20 packages, one by one:
+A command that succeeds when everything the desktop needs is installed. The default is:
 
 ```bash
-pacman -Q noto-fonts && pacman -Q xfce4-session && pacman -Q xfce4-panel && ... && pacman -Q wl-clipboard
+pacman -Q noto-fonts xfce4-session xfce4-panel xfce4-settings xfce4-terminal thunar xfdesktop xfconf labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince wl-clipboard
 ```
 
 :::info Recipe
-Use `pacman -Q package` to check for a package, and `pacman -Qg group` to check for a group. Join several checks with `&&`.
+Use `pacman -Q package another-package` to check for packages, and `pacman -Qg group` to check for a group. Join several checks with `&&`.
 :::
 
 Check runs every time the app starts, so keep it fast. `pacman -Q` only reads the local database, so it takes a fraction of a second.
@@ -41,7 +41,7 @@ Check runs every time the app starts, so keep it fast. `pacman -Q` only reads th
 Runs as `root` when Check fails. This is the command that you watch in the installer's log panel. The default is:
 
 ```bash
-stdbuf -oL pacman -Syu --needed --noconfirm --noprogressbar noto-fonts xfce4 labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince pipewire pipewire-audio pipewire-alsa wl-clipboard
+stdbuf -oL pacman -Syu --needed --noconfirm --noprogressbar noto-fonts xfce4 labwc wlr-randr xorg-xwayland xdg-desktop-portal xdg-desktop-portal-gtk squeekboard firefox evince wl-clipboard
 ```
 
 Some important notes:
@@ -59,14 +59,14 @@ Keep everything up to `--noprogressbar`, and change only the list of packages at
 Runs as the [user](/docs/user/creating-a-normal-user) you chose, once Check succeeds. It starts the desktop environment, and it's the most complicated of the three, since it needs a good understanding of how a Linux desktop starts. The default is:
 
 ```bash
-export PIPEWIRE_RUNTIME_DIR=/tmp PULSE_SERVER=unix:/tmp/pulse/native; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1
+export PULSE_SERVER=unix:/tmp/pulse/native; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=XFCE /usr/local/bin/startxfce4-localdesktop 2>&1
 ```
 
 Local Desktop's own Wayland compositor listens on `/tmp/wayland-0`. Your desktop environment connects to it as a nested session, like it would inside a window on a PC.
 
 `/usr/local/bin/startxfce4-localdesktop` is a small script that Local Desktop writes on each start. Before it runs `startxfce4 --wayland`, it:
 
-- Exports `PIPEWIRE_RUNTIME_DIR` and `PULSE_SERVER`, so apps find the sound server.
+- Exports `PULSE_SERVER`, so apps find the sound server. Local Desktop installs and runs the server itself, with any desktop.
 - Exports `ELECTRON_DISABLE_SANDBOX=1`, so VS Code and other Electron apps start. [Why?](/docs/user/app-compatibility/visual-studio-code)
 - Loads the [GPU drivers](/docs/user/using-the-gpu) with `/opt/localdesktop-mesa/env.sh`, on supported phones.
 
@@ -78,7 +78,7 @@ Your own Launch command should do the same, or sound, Electron apps and the GPU 
 :::info Recipe
 Start with the exports, then load the GPU drivers if they are there, then start a Wayland session such as `startplasma-wayland`:
 
-`export PIPEWIRE_RUNTIME_DIR=/tmp PULSE_SERVER=unix:/tmp/pulse/native ELECTRON_DISABLE_SANDBOX=1; [ -r /opt/localdesktop-mesa/env.sh ] && . /opt/localdesktop-mesa/env.sh; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland <your session> 2>&1`
+`export PULSE_SERVER=unix:/tmp/pulse/native ELECTRON_DISABLE_SANDBOX=1; [ -r /opt/localdesktop-mesa/env.sh ] && . /opt/localdesktop-mesa/env.sh; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 XDG_SESSION_TYPE=wayland <your session> 2>&1`
 
 For a legacy **X11 session through Xwayland**, start Xwayland first, wait for its socket, and point the desktop at `DISPLAY=:1`:
 
@@ -104,7 +104,7 @@ stdbuf -oL pacman -Syu --needed --noconfirm --noprogressbar plasma konsole dolph
 **Launch**, a Wayland session:
 
 ```bash
-export PIPEWIRE_RUNTIME_DIR=/tmp PULSE_SERVER=unix:/tmp/pulse/native ELECTRON_DISABLE_SANDBOX=1; [ -r /opt/localdesktop-mesa/env.sh ] && . /opt/localdesktop-mesa/env.sh; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 /usr/lib/plasma-dbus-run-session-if-needed startplasma-wayland 2>&1
+export PULSE_SERVER=unix:/tmp/pulse/native ELECTRON_DISABLE_SANDBOX=1; [ -r /opt/localdesktop-mesa/env.sh ] && . /opt/localdesktop-mesa/env.sh; XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 /usr/lib/plasma-dbus-run-session-if-needed startplasma-wayland 2>&1
 ```
 
 Or an X11 session through Xwayland:

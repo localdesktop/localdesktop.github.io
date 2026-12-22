@@ -1,14 +1,14 @@
 package io.github.localdesktop;
 
+import android.app.Activity;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
-import android.os.Build;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
 
 /**
- * Encodes 48 kHz stereo S16LE PCM frames captured from PipeWire into raw RFC 7587 Opus packets
+ * Encodes 48 kHz stereo S16LE PCM frames played by {@link Speaker} into raw RFC 7587 Opus packets
  * using Android's built-in {@code audio/opus} {@link MediaCodec} encoder (Android 10 / API 29+).
  */
 public final class WirelessAudioEncoder {
@@ -26,16 +26,13 @@ public final class WirelessAudioEncoder {
 
     private WirelessAudioEncoder() {}
 
-    public static boolean start(int sampleRate, int channels) {
-        if (Build.VERSION.SDK_INT < 29) {
-            return false;
-        }
+    public static void start(Activity activity) {
         stop();
 
         synchronized (LOCK) {
             try {
                 MediaFormat format = MediaFormat.createAudioFormat(
-                        MediaFormat.MIMETYPE_AUDIO_OPUS, sampleRate, channels);
+                        MediaFormat.MIMETYPE_AUDIO_OPUS, 48000, 2);
                 format.setInteger(MediaFormat.KEY_BIT_RATE, BITRATE_BPS);
                 format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16384);
 
@@ -52,12 +49,11 @@ public final class WirelessAudioEncoder {
                     }
                 }, "wireless-opus-drain");
                 drainThread.start();
-                Log.i(TAG, "Started Opus encoder " + sampleRate + "Hz " + channels + "ch");
-                return true;
+                Log.i(TAG, "Started Opus encoder");
             } catch (Throwable t) {
                 Log.w(TAG, "Failed to start Opus MediaCodec encoder", t);
+                running = false;
                 releaseLocked();
-                return false;
             }
         }
     }
@@ -92,7 +88,11 @@ public final class WirelessAudioEncoder {
         }
     }
 
-    public static void stop() {
+    public static void stop(Activity activity) {
+        stop();
+    }
+
+    private static void stop() {
         running = false;
         Thread threadToJoin;
         synchronized (LOCK) {

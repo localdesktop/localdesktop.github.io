@@ -424,7 +424,7 @@ public final class WirelessDisplay {
         }
     }
 
-    public static void requestKeyFrame() {
+    public static void requestKeyFrame(Activity act) {
         synchronized (ENCODER_LOCK) {
             if (!encoderRunning || videoCodec == null) {
                 return;

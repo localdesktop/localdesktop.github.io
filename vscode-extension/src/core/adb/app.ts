@@ -95,7 +95,7 @@ export function parseProcessList(output: string): ProcessInfo[] {
   return procs;
 }
 
-/** Processes owned by the app's uid: the app itself, proot, pipewire, the AAudio sink, lldb-server… */
+/** Processes owned by the app's uid: the app itself, proot, guest programs, lldb-server… */
 export async function appProcesses(adb: Adb, uid: number): Promise<ProcessInfo[]> {
   // -o UID prints names for system users on some builds; numeric uids are what we filter on.
   const out = await adb.shell("ps -A -n -o PID,UID,RSS,NAME", { allowFailure: true });

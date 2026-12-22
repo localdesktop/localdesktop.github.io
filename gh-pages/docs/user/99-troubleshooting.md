@@ -62,10 +62,11 @@ chmod 644 /etc/passwd /etc/group
 
 ## No sound
 
-- Sound needs **Android 11 or newer**.
+- Local Desktop installs the sound server (`pulseaudio`) in the background the first time the desktop starts, which needs the internet. Connect, then leave the app and come back. If that doesn't help, run `pacman -Syu` and restart the app.
+- Apps that only speak PipeWire or JACK, such as EasyEffects, have no sound server to talk to.
 - Sound pauses when you switch to another app (unless you use an [external display](/docs/user/using-an-external-display)). Come back to Local Desktop and it plays again.
 - Check Android's media volume, and the volume icon on the Xfce panel.
-- If you changed the **Launch** command, make sure it still exports `PIPEWIRE_RUNTIME_DIR` and `PULSE_SERVER`. See [Changing the desktop environment](/docs/user/changing-the-desktop-environment#launch).
+- If you changed the **Launch** command, make sure it still exports `PULSE_SERVER`. See [Changing the desktop environment](/docs/user/changing-the-desktop-environment#launch).
 
 ## The keyboard doesn't come up
 

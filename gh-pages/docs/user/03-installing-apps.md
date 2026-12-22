@@ -117,7 +117,7 @@ Many AUR packages are only made for x86_64. On the package page, check that **Ar
 - **`error: failed retrieving file ... 404`**: your package list is out of date. Run `pacman -Syu` and try again.
 - **`could not satisfy dependencies` that mentions `pipewire` or `wireplumber`**: you have an older version of Local Desktop, which held PipeWire back on purpose. Update Local Desktop and open it once, then run `pacman -Syu` again.
 - **`error: command failed to execute correctly`** at the end of an install, with lines like `Failed to connect to system scope bus` in `/var/log/pacman.log`: these come from systemd's hooks, which can't reach systemd because Local Desktop doesn't run it. They're harmless, your apps are installed.
-- **`unable to lock database`**: another pacman is still running, maybe in another terminal. Wait for it to finish. If you're sure none is running (for example, the app was closed in the middle of an install), delete the lock file with `rm /var/lib/pacman/db.lck`.
+- **`unable to lock database`**: another pacman is still running, maybe in another terminal. Wait for it to finish. If you're sure none is running, restart the app: it removes the lock that an interrupted install leaves behind.
 - **No space left**: run `pacman -Scc`, and remove apps you don't use. Never use **Clear storage** in Android's App info: it deletes your whole Linux installation.
 
 For anything else, see [Troubleshooting](/docs/user/troubleshooting).

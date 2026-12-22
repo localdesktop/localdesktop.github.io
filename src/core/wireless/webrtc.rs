@@ -237,7 +237,7 @@ fn run_session_loop(
     let mut channel_id: Option<ChannelId> = None;
     let mut connected_notified = false;
     let mut video_pts_origin_us: Option<u64> = None;
-    let mut audio_samples_48k: u64 = 0;
+    let mut audio_pts_origin_us: Option<u64> = None;
     let mut last_rx = Instant::now();
     let mut recv_buf = vec![0u8; 65536];
 
@@ -302,8 +302,9 @@ fn run_session_loop(
                             .map(|p| p.pt());
                         if let Some(pt) = pt {
                             // 20 ms at 48 kHz = 960 RTP clock ticks (RFC 7587).
-                            let time = MediaTime::new(audio_samples_48k, Frequency::FORTY_EIGHT_KHZ);
-                            audio_samples_48k = audio_samples_48k.wrapping_add(960);
+                            let origin = *audio_pts_origin_us.get_or_insert(packet.pts_us);
+                            let samples = packet.pts_us.saturating_sub(origin) * 48 / 1000;
+                            let time = MediaTime::new(samples, Frequency::FORTY_EIGHT_KHZ);
                             if let Err(err) = writer.write(pt, Instant::now(), time, packet.data) {
                                 log::debug!("WebRTC audio write error: {err}");
                             }

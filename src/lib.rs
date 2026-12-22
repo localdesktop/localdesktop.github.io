@@ -8,7 +8,7 @@ pub mod android {
     pub mod accessibility;
     pub mod clipboard;
     pub mod external_display;
-    pub mod wireless_audio;
+    pub mod sound;
     pub mod wireless_display;
 
     pub mod main;
@@ -18,7 +18,6 @@ pub mod android {
         pub mod run;
     }
     pub mod backend {
-        pub mod pipewire_standalone_aaudio;
         pub mod wayland;
         pub mod webview;
     }
@@ -32,6 +31,5 @@ pub mod android {
         pub mod fullscreen_immersive;
         pub mod ndk;
         pub mod settings;
-        pub mod webview;
     }
 }
