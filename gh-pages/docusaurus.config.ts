@@ -1,12 +1,37 @@
 import { themes as prismThemes } from "prism-react-renderer";
-import type { Config } from "@docusaurus/types";
+import type { Config, PluginModule } from "@docusaurus/types";
 import type * as Preset from "@docusaurus/preset-classic";
+import type { LoadedContent, PropSidebarItem } from "@docusaurus/plugin-content-docs";
+import type { BlogContent } from "@docusaurus/plugin-content-blog";
 
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
 const downloadUrl = "https://github.com/localdesktop/localdesktop.github.io/releases";
 const repositoryUrl = "https://github.com/localdesktop/localdesktop.github.io";
 const isProd = process.env.NODE_ENV === "production";
+
+const homeData: PluginModule = () => ({
+  name: "home-data",
+  async allContentLoaded({ allContent, actions }) {
+    const docs = allContent["docusaurus-plugin-content-docs"]!.default as LoadedContent;
+    const blog = allContent["docusaurus-plugin-content-blog"]!.default as BlogContent;
+    const { docs: pages, sidebars } = docs.loadedVersions[0];
+    const items = (list: (typeof sidebars)[string]): PropSidebarItem[] =>
+      list.flatMap((item): PropSidebarItem[] => {
+        if (item.type === "category")
+          return [{ type: "category", label: item.label, items: items(item.items), collapsible: false, collapsed: false }];
+        const page = item.type === "doc" && pages.find(({ id }) => id === item.id);
+        return page ? [{ type: "link", label: page.title, href: page.permalink }] : [];
+      });
+    actions.setGlobalData({
+      user: items(sidebars.userSidebar),
+      developer: items(sidebars.developerSidebar),
+      posts: blog.blogPosts
+        .slice(0, 4)
+        .map(({ metadata: { title, date, permalink, description } }) => ({ title, date, permalink, description })),
+    });
+  },
+});
 
 const config: Config = {
   title: "Local Desktop | Linux on Android",
@@ -43,12 +68,19 @@ const config: Config = {
       {
         docs: {
           sidebarPath: "./sidebars.ts",
+          sidebarCollapsible: false,
+          breadcrumbs: false,
           // Please change this to your repo.
           // Remove this to remove the "edit this page" links.
           editUrl:
             "https://github.com/localdesktop/localdesktop.github.io/tree/main/gh-pages/",
         },
         blog: {
+          blogTitle: "News",
+          blogDescription: "Releases, new features and stories from the people who build Local Desktop.",
+          blogSidebarCount: 0,
+          postsPerPage: "ALL",
+          archiveBasePath: null,
           showReadingTime: true,
           feedOptions: {
             type: ["rss", "atom", "json"],
@@ -89,7 +121,11 @@ const config: Config = {
   ],
 
   scripts: [],
-  clientModules: ["./src/client/embedded.ts"],
+  clientModules: [
+    "@fontsource/michroma/latin-400.css",
+    "@fontsource-variable/saira/wght.css",
+    "./src/client/embedded.ts",
+  ].map((path) => require.resolve(path)),
 
   themeConfig: {
     // Replace with your project's social card
@@ -101,78 +137,8 @@ const config: Config = {
           "linux on android, android desktop environment, mobile linux, android virtualization, linux desktop mobile, android linux app, desktop environment android, run linux android, mobile desktop, android terminal, linux mobile app",
       },
     ],
-    navbar: {
-      title: "Local Desktop",
-      logo: {
-        alt: "Local Desktop Logo",
-        src: "img/logo.png",
-      },
-      items: [
-        {
-          type: "docSidebar",
-          sidebarId: "userSidebar",
-          position: "left",
-          label: "User Manual",
-          className: "ld-nav-icon ld-nav-manual",
-        },
-        {
-          type: "docSidebar",
-          sidebarId: "developerSidebar",
-          position: "left",
-          label: "Developer Manual",
-          className: "ld-nav-icon ld-nav-code",
-        },
-        { to: "/blog", label: "News", position: "left", className: "ld-nav-icon ld-nav-news" },
-        { to: "/support-us", label: "Support us", position: "left", className: "ld-nav-icon ld-nav-heart" },
-        {
-          href: repositoryUrl,
-          label: "GitHub",
-          position: "right",
-          className: "ld-nav-icon ld-nav-github",
-        },
-        {
-          href: downloadUrl,
-          label: "Download",
-          position: "right",
-          className: "ld-nav-download",
-        },
-      ],
-    },
-    footer: {
-      links: [
-        {
-          title: "Get started",
-          items: [
-            { label: "Download the APK", href: downloadUrl },
-            { label: "Getting started", to: "/docs/user/getting-started" },
-            { label: "Installing apps", to: "/docs/user/installing-apps" },
-            { label: "Troubleshooting", to: "/docs/user/troubleshooting" },
-          ],
-        },
-        {
-          title: "Learn",
-          items: [
-            { label: "User manual", to: "/docs/user/getting-started" },
-            { label: "Developer manual", to: "/docs/developer/building-the-app" },
-            { label: "How it works", to: "/docs/developer/understanding-the-architecture" },
-            { label: "News", to: "/blog" },
-          ],
-        },
-        {
-          title: "Project",
-          items: [
-            { label: "GitHub", href: repositoryUrl },
-            { label: "Report a bug", href: `${repositoryUrl}/issues` },
-            { label: "Support us", to: "/support-us" },
-            { label: "About", to: "/about" },
-            { label: "Privacy", to: "/privacy" },
-          ],
-        },
-      ],
-      copyright: `Copyright © ${new Date().getFullYear()} Local Desktop. Free and open source.`,
-    },
     colorMode: {
-      defaultMode: "dark",
+      defaultMode: "light",
       disableSwitch: true,
       respectPrefersColorScheme: false,
     },
@@ -180,11 +146,12 @@ const config: Config = {
       theme: prismThemes.nightOwl,
     },
     mermaid: {
-      theme: { light: "neutral", dark: "dark" },
+      theme: { light: "neutral" },
     },
   } satisfies Preset.ThemeConfig,
 
   plugins: [
+    homeData,
     ...(isProd
       ? [
           [
@@ -201,6 +168,7 @@ const config: Config = {
       "@docusaurus/plugin-client-redirects",
       {
         redirects: [
+          { from: ["/blog/page/2", "/blog/archive"], to: "/blog" },
           { from: "/docs/user/1-getting-started", to: "/docs/user/getting-started" },
           { from: "/docs/user/2-creating-a-non-root-user", to: "/docs/user/creating-a-normal-user" },
           { from: "/docs/user/creating-a-non-root-user", to: "/docs/user/creating-a-normal-user" },
