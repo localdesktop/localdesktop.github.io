@@ -13,7 +13,6 @@ assets = [
     "assets/setup-progress.html",
     "assets/unsupported.html",
     "assets/ui",
-    "assets/ld-linux-aarch64.so.1",
 ]
 # Built in release for the app's target and packaged as lib<name>.so, with - as _.
 bins = [{ manifest = "proot/Cargo.toml", bins = ["proot-rs", "proot-rs-loader"] }]

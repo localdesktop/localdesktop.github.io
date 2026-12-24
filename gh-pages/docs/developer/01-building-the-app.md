@@ -88,5 +88,4 @@ Only `arm64-v8a` works. Nobody has finished a port to another processor. These p
 | The folder of the libraries | `lib/arm64-v8a/` in `apk/src/main.rs`, and `native` in `apk/src/res/pb.rs` for bundles |
 | PRoot, with its registers and system calls | `proot/src/arch.rs` |
 | The loader, with its assembly | `proot/src/bin/proot-rs-loader.rs` |
-| The program that tests PRoot | `assets/ld-linux-aarch64.so.1` |
 | The download of Arch Linux | `ARCH_FS_ARCHIVE` in `src/core/config.rs` |

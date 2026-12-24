@@ -21,13 +21,11 @@ use crate::{
 };
 use android_activity::AndroidApp;
 use egui::Color32;
-use ndk::asset::Asset;
 use pacman::{cache_size, Pacman};
 use progress::{megabytes, Meter};
 use std::{
     cell::LazyCell,
     collections::HashSet,
-    ffi::CString,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
@@ -578,10 +576,6 @@ fn setup_machine_id() {
     let _ = symlink("/etc/machine-id", fs_root.join("var/lib/dbus/machine-id"));
 }
 
-pub(super) fn open_asset(android_app: &AndroidApp, name: &str) -> Option<Asset> {
-    android_app.asset_manager().open(&CString::new(name).ok()?)
-}
-
 /// Let the user do things as root, with the password. By name too: a user made by hand in an older
 /// version may not be in the group.
 fn setup_sudo(account: &Account) {
@@ -783,7 +777,7 @@ pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
     let mut steps = Vec::new();
     let needs_rootfs = rootfs_missing();
     if needs_rootfs {
-        if !is_supported(&android_app) {
+        if !is_supported() {
             return PolarBearBackend::WebView("unsupported.html".into());
         }
         steps.extend([Step::Download, Step::Unpack]);

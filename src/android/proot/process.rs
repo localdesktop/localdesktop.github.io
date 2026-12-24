@@ -1,4 +1,4 @@
-use super::{account::Account, desktops, setup::open_asset};
+use super::{account::Account, desktops};
 use crate::android::{
     camera,
     desktop::{
@@ -8,13 +8,9 @@ use crate::android::{
     utils::application_context::get_application_context,
 };
 use crate::core::config;
-use android_activity::AndroidApp;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, ExitStatus, Stdio};
-
-const SUPPORT_CHECK_BINARY: &str = "ld-linux-aarch64.so.1";
 
 /// Files that Android hides from apps: where ours are, which they stand for and what they say.
 pub const FAKE_FILES: &[(&str, &str, &str)] = &[
@@ -59,29 +55,14 @@ fn proot() -> Command {
     process
 }
 
-/// Whether PRoot works on this device. Tried with a program of our own, before anything is
-/// downloaded.
-pub fn is_supported(android_app: &AndroidApp) -> bool {
-    let data_dir = &get_application_context().data_dir;
-    let probe = || -> io::Result<bool> {
-        let asset = open_asset(android_app, SUPPORT_CHECK_BINARY);
-        let program = data_dir.join(SUPPORT_CHECK_BINARY);
-        fs::write(&program, asset.ok_or(io::ErrorKind::NotFound)?.buffer()?)?;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
-        let output = proot()
-            .arg("-r")
-            .arg(data_dir)
-            .args(["-w", "/"])
-            .arg(format!("/{SUPPORT_CHECK_BINARY}"))
-            .arg("--help")
-            .output()?;
-        log::info!("PRoot support check: {output:?}");
-        Ok(output.status.success())
-    };
-    let supported = probe().unwrap_or_else(|error| {
-        log::info!("PRoot support check failed: {error}");
-        false
-    });
+/// Whether PRoot works on this device. Tried with a program of Android, before anything is
+/// downloaded. It is in our folder, as those of Linux will be.
+pub fn is_supported() -> bool {
+    let program = get_application_context().data_dir.join("true");
+    let output = fs::copy("/system/bin/toybox", &program)
+        .and_then(|_| proot().args(["-r", "/"]).arg(&program).output());
+    log::info!("PRoot support check: {output:?}");
+    let supported = output.is_ok_and(|it| it.status.success());
     if !supported {
         log::error!("Device Unsupported");
     }
