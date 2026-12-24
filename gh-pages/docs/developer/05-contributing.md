@@ -42,12 +42,12 @@ A maintainer can set the label for you if you can't.
 ### What happens after you label it
 
 1. The version is bumped on the pull request branch, and CI builds a signed APK. Download the `.apk` from the Actions run and install it over the version from GitHub Releases: they have the same signature, so your Linux installation stays.
-2. When the pull request is merged, a `v*.*.*` tag is pushed. The tag builds the release APK, the AAB for Google Play and the [offline manuals](/docs/developer/building-the-offline-manuals), and creates the GitHub Release with them.
+2. When the pull request is merged, a `v*.*.*` tag is pushed. The tag builds the release APKs and the [User Manual](/docs/developer/building-the-offline-manuals), and creates the GitHub Release with them. It also builds the AAB, which only goes to Google Play.
 3. The AAB is released on Google Play's production track, and reaches everyone once Google has reviewed it.
 
 Pull requests labeled `release:docs` don't build an APK.
 
-CI builds with NDK r28, so the native libraries have the 16 KB ELF alignment that Google Play asks for. `scripts/check_elf_alignment.sh` checks it.
+Google Play asks for native libraries with 16 KB alignment, and `cargo apk` takes care of that. To check a library, run `llvm-objdump -p <lib>.so | grep LOAD` from the NDK: it shows `align 2**14`.
 
 ## Working with a coding agent
 

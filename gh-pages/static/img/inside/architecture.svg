@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 416" width="720" height="416" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The parts of Local Desktop and what goes between them</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="416" rx="8" fill="#e4e6ee"/>
+<rect x="40" y="20" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="130" y="40.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Screen</text>
+<text x="130" y="60" font-size="13.5" fill="#4f5b62" text-anchor="middle">phone, monitor, browser</text>
+<rect x="270" y="20" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="40.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Input</text>
+<text x="360" y="60" font-size="13.5" fill="#4f5b62" text-anchor="middle">fingers, mouse, keys</text>
+<rect x="500" y="20" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="590" y="40.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Sound</text>
+<text x="590" y="60" font-size="13.5" fill="#4f5b62" text-anchor="middle">AudioTrack</text>
+<rect x="20" y="116" width="680" height="108" rx="8" fill="#f4f5f9" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="245" y="143" font-size="14" fill="#4f5b62" text-anchor="middle">The app: one Android process</text>
+<rect x="40" y="158" width="410" height="50" rx="5" fill="#14201a"/>
+<text x="245" y="178.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">android_main</text>
+<text x="245" y="198" font-size="13.5" fill="#fff" text-anchor="middle">Wayland compositor, shell and our own apps</text>
+<rect x="500" y="158" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="590" y="178.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Speaker</text>
+<text x="590" y="198" font-size="13.5" fill="#4f5b62" text-anchor="middle">a thread of its own</text>
+<rect x="20" y="300" width="680" height="100" rx="8" fill="#f4f5f9" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="388" font-size="14" fill="#4f5b62" text-anchor="middle">Arch Linux: ordinary processes of the same app, traced by PRoot</text>
+<rect x="40" y="316" width="180" height="50" rx="5" fill="#55e06c"/>
+<text x="130" y="336.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Linux apps</text>
+<text x="130" y="356" font-size="13.5" fill="#0f1c14" text-anchor="middle">Firefox, Kate, ...</text>
+<rect x="270" y="316" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="336.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Login shell</text>
+<text x="360" y="356" font-size="13.5" fill="#4f5b62" text-anchor="middle">starts the apps</text>
+<rect x="500" y="316" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="590" y="336.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">PulseAudio</text>
+<text x="590" y="356" font-size="13.5" fill="#4f5b62" text-anchor="middle">mixes the sound</text>
+<path d="M130 156V74" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="140" y="100" font-size="14" fill="#4f5b62" text-anchor="start">frames</text>
+<path d="M360 72V154" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="370" y="100" font-size="14" fill="#4f5b62" text-anchor="start">events</text>
+<path d="M590 156V74" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="600" y="100" font-size="14" fill="#4f5b62" text-anchor="start">samples</text>
+<path d="M100 314V212" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M160 210V312" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="90" y="267" font-size="14" fill="#4f5b62" text-anchor="end">draw</text>
+<text x="170" y="267" font-size="14" fill="#0a5f2a" text-anchor="start">input, sizes</text>
+<path d="M360 210V312" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="370" y="267" font-size="14" fill="#0a5f2a" text-anchor="start">commands</text>
+<path d="M590 314V212" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="600" y="267" font-size="14" fill="#4f5b62" text-anchor="start">a pipe</text>
+<path d="M268 341H224" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+</svg>

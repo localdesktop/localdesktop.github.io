@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" width="720" height="360" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>How the compositor places a menu</title>
+<rect width="720" height="360" rx="8" fill="#e4e6ee"/>
+<text x="180" y="30" font-size="14" fill="#4f5b62" text-anchor="middle" font-weight="600">It fits</text>
+<rect x="25" y="44" width="310" height="270" rx="5" fill="#14201a"/>
+<text x="325" y="64" font-size="12" fill="#9fb0a6" text-anchor="end">the screen</text>
+<rect x="65" y="84" width="230" height="90" rx="5" fill="#ffffff"/>
+<rect x="77" y="96" width="54" height="24" rx="5" fill="#55e06c"/>
+<text x="104" y="113" font-size="14" fill="#0f1c14" text-anchor="middle">File</text>
+<rect x="77" y="120" width="120" height="130" rx="0" fill="#f1f1f6" stroke="#0a5f2a" stroke-width="2"/>
+<text x="137" y="150" font-size="14" fill="#0f1c14" text-anchor="middle">the menu</text>
+<circle cx="77" cy="120" r="6" fill="#0a5f2a"/>
+<text x="211" y="204" font-size="13" fill="#ffffff">anchor:</text>
+<text x="211" y="222" font-size="13" fill="#ffffff">bottom left</text>
+<text x="211" y="240" font-size="13" fill="#ffffff">gravity:</text>
+<text x="211" y="258" font-size="13" fill="#ffffff">bottom right</text>
+<text x="540" y="30" font-size="14" fill="#4f5b62" text-anchor="middle" font-weight="600">It does not fit</text>
+<rect x="385" y="44" width="310" height="270" rx="5" fill="#14201a"/>
+<text x="685" y="64" font-size="12" fill="#9fb0a6" text-anchor="end">the screen</text>
+<rect x="425" y="220" width="230" height="80" rx="5" fill="#ffffff"/>
+<rect x="437" y="232" width="54" height="24" rx="5" fill="#55e06c"/>
+<text x="464" y="249" font-size="14" fill="#0f1c14" text-anchor="middle">File</text>
+<path d="M437 314V256H557V314" fill="none" stroke="#9fb0a6" stroke-width="1.5" stroke-dasharray="5 4"/>
+<rect x="437" y="102" width="120" height="130" rx="0" fill="#f1f1f6" stroke="#0a5f2a" stroke-width="2"/>
+<text x="497" y="170" font-size="14" fill="#0f1c14" text-anchor="middle">the menu</text>
+<circle cx="437" cy="232" r="6" fill="#0a5f2a"/>
+<text x="571" y="124" font-size="13" fill="#ffffff">no room below:</text>
+<text x="571" y="142" font-size="13" fill="#ffffff">flip_y turns</text>
+<text x="571" y="160" font-size="13" fill="#ffffff">anchor and</text>
+<text x="571" y="178" font-size="13" fill="#ffffff">gravity over</text>
+<text x="360" y="342" font-size="14" fill="#4f5b62" text-anchor="middle">The green button is the anchor rectangle. The app only gives the rules.</text>
+</svg>

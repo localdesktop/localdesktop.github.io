@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 214" width="720" height="214" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>How a program starts under PRoot</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker></defs>
+<rect width="720" height="214" rx="8" fill="#e4e6ee"/>
+<rect x="20" y="22" width="200" height="50" rx="5" fill="#14201a"/>
+<text x="120" y="42.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">The shell</text>
+<text x="120" y="62" font-size="13.5" fill="#fff" text-anchor="middle">calls execve for ls</text>
+<rect x="260" y="22" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="42.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">The tracer</text>
+<text x="360" y="62" font-size="13.5" fill="#4f5b62" text-anchor="middle">swaps in the loader</text>
+<rect x="500" y="22" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="600" y="42.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Android&#x27;s kernel</text>
+<text x="600" y="62" font-size="13.5" fill="#4f5b62" text-anchor="middle">starts the loader</text>
+<rect x="500" y="112" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="600" y="132.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">The tracer</text>
+<text x="600" y="152" font-size="13.5" fill="#4f5b62" text-anchor="middle">writes what to map</text>
+<rect x="260" y="112" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="132.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">The loader</text>
+<text x="360" y="152" font-size="13.5" fill="#4f5b62" text-anchor="middle">maps ls and ld-linux</text>
+<rect x="20" y="112" width="200" height="50" rx="5" fill="#55e06c"/>
+<text x="120" y="132.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">ls</text>
+<text x="120" y="152" font-size="13.5" fill="#0f1c14" text-anchor="middle">runs</text>
+<path d="M222 47H256" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M462 47H496" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M600 74V108" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M498 137H464" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M258 137H224" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="360" y="192" font-size="14" fill="#4f5b62" text-anchor="middle">The same process all the way, with the same PID and the same terminal</text>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 318" width="720" height="318" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>Changes wait until the commit</title>
+<defs><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="318" rx="8" fill="#e4e6ee"/>
+<text x="20" y="32" font-size="14" fill="#4f5b62" font-weight="600">App sends</text>
+<text x="292" y="32" font-size="14" fill="#4f5b62" font-weight="600">Pending</text>
+<text x="500" y="32" font-size="14" fill="#4f5b62" font-weight="600">Current: on the screen</text>
+<rect x="286" y="44" width="150" height="212" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<rect x="494" y="44" width="206" height="212" rx="5" fill="#ffffff" stroke="#0a5f2a" stroke-width="2"/>
+<text x="20" y="78" font-size="14" fill="#0a5f2a" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">attach(buffer 12)</text>
+<path d="M236 73L282 73" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="361" y="78" font-size="15" fill="#0f1c14" text-anchor="middle">buffer 12</text>
+<text x="597" y="78" font-size="15" fill="#0f1c14" text-anchor="middle">buffer 10</text>
+<text x="20" y="122" font-size="14" fill="#0a5f2a" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">damage(20, 20, 216, 216)</text>
+<path d="M236 117L282 117" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="361" y="122" font-size="15" fill="#0f1c14" text-anchor="middle">that area</text>
+<text x="20" y="166" font-size="14" fill="#0a5f2a" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">set_buffer_scale(2)</text>
+<path d="M236 161L282 161" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="361" y="166" font-size="15" fill="#0f1c14" text-anchor="middle">scale 2</text>
+<text x="597" y="166" font-size="15" fill="#0f1c14" text-anchor="middle">scale 1</text>
+<text x="20" y="210" font-size="14" fill="#0a5f2a" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">frame(new id 13)</text>
+<path d="M236 205L282 205" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="361" y="210" font-size="15" fill="#0f1c14" text-anchor="middle">callback 13</text>
+<text x="20" y="286" font-size="14" fill="#0a5f2a" font-weight="600" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">commit()</text>
+<path d="M96 281H361V260" fill="none" stroke="#0a5f2a" stroke-width="2"/>
+<path d="M361 281H597V260" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="480" y="303" font-size="14" fill="#4f5b62" text-anchor="middle">everything at once</text>
+</svg>

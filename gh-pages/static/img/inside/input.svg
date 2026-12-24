@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 308" width="720" height="308" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The way of input from Android to an app</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker></defs>
+<rect width="720" height="308" rx="8" fill="#e4e6ee"/>
+<rect x="20" y="24" width="160" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="100" y="44.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Fingers</text>
+<text x="100" y="64" font-size="13.5" fill="#4f5b62" text-anchor="middle">screen or trackpad</text>
+<rect x="20" y="94" width="160" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="100" y="114.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Mouse, pen</text>
+<text x="100" y="134" font-size="13.5" fill="#4f5b62" text-anchor="middle">phone or monitor</text>
+<rect x="20" y="164" width="160" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="100" y="184.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Real keyboard</text>
+<text x="100" y="204" font-size="13.5" fill="#4f5b62" text-anchor="middle">scan codes</text>
+<rect x="20" y="234" width="160" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="100" y="254.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Android's keyboard</text>
+<text x="100" y="274" font-size="13.5" fill="#4f5b62" text-anchor="middle">text</text>
+<path d="M183 49L216 49" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="220" y="24" width="140" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="290" y="44.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Gestures</text>
+<text x="290" y="64" font-size="13.5" fill="#4f5b62" text-anchor="middle">click, scroll, pinch</text>
+<path d="M363 49L396 49" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M183 119L396 119" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M183 189L396 189" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M183 259L216 259" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="220" y="234" width="140" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="290" y="254.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Typing</text>
+<text x="290" y="274" font-size="13.5" fill="#4f5b62" text-anchor="middle">keys, or text input</text>
+<path d="M363 259L396 259" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="400" y="24" width="130" height="260" rx="5" fill="#14201a"/>
+<text x="465" y="120" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Desktop</text>
+<text x="465" y="146" font-size="13.5" fill="#fff" text-anchor="middle">What is under</text>
+<text x="465" y="164" font-size="13.5" fill="#fff" text-anchor="middle">the pointer?</text>
+<text x="465" y="190" font-size="13.5" fill="#fff" text-anchor="middle">Who has</text>
+<text x="465" y="208" font-size="13.5" fill="#fff" text-anchor="middle">the keys?</text>
+<path d="M533 84L566 84" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="570" y="59" width="130" height="50" rx="5" fill="#55e06c"/>
+<text x="635" y="79.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Linux app</text>
+<text x="635" y="99" font-size="13.5" fill="#0f1c14" text-anchor="middle">through Wayland</text>
+<path d="M533 224L566 224" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="570" y="199" width="130" height="50" rx="5" fill="#55e06c"/>
+<text x="635" y="219.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Shell, our apps</text>
+<text x="635" y="239" font-size="13.5" fill="#0f1c14" text-anchor="middle">through egui</text>
+</svg>

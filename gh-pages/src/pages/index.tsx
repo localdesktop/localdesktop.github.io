@@ -23,7 +23,7 @@ const FEATURES = [
     title: "One app, one tap",
     icon: "download" as PixelIconName,
     color: "blue",
-    body: "There is no second app to install, no VNC viewer and no X server to configure. The first launch downloads Arch Linux ARM, installs the Xfce desktop and opens it, all from a single APK.",
+    body: "There is no second app to install, no VNC viewer and no X server to configure. The first launch downloads Arch Linux ARM, sets up the desktop and opens it, all from a single APK.",
   },
   {
     title: "Native Wayland compositor",
@@ -71,7 +71,7 @@ const STEPS = [
   },
   {
     title: "A compositor in the app",
-    body: "Linux desktops need a display server. Local Desktop ships its own Wayland compositor inside the Android app, and Xfce (or KDE, or any other Wayland desktop) connects to it as a normal Wayland client.",
+    body: "Linux desktops need a display server. Local Desktop ships its own Wayland compositor inside the Android app, which is also the desktop itself: the dock, the menu bar, the windows and apps such as Files and Terminal. Linux apps connect to it as normal Wayland clients.",
   },
   {
     title: "Input and audio bridged in",
@@ -117,8 +117,8 @@ const FAQ = [
 const GUIDES = [
   { to: "/docs/user/getting-started", title: "Getting started", body: "What you need, the first install, and how to keep Android from closing the desktop." },
   { to: "/docs/user/installing-apps", title: "Installing apps", body: "Find, install, update and remove apps with pacman, and build community packages from the AUR." },
-  { to: "/docs/user/creating-a-normal-user", title: "Creating a normal user", body: "Set up your own account with sudo instead of working as root." },
-  { to: "/docs/user/changing-the-desktop-environment", title: "Changing the desktop environment", body: "Replace Xfce with KDE Plasma or another Wayland desktop environment." },
+  { to: "/docs/user/using-the-desktop", title: "Using the desktop", body: "The dock, the menu bar, windows, touch gestures and the keyboard." },
+  { to: "/docs/user/changing-settings", title: "Changing settings", body: "Dark mode, sizes, your password, and Xfce as another desktop." },
   { to: "/docs/user/using-an-external-display", title: "Using an external display", body: "Use a monitor with the phone as a trackpad, and every gesture it supports." },
   { to: "/docs/developer/understanding-the-architecture", title: "Understanding the architecture", body: "A deeper tour of proot, Wayland and the Rust code behind the app." },
 ];
@@ -167,7 +167,7 @@ export default function Home(): ReactNode {
               Run a real Linux desktop on <span className={styles.accent}>Android.</span>
             </Heading>
             <p className={styles.lead}>
-              Arch Linux ARM and the Xfce desktop on your phone or tablet, drawn by the app's own Wayland
+              Arch Linux ARM and a desktop made for touch on your phone or tablet, drawn by the app's own Wayland
               compositor. No root, no extra apps.
             </p>
             <div className={styles.actions}>
@@ -252,17 +252,17 @@ export default function Home(): ReactNode {
                 <span />
                 <span />
                 <span />
-                <b>root@localdesktop</b>
+                <b>you@localdesktop</b>
               </div>
               <pre>
-                <span className={styles.prompt}>#</span> pacman -Syu libreoffice-fresh{"\n"}
+                <span className={styles.prompt}>$</span> sudo pacman -Syu libreoffice-fresh{"\n"}
                 <span className={styles.dim}>resolving dependencies...</span>
                 {"\n"}
                 <span className={styles.dim}>:: Proceed with installation? [Y/n]</span> y{"\n"}
                 <span className={styles.ok}>installing libreoffice-fresh...</span>
                 {"\n"}
-                <span className={styles.prompt}>#</span> yay -S visual-studio-code-bin{"\n"}
-                <span className={styles.prompt}>#</span> <span className={styles.cursor} />
+                <span className={styles.prompt}>$</span> yay -S visual-studio-code-bin{"\n"}
+                <span className={styles.prompt}>$</span> <span className={styles.cursor} />
               </pre>
               <p>
                 Installing software works like on any Arch system. See{" "}

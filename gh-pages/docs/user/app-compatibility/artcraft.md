@@ -11,7 +11,7 @@ The image and video generation runs on ArtCraft's servers, not on your phone. Th
 
 ## Use the web app (recommended)
 
-ArtCraft also runs in a browser. Open Firefox, which comes with Local Desktop, and go to:
+ArtCraft also runs in a browser. Open Firefox and go to:
 
 ```
 https://app.getartcraft.com
@@ -25,7 +25,7 @@ ArtCraft publishes a ready package for Arch Linux on ARM, and it installs fine:
 
 ```bash
 curl -LO https://github.com/storytold/artcraft/releases/download/artcraft-v0.41.1/artcraft-0.41.1-linux-aarch64.pkg.tar.zst
-pacman -U artcraft-0.41.1-linux-aarch64.pkg.tar.zst
+sudo pacman -U artcraft-0.41.1-linux-aarch64.pkg.tar.zst
 ```
 
 But its window stays empty. The desktop app shows its interface with WebKitGTK, a web engine, and WebKitGTK's page process exits right after it starts in Local Desktop. We saw the same on an Android emulator and on a OnePlus Open, also with WebKit's sandbox turned off. Until that's fixed, use the web app.
@@ -33,7 +33,7 @@ But its window stays empty. The desktop app shows its interface with WebKitGTK, 
 If you installed it, remove it with:
 
 ```bash
-pacman -Rns ai.artcraft.app
+sudo pacman -Rns ai.artcraft.app
 ```
 
 The version in the link above was the newest when we tested. Check ArtCraft's [releases](https://github.com/storytold/artcraft/releases) for a newer one, and if a newer version works for you, please tell us in [GitHub Discussions](https://github.com/localdesktop/localdesktop.github.io/discussions).

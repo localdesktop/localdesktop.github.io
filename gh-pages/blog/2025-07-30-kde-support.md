@@ -8,10 +8,13 @@ We're excited to announce that our experiments with **KDE Plasma** have yielded 
 
 ![KDE Plasma on Local Desktop](/img/kde.webp)
 
+:::note
+Local Desktop now has [its own desktop](/docs/user/using-the-desktop), and uses KDE apps in it. KDE Plasma can't be started instead of it any more.
+:::
+
 ## How to
 
-Please visit [this document](/docs/user/changing-the-desktop-environment) for detailed instructions.
-In simpler terms, just add the following configuration to your `localdesktop.toml` file:
+Add the following configuration to your `localdesktop.toml` file:
 
 ```toml title="/etc/localdesktop/localdesktop.toml"
 [command]

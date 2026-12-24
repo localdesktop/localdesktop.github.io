@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 404" width="720" height="404" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The bytes of one message</title>
+<rect width="720" height="404" rx="8" fill="#e4e6ee"/>
+<text x="28" y="36" font-size="15" fill="#0f1c14" font-weight="600" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_toplevel#9.set_title(&quot;Made by hand&quot;)</text>
+<rect x="28" y="58" width="200" height="36" rx="5" fill="#55e06c"/>
+<text x="128" y="82" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">09 00 00 00</text>
+<text x="248" y="74" font-size="15" fill="#0f1c14" font-weight="600">Object 9</text>
+<text x="248" y="92" font-size="14" fill="#4f5b62">the window (an xdg_toplevel)</text>
+<rect x="28" y="106" width="97" height="36" rx="5" fill="#55e06c"/>
+<text x="76.5" y="130" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">02 00</text>
+<rect x="131" y="106" width="97" height="36" rx="5" fill="#55e06c"/>
+<text x="179.5" y="130" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">1c 00</text>
+<text x="248" y="122" font-size="15" fill="#0f1c14" font-weight="600">Message 2, 28 bytes in all</text>
+<text x="248" y="140" font-size="14" fill="#4f5b62">set_title is number 2 of its interface</text>
+<rect x="28" y="154" width="200" height="36" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="128" y="178" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">0d 00 00 00</text>
+<text x="248" y="170" font-size="15" fill="#0f1c14" font-weight="600">A text of 13 bytes</text>
+<text x="248" y="188" font-size="14" fill="#4f5b62">12 letters and a zero at the end</text>
+<rect x="28" y="202" width="200" height="36" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="128" y="226" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">4d 61 64 65</text>
+<text x="248" y="226" font-size="15" fill="#0f1c14" font-weight="600">M a d e</text>
+<rect x="28" y="250" width="200" height="36" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="128" y="274" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">20 62 79 20</text>
+<text x="248" y="274" font-size="15" fill="#0f1c14" font-weight="600">space b y space</text>
+<rect x="28" y="298" width="200" height="36" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="128" y="322" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">68 61 6e 64</text>
+<text x="248" y="322" font-size="15" fill="#0f1c14" font-weight="600">h a n d</text>
+<rect x="28" y="346" width="200" height="36" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="128" y="370" font-size="16" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">00 00 00 00</text>
+<text x="248" y="362" font-size="15" fill="#0f1c14" font-weight="600">The zero, and three more</text>
+<text x="248" y="380" font-size="14" fill="#4f5b62">every argument fills whole words of 4 bytes</text>
+</svg>

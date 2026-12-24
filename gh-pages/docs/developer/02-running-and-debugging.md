@@ -34,7 +34,7 @@ If the session stops with "No arm64 lldb-server found", see [Debugger can't find
 Other ways to run:
 
 - <kbd>Ctrl</kbd> + <kbd>F5</kbd> builds, installs and starts the app without the debugger. Stopping the session stops the app.
-- `Local Desktop: Attach to Running App` attaches to a process that's already running: the app itself, or one of its children such as proot or PulseAudio.
+- `Local Desktop: Attach to Running App` attaches to a process that's already running: the app itself, or PRoot. Linux programs such as PulseAudio can't be debugged this way: a process can only have one tracer, and theirs is PRoot.
 - In `.vscode/launch.json` you can set `"device": "pick"` to always choose a device, `"build": false` to reuse the last APK, `"stopOnEntry": true`, or `"lldbServerLog": true` to troubleshoot the debugger.
 
 > **Tip**: You can debug the app on a physical device or on an arm64 emulator. Emulators that translate arm64 code on an x86_64 image can only run the app, not debug it.

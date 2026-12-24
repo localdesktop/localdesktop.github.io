@@ -201,10 +201,12 @@ const config: Config = {
       {
         redirects: [
           { from: "/docs/user/1-getting-started", to: "/docs/user/getting-started" },
-          { from: "/docs/user/2-creating-a-non-root-user", to: "/docs/user/creating-a-normal-user" },
-          { from: "/docs/user/creating-a-non-root-user", to: "/docs/user/creating-a-normal-user" },
-          { from: "/docs/user/3-custom-de", to: "/docs/user/changing-the-desktop-environment" },
-          { from: "/docs/user/custom-de", to: "/docs/user/changing-the-desktop-environment" },
+          { from: "/docs/user/2-creating-a-non-root-user", to: "/docs/user/changing-settings#account" },
+          { from: "/docs/user/creating-a-non-root-user", to: "/docs/user/changing-settings#account" },
+          { from: "/docs/user/3-custom-de", to: "/docs/user/changing-settings#choose-another-desktop" },
+          { from: "/docs/user/custom-de", to: "/docs/user/changing-settings#choose-another-desktop" },
+          { from: "/docs/user/creating-a-normal-user", to: "/docs/user/changing-settings#account" },
+          { from: "/docs/user/changing-the-desktop-environment", to: "/docs/user/changing-settings#choose-another-desktop" },
           { from: "/docs/user/4-configurations", to: "/docs/user/changing-settings" },
           { from: "/docs/user/configurations", to: "/docs/user/changing-settings" },
           { from: "/docs/user/5-android-storage", to: "/docs/user/sharing-files-with-android" },

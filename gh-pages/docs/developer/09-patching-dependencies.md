@@ -1,25 +1,53 @@
 ---
 title: Patching dependencies
-description: Which upstream projects Local Desktop patches, what each patch does, and what replaced the ones it no longer needs.
+description: The one upstream project that Local Desktop still patches, Mesa for the GPU, with how to build and update it, and what to consider before adding another patch.
 ---
 
-There is a `patches` folder at the root of the repository, for upstream projects that we had to change.
+All libraries in `Cargo.toml` come unchanged from crates.io, and nearly everything in Linux comes unchanged from Arch Linux ARM. One thing doesn't: **Mesa**, the project with Linux' GPU drivers. This page is about that build, in `patches/build-mesa/`. What the drivers do for apps is in [Drawing the desktop](/docs/developer/inside/drawing-the-desktop#apps-that-use-the-gpu).
 
-Local Desktop is built on top of niche, cutting-edge technologies, and we used to carry patched copies of several of them. Each one took a while to understand, to update and to build, so we now ask what we need from a library before we patch it. Often that is so little that our own code does it in fewer lines than the patch.
+## Why our own Mesa
 
-## build-mesa
+- **A driver that Arch leaves out.** Android lets apps open `/dev/kgsl-3d0`, the GPU device of phones with a Qualcomm chip. Mesa's driver Turnip can use it, but only if it was built for that (`-Dfreedreno-kmds=kgsl`), and the one in Arch Linux ARM isn't.
+- **One patch.** On Wayland, Mesa only draws OpenGL with the GPU if the compositor names a Linux GPU device for it, a *render node*. Android has none that ours could name. With `0001-egl-wayland-zink-kopper-without-render-node.patch`, setting `LIBGL_KOPPER_DRI2` makes Mesa go on without one. The text at the top of the file explains the details.
 
-A Docker build of [Mesa](https://mesa3d.org) for the Arch Linux ARM guest, producing `assets/guest-mesa.tar.xz` (run `patches/build-mesa/build.sh`, which needs Docker with `linux/arm64`). It enables the KGSL backend for Turnip, which Arch Linux ARM's Mesa leaves out, and carries one patch: Zink can present through kopper on Wayland compositors that offer no DRM render node, which is how labwc runs under proot. See [Understanding the architecture](/docs/developer/understanding-the-architecture#gpu-acceleration-in-the-guest).
+It is installed in `/opt/localdesktop-mesa`, next to Arch's own Mesa and with another version name, so the two don't get in each other's way and `pacman` never touches it. `env.sh` switches to it, but only if `vkprobe`, a tiny program of ours, finds a GPU that Turnip supports. On all other phones Arch's Mesa stays in charge and draws with the CPU.
 
-## What we no longer patch
+## Building it
 
-| Project | What replaced it |
-|---|---|
-| [termux/proot](https://github.com/termux/proot) | Our own PRoot in Rust, in the `proot/` workspace. It keeps the on-disk formats (`.proot-meta-file.*` files and `--link2symlink` hard links), so existing installs keep working |
-| xbuild | `cargo apk`, in `apk/`. What we patched is now plain `src/android/AndroidManifest.xml` or part of `cargo apk` |
-| winit | `src/android/app/event_loop.rs`, directly on `android-activity` |
-| PipeWire and WirePlumber for Android | [A pipe](/docs/developer/bridging-sound-to-android) from PulseAudio in the guest |
-| [Smithay](https://github.com/Smithay/smithay) | [Our own Wayland server](/docs/developer/understanding-the-architecture#the-frame-loop) for a single window, in `src/android/backend/wayland/` |
-| libxkbcommon | Nothing. labwc has a keymap of its own, so we only send it key codes |
+You need Docker that can run `linux/arm64`: natively on a Mac with Apple silicon, through QEMU elsewhere, which is slow.
 
-The old patches are in the git history, for example `git log -- patches/smithay`.
+```sh
+patches/build-mesa/build.sh
+```
+
+This writes `assets/guest-mesa.tar.xz`, which is committed, so nobody else has to do this to build the app. Commit the new one together with your change.
+
+To move to a new version of Mesa, change `MESA_VERSION` in the `Dockerfile` and build again. If the patch no longer fits, the build stops there.
+
+## Testing it
+
+You need a phone with a Qualcomm chip. Everywhere else, emulators included, the drivers aren't even unpacked, and a broken build looks fine. In the terminal of the desktop:
+
+```sh
+sudo pacman -S --needed mesa-utils
+eglinfo -B -p wayland | grep renderer
+```
+
+The answer should have `zink` and `Turnip` in it. If it says `llvmpipe`, the CPU draws. If your new build doesn't seem to arrive on the phone at all, [the old one was kept](/docs/developer/inside/setting-up-linux#the-graphics-drivers).
+
+To see whether a problem comes from our Mesa, start the app with the one from Arch. (To do that for the whole desktop, see [Setting up Linux](/docs/developer/inside/setting-up-linux#the-graphics-drivers).)
+
+```sh
+env -u VK_ADD_DRIVER_FILES -u MESA_LOADER_DRIVER_OVERRIDE \
+  -u __EGL_VENDOR_LIBRARY_FILENAMES -u __GLX_VENDOR_LIBRARY_NAME firefox
+```
+
+## Before you add a patch
+
+A patch is work forever: somebody has to understand it, and make it fit again, for every new version. So ask in this order:
+
+1. Can we do without it, or do the little we need ourselves?
+2. Will the project take the change? Then send it there, and wait for the release.
+3. If it has to be a patch, do it like the one for Mesa: a single file in `patches/`, applied to the original source during the build, with the reason at its top. Then whoever updates it knows when it can go.
+
+The old patches are in the history: `git log -- patches`.

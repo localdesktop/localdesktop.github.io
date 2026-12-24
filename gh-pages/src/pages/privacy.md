@@ -21,7 +21,7 @@ We are committed to being transparent about what we collect and why.
 
 ## 1. Local Desktop App
 
-The Local Desktop app **does not ask for or intentionally collect personal information** such as your name, email address, location, contacts, camera data, or the contents of your files.
+The Local Desktop app **does not ask for or intentionally collect personal information** such as your name, email address, location, contacts, camera data, or the contents of your files. The password you choose for Linux stays on your device.
 
 However, we use **Sentry** for crash reporting and diagnostics. When the app encounters an error, Sentry may collect technical information such as:
 

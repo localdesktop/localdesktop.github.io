@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 550" width="720" height="550" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>What happens between a key press and a pixel</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="550" rx="8" fill="#e4e6ee"/>
+<path d="M110 50V536" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M360 50V536" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M610 50V536" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M113 96L356 106" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="182" y="76.7" width="106" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="235" y="90" font-size="14" fill="#0f1c14" text-anchor="middle">key 35 pressed</text>
+<rect x="245" y="124" width="230" height="33" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="145" font-size="14" fill="#0f1c14" text-anchor="middle">Which window has the focus?</text>
+<path d="M363 191L606 201" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="418" y="171.7" width="134" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="485" y="185" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_keyboard.key</text>
+<rect x="515" y="219" width="190" height="71" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="610" y="240" font-size="14" fill="#0f1c14" text-anchor="middle">Key 35 is an h here:</text>
+<text x="610" y="259" font-size="14" fill="#0f1c14" text-anchor="middle">draw the text again,</text>
+<text x="610" y="278" font-size="14" fill="#0f1c14" text-anchor="middle">into its own memory</text>
+<path d="M607 324L364 334" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="409.6" y="304.7" width="150.8" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="485" y="318" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_surface.commit</text>
+<rect x="270" y="352" width="180" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="373" font-size="14" fill="#0f1c14" text-anchor="middle">Draw all windows</text>
+<text x="360" y="392" font-size="14" fill="#0f1c14" text-anchor="middle">into one picture</text>
+<path d="M357 438L114 448" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="171.5" y="418.7" width="127" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="235" y="432" font-size="14" fill="#0a5f2a" text-anchor="middle">show this picture</text>
+<rect x="15" y="466" width="190" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="110" y="487" font-size="14" fill="#0f1c14" text-anchor="middle">At the next refresh</text>
+<text x="110" y="506" font-size="14" fill="#0f1c14" text-anchor="middle">the h is on the screen</text>
+<rect x="25" y="14" width="170" height="36" rx="5" fill="#14201a"/>
+<text x="110" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Kernel and devices</text>
+<rect x="295" y="14" width="130" height="36" rx="5" fill="#14201a"/>
+<text x="360" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Compositor</text>
+<rect x="555" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="610" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">App</text>
+</svg>

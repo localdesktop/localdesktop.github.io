@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 528" width="720" height="528" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>A request that needs permission names the event that gave it</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="528" rx="8" fill="#e4e6ee"/>
+<path d="M90 50V514" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M350 50V514" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M620 50V514" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M93 96L346 106" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="149.5" y="76.7" width="141" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="220" y="90" font-size="14" fill="#0f1c14" text-anchor="middle">press on the window</text>
+<path d="M353 142L616 152" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="371.8" y="122.7" width="226.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="485" y="136" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_pointer.button(18, ...)</text>
+<rect x="528" y="170" width="180" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="618" y="191" font-size="14" fill="#0f1c14" text-anchor="middle">That was on my own</text>
+<text x="618" y="210" font-size="14" fill="#0f1c14" text-anchor="middle">title bar: move me</text>
+<path d="M617 256L354 266" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="367.6" y="236.7" width="234.8" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="485" y="250" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_toplevel.move(seat, 18)</text>
+<rect x="245" y="284" width="210" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="350" y="305" font-size="14" fill="#0f1c14" text-anchor="middle">Was 18 a press, and is</text>
+<text x="350" y="324" font-size="14" fill="#0f1c14" text-anchor="middle">the button still down?</text>
+<path d="M353 370L616 380" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="392.8" y="350.7" width="184.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="485" y="364" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_pointer.leave(...)</text>
+<path d="M93 416L346 426" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="167" y="396.7" width="106" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="220" y="410" font-size="14" fill="#0f1c14" text-anchor="middle">move the mouse</text>
+<rect x="245" y="444" width="210" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="350" y="465" font-size="14" fill="#0f1c14" text-anchor="middle">Moves the window itself.</text>
+<text x="350" y="484" font-size="14" fill="#0f1c14" text-anchor="middle">The app hears nothing.</text>
+<rect x="35" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="90" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Person</text>
+<rect x="285" y="14" width="130" height="36" rx="5" fill="#14201a"/>
+<text x="350" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Compositor</text>
+<rect x="565" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="620" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">App</text>
+</svg>
