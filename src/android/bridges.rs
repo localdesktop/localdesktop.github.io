@@ -295,7 +295,7 @@ pub fn wished() -> Option<Action> {
 
 /// What to tell while Android asks the user.
 pub fn waiting() -> &'static str {
-    match external_display::with_surface(|it| it.is_some()) {
+    match external_display::with_surfaces(|it| !it.is_empty()) {
         true => "Continue on the phone",
         false => "Waiting for Android",
     }

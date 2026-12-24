@@ -8,9 +8,13 @@ use egui::{
     Vec2,
 };
 
-use super::{frame::glide, icons, theme, widgets, Action, Shared};
+use super::{
+    frame::glide,
+    spaces::{self, Slides},
+    theme, widgets, Action, Shared,
+};
 use crate::android::desktop::{
-    server::Server,
+    server::{Screen, Server},
     windows::{Window, WindowId, NARROW},
 };
 
@@ -23,6 +27,8 @@ const LABEL: f32 = 36.0;
 const LARGEST: f32 = 0.8;
 /// Someone who presses Alt+Tab only briefly doesn't want to see the panel.
 const PATIENCE: Duration = Duration::from_millis(140);
+/// A window that is quickly pushed up closes, in seconds and points.
+const FLICK: (f64, f32) = (0.35, 80.0);
 /// An app in the panel of Alt+Tab.
 const TILE: f32 = 92.0;
 
@@ -32,12 +38,17 @@ pub struct Switcher {
     /// How far the windows are on the way to their places, from 0 to 1.
     pub part: f32,
     places: Vec<(WindowId, Rect)>,
-    columns: usize,
     /// The one the arrow keys or the pointer went to.
     chosen: Option<WindowId>,
-    /// The one a finger pushes up, and how far.
-    pushed: Option<(WindowId, f32)>,
+    pushed: Option<Pushed>,
     recent: Option<Recent>,
+}
+
+/// The window that is dragged out of its place.
+struct Pushed {
+    window: WindowId,
+    by: Vec2,
+    since: f64,
 }
 
 /// While Alt is held after Alt+Tab.
@@ -54,8 +65,7 @@ impl Switcher {
     }
 
     /// Find a place for each window. Comes before the windows are drawn.
-    pub fn arrange(&mut self, ctx: &Context, server: &Server) {
-        let opens = self.part == 0.0;
+    pub fn arrange(&mut self, ctx: &Context, server: &Server, slides: &Slides) {
         let part = ctx.animate_bool_with_time(Id::unique("overview"), self.open, ANIMATION);
         self.part = easing::cubic_out(part);
         if !self.open {
@@ -64,16 +74,33 @@ impl Switcher {
         if part == 0.0 {
             return self.places.clear();
         }
+        let last = std::mem::take(&mut self.places);
         let windows = server.main_windows();
-        let sizes = windows.iter().map(|it| family_rect(server, it.id).size());
-        let (columns, places) = grid(server.work_area(), &sizes.collect::<Vec<_>>());
-        self.columns = columns;
-        let seconds = if opens { 0.0 } else { ANIMATION };
-        let places = windows.iter().zip(places).map(|(window, place)| {
-            let place = glide(ctx, Id::unique(("place", window.id)), place, seconds);
-            (window.id, place)
-        });
-        self.places = places.collect();
+        let mut desktops: Vec<_> = windows.iter().map(|it| it.desktop()).collect();
+        desktops.sort_unstable();
+        desktops.dedup();
+        for desktop in desktops {
+            if slides.aside(desktop).is_none() {
+                continue;
+            }
+            let windows = windows.iter().filter(|it| it.desktop() == desktop);
+            let sizes = windows.clone().map(|it| family_rect(server, it.id).size());
+            let area = spaces::below(server.screen(desktop.0));
+            let places = grid(area, &sizes.collect::<Vec<_>>());
+            self.places
+                .extend(windows.zip(places).map(|(window, place)| {
+                    let was_there = last.iter().any(|it| it.0 == window.id);
+                    let seconds = if was_there { ANIMATION } else { 0.0 };
+                    let place = glide(ctx, Id::unique(("place", window.id)), place, seconds);
+                    (window.id, place)
+                }));
+        }
+    }
+
+    /// How far this window or the one of its dialog is pushed out of its place.
+    pub fn pushed(&self, server: &Server, window: WindowId) -> Option<Vec2> {
+        let pushed = self.pushed.as_ref()?;
+        (pushed.window == server.main_window(window)).then_some(pushed.by)
     }
 
     /// From where the window is on the desktop to its place among all windows.
@@ -81,13 +108,20 @@ impl Switcher {
         let main = server.main_window(window);
         let (_, place) = self.places.iter().find(|(id, _)| *id == main)?;
         let frame = family_rect(server, main);
-        let up = self
-            .pushed
-            .filter(|(id, _)| *id == main)
-            .map_or(0.0, |(_, by)| by);
         let scale = place.width() / frame.width();
-        let to = place.min.to_vec2() + vec2(0.0, up) - frame.min.to_vec2() * scale;
-        Some(TSTransform::new(to, scale))
+        let to = place.min.to_vec2() - frame.min.to_vec2() * scale;
+        let moves = TSTransform::new(to, scale);
+        let Some(by) = self.pushed(server, main) else {
+            return Some(moves);
+        };
+        // On the way up it gets as small as in the pictures there, to not cover them.
+        let (at, screen) = (server.seat.pointer, server.pointer_screen());
+        let from = at - by;
+        let way = by.y / (spaces::below(screen).top() - from.y);
+        let small = spaces::height(screen) / place.height();
+        let small = egui::lerp(1.0..=small, way.clamp(0.0, 1.0));
+        let to = at.to_vec2() - from.to_vec2() * small;
+        Some(TSTransform::new(to, small) * moves)
     }
 
     pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
@@ -98,10 +132,24 @@ impl Switcher {
         if self.open {
             self.read_keys(ctx, server, shared);
         }
-        let area = server.work_area();
-        Area::new(Id::unique("overview"))
+        for screen in &server.screens {
+            self.show_on(ctx, server, screen, shared);
+        }
+    }
+
+    fn show_on(&mut self, ctx: &Context, server: &Server, screen: &Screen, shared: &mut Shared) {
+        let area = screen.work_area();
+        let here = (screen.id, screen.space);
+        let windows = self.places.iter().filter_map(|(id, place)| {
+            let window = server.find(*id).filter(|it| it.desktop() == here)?;
+            Some((window, *place))
+        });
+        let windows: Vec<_> = windows.collect();
+        Area::new(Id::unique(("overview", screen.id)))
             .order(Order::Foreground)
             .fixed_pos(area.min)
+            .constrain_to(screen.rect())
+            .constrain(false)
             .interactable(self.open)
             .fade_in(false)
             .show(ctx, |ui| {
@@ -109,10 +157,10 @@ impl Switcher {
                 if ui.allocate_rect(area, Sense::click()).clicked() {
                     self.open = false;
                 }
-                if self.places.is_empty() {
+                if windows.is_empty() {
                     let color = theme::LIGHT;
                     let font = theme::font();
-                    let center = area.center();
+                    let center = spaces::below(screen).center();
                     ui.painter().text(
                         center,
                         Align2::CENTER_CENTER,
@@ -121,16 +169,22 @@ impl Switcher {
                         color,
                     );
                 }
-                for (id, place) in self.places.clone() {
-                    if let Some(window) = server.windows.iter().find(|it| it.id == id) {
-                        self.window(ui, shared, window, place);
-                    }
+                for (window, place) in windows {
+                    self.window(ui, server, shared, window, place);
                 }
+                self.spaces(ui, server, screen, shared, self.pushed.is_some());
             });
     }
 
     /// What is around the picture of a window.
-    fn window(&mut self, ui: &mut Ui, shared: &mut Shared, window: &Window, place: Rect) {
+    fn window(
+        &mut self,
+        ui: &mut Ui,
+        server: &Server,
+        shared: &mut Shared,
+        window: &Window,
+        place: Rect,
+    ) {
         let id = window.id;
         let widget = Id::unique(("overview", id));
         let response = ui.interact(place, widget, Sense::click_and_drag());
@@ -140,23 +194,30 @@ impl Switcher {
             shared.actions.push(Action::Raise(id));
             self.open = false;
         }
+        let now = ui.input(|it| it.time);
         if response.dragged() {
-            let up = self.pushed.map_or(0.0, |(_, by)| by) + response.drag_delta().y;
-            self.pushed = Some((id, up));
+            let pushed = self.pushed.get_or_insert(Pushed {
+                window: id,
+                by: Vec2::ZERO,
+                since: now,
+            });
+            pushed.by += response.drag_delta();
         }
-        let gone = response.drag_stopped() && self.pushed.is_some_and(|(_, by)| by < -80.0);
-        if response.drag_stopped() {
-            self.pushed = None;
+        let pushed = self.pushed.take_if(|_| response.drag_stopped());
+        let to = spaces::target(server);
+        let moves = pushed.is_some() && to != window.desktop();
+        if moves {
+            shared.actions.push(Action::MoveTo(id, to));
         }
+        let (time, way) = FLICK;
+        let gone = pushed.is_some_and(|it| !moves && now - it.since < time && it.by.y < -way);
         if gone || close.clicked() || response.middle_clicked() {
             shared.actions.push(Action::Close(id));
         }
 
-        let up = self
-            .pushed
-            .filter(|(it, _)| *it == id)
-            .map_or(0.0, |(_, by)| by);
-        let place = place.translate(vec2(0.0, up));
+        if self.pushed.is_some() {
+            return;
+        }
         if response.hovered() && ui.input(|it| it.pointer.is_moving()) {
             self.chosen = Some(id);
         }
@@ -167,16 +228,9 @@ impl Switcher {
             ui.painter()
                 .rect_stroke(around, corner, line, StrokeKind::Inside);
         }
-        let center = place.right_top();
-        let color = theme::LIGHT;
-        let fill = if close.hovered() {
-            theme::RED
-        } else {
-            theme::PANEL
-        };
-        ui.painter().circle_filled(center, 14.0, fill);
-        icons::paint(ui, "close", center, 14.0, color);
+        spaces::close_button(ui, &close, 14.0);
 
+        let color = theme::LIGHT;
         let room = place.width().max(120.0) - 24.0;
         let title = widgets::line(ui, window.title(), theme::bold_font(), color, room);
         let left = place.center().x - (title.size().x + 24.0) / 2.0;
@@ -198,23 +252,30 @@ impl Switcher {
             }
             self.open = false;
         }
-        let columns = self.columns as isize;
         let steps = [
-            (Key::ArrowLeft, -1),
-            (Key::ArrowRight, 1),
-            (Key::ArrowUp, -columns),
-            (Key::ArrowDown, columns),
+            (Key::ArrowLeft, vec2(-1.0, 0.0)),
+            (Key::ArrowRight, vec2(1.0, 0.0)),
+            (Key::ArrowUp, vec2(0.0, -1.0)),
+            (Key::ArrowDown, vec2(0.0, 1.0)),
         ];
         for (_, step) in steps.into_iter().filter(|(key, _)| pressed(*key)) {
             let now = self
                 .chosen
                 .or(server.focus.map(|it| server.main_window(it)));
-            let now = self.places.iter().position(|(id, _)| Some(*id) == now);
-            let now = now.unwrap_or(0);
-            let next = now
-                .checked_add_signed(step)
-                .and_then(|it| self.places.get(it));
-            self.chosen = next.or(self.places.get(now)).map(|(id, _)| *id);
+            let now = self.places.iter().find(|(id, _)| Some(*id) == now);
+            let Some((now, from)) = now.or(self.places.first()) else {
+                return;
+            };
+            // The next one in that direction, better a bit further than off to the side.
+            let way = |place: &Rect| {
+                let by = place.center() - from.center();
+                let along = by.dot(step);
+                (along > 1.0).then_some(along + 3.0 * by.dot(step.rot90()).abs())
+            };
+            let ways = self.places.iter();
+            let ways = ways.filter_map(|(id, place)| Some((id, way(place)?)));
+            let next = ways.min_by(|a, b| a.1.total_cmp(&b.1));
+            self.chosen = Some(*next.map_or(now, |(id, _)| id));
         }
     }
 
@@ -261,19 +322,21 @@ impl Switcher {
         if windows.is_empty() {
             return;
         }
-        let screen = server.screen.rect();
+        let on = server.pointer_screen();
+        let screen = on.rect();
         let columns = ((screen.width() - 48.0) / TILE) as usize;
         let columns = windows.len().min(columns.max(1));
         let rows = windows.len().div_ceil(columns);
         let size = vec2(columns as f32, rows as f32) * TILE;
         let around = vec2(size.x.max(240.0) + 24.0, size.y + 24.0 + LABEL);
         let panel = Rect::from_center_size(screen.center(), around);
-        let panel = Rect::from_min_size(server.screen.snap(panel.min), panel.size());
+        let panel = Rect::from_min_size(on.snap(panel.min), panel.size());
         let first = panel.center_top() + vec2(-size.x / 2.0, 12.0);
         let mut clicked = None;
         Area::new(Id::unique("recent windows"))
             .order(Order::Foreground)
             .fixed_pos(panel.min)
+            .constrain_to(screen)
             .fade_in(false)
             .show(ctx, |ui| {
                 ui.allocate_rect(panel, Sense::hover());
@@ -320,8 +383,8 @@ fn family_rect(server: &Server, main: WindowId) -> Rect {
     family.fold(Rect::NOTHING, |all, it| all.union(it.frame_rect(server)))
 }
 
-/// The columns and the places that show windows of these sizes as large as possible.
-fn grid(area: Rect, sizes: &[Vec2]) -> (usize, Vec<Rect>) {
+/// The places that show windows of these sizes as large as possible.
+fn grid(area: Rect, sizes: &[Vec2]) -> Vec<Rect> {
     let gap = if area.width() < NARROW { 20.0 } else { GAP };
     let area = area.shrink(gap);
     let count = sizes.len();
@@ -351,5 +414,5 @@ fn grid(area: Rect, sizes: &[Vec2]) -> (usize, Vec<Rect>) {
         let center = Rect::from_min_size(min, cell).center();
         Rect::from_center_size(center, *size * fit(*size, cell))
     });
-    (columns, places.collect())
+    places.collect()
 }

@@ -35,8 +35,10 @@ pub struct Settings {
     pub accent: String,
     #[serde(skip)]
     pub android_accent: Option<Color32>,
-    /// How much larger everything is than what fits the screen, in pixels per point.
+    /// How much larger everything is than what fits the phone's screen, in pixels per point.
     pub extra_scale: f32,
+    /// The other screens there were, from left to right, and the same for them.
+    pub displays: Vec<(String, f32)>,
     /// Of the keyboard: see `Keyboard::new`. Until it is set, that of the one Android has.
     pub layout: Option<String>,
     #[serde(skip)]
@@ -63,6 +65,7 @@ impl Default for Settings {
             accent: theme::ACCENTS[0].0.into(),
             android_accent: None,
             extra_scale: 0.0,
+            displays: Vec::new(),
             layout: None,
             android_layout: None,
             pinned: ["files", "firefox", "terminal", "settings"]
@@ -220,6 +223,14 @@ impl Settings {
 
     pub fn save(&self) {
         save(NAME, self);
+    }
+
+    /// For the screen with this name.
+    pub fn extra_scale(&mut self, screen: &str) -> &mut f32 {
+        match self.displays.iter_mut().find(|it| it.0 == screen) {
+            Some((_, extra)) => extra,
+            None => &mut self.extra_scale,
+        }
     }
 
     pub fn is_dark(&self) -> bool {

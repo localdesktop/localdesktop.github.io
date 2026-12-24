@@ -19,7 +19,7 @@ use crate::android::{
     accessibility::is_new_key,
     bridges,
     clipboard::AndroidDrag,
-    desktop::{scancode, system, Content, Selection},
+    desktop::{scancode, system, Content, Selection, PHONE},
     external_display::PointerEvent,
     utils::ndk::call_java,
 };
@@ -310,7 +310,7 @@ fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
     };
     app.window_event(WindowEvent::Pointer(PointerEvent {
         at: vec2(pointer.x(), pointer.y()),
-        relative: false,
+        screen: Some(PHONE),
         buttons,
         scroll: vec2(scroll(Axis::Hscroll), scroll(Axis::Vscroll)),
     }));

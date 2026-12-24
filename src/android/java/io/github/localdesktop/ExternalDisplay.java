@@ -21,7 +21,11 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Toast;
 
-/** Shows the desktop on an external monitor while the phone becomes a trackpad. */
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
+
+/** Shows the desktop on all external displays while the phone becomes a trackpad. */
 public final class ExternalDisplay {
     static {
         System.loadLibrary("localdesktop");
@@ -29,7 +33,8 @@ public final class ExternalDisplay {
 
     private static Activity activity;
     private static DisplayManager displayManager;
-    private static DesktopPresentation presentation;
+    /** By the ids of their displays. */
+    private static final Map<Integer, DesktopPresentation> presentations = new HashMap<>();
     private static TrackpadControls controls;
 
     private static final DisplayManager.DisplayListener LISTENER = new DisplayManager.DisplayListener() {
@@ -59,9 +64,8 @@ public final class ExternalDisplay {
                     displayManager.registerDisplayListener(LISTENER, new Handler(Looper.getMainLooper()));
                 }
                 update();
-                if (presentation != null && controls == null) {
-                    controls = new TrackpadControls(activity, isWireless(presentation.getDisplay()));
-                    controls.show();
+                if (!presentations.isEmpty() && controls == null) {
+                    showControls();
                 }
             }
         });
@@ -137,34 +141,48 @@ public final class ExternalDisplay {
         if (activity == null) {
             return;
         }
-        Display display = null;
+        boolean wasEmpty = presentations.isEmpty();
+        boolean wasWireless = isWireless();
+        Map<Integer, Display> displays = new HashMap<>();
         for (Display it : displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-            // A monitor comes before the wireless display.
-            if (display == null || isWireless(display)) {
-                display = it;
+            if (it.isValid()) {
+                displays.put(it.getDisplayId(), it);
             }
         }
-        if (presentation != null && presentation.getDisplay().getDisplayId() == (display == null ? -1 : display.getDisplayId())) {
-            return;
+        for (Integer id : new ArrayList<>(presentations.keySet())) {
+            if (!displays.containsKey(id)) {
+                presentations.remove(id).dismiss();
+            }
         }
-        dismiss();
-        if (display == null) {
-            return;
+        for (Integer id : displays.keySet()) {
+            if (presentations.containsKey(id)) {
+                continue;
+            }
+            DesktopPresentation added = new DesktopPresentation(activity, displays.get(id));
+            try {
+                added.show();
+                presentations.put(id, added);
+            } catch (WindowManager.InvalidDisplayException e) {
+                // It is gone already.
+            }
         }
-        presentation = new DesktopPresentation(activity, display);
-        try {
-            presentation.show();
-        } catch (WindowManager.InvalidDisplayException e) {
-            presentation = null;
-            return;
+        if (presentations.isEmpty()) {
+            dismiss();
+        } else if (wasEmpty) {
+            PhoneKeyboard.hide();
+            showControls();
+            Toast.makeText(activity, "The desktop is on the " + (isWireless() ? "wireless" : "external")
+                    + " display. Use this screen as a trackpad.",
+                    Toast.LENGTH_LONG).show();
+        } else if (controls != null && isWireless() != wasWireless) {
+            controls.dismiss();
+            showControls();
         }
-        PhoneKeyboard.hide();
-        boolean wireless = isWireless(display);
-        controls = new TrackpadControls(activity, wireless);
+    }
+
+    private static void showControls() {
+        controls = new TrackpadControls(activity, isWireless());
         controls.show();
-        Toast.makeText(activity, "The desktop is on the " + (wireless ? "wireless" : "external")
-                + " display. Use this screen as a trackpad.",
-                Toast.LENGTH_LONG).show();
     }
 
     private static void dismiss() {
@@ -176,10 +194,19 @@ public final class ExternalDisplay {
             // The rotate button may have turned the screen; follow the phone again.
             activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
-        if (presentation != null) {
-            presentation.dismiss();
-            presentation = null;
+        for (DesktopPresentation it : presentations.values()) {
+            it.dismiss();
         }
+        presentations.clear();
+    }
+
+    private static boolean isWireless() {
+        for (DesktopPresentation it : presentations.values()) {
+            if (isWireless(it.getDisplay())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The virtual display that {@link WirelessDisplay} encodes. */
@@ -250,7 +277,7 @@ public final class ExternalDisplay {
                 scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
                 scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
             }
-            nativeOnPointer(event.getX(), event.getY(), false, buttons, scrollX, scrollY);
+            nativeOnPointer(getDisplay().getDisplayId(), event.getX(), event.getY(), buttons, scrollX, scrollY);
             return true;
         }
 
@@ -260,21 +287,24 @@ public final class ExternalDisplay {
         @Override
         public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
             DisplayMetrics metrics = getContext().getResources().getDisplayMetrics();
-            nativeSurfaceChanged(holder.getSurface(), width, height, metrics.densityDpi,
-                    getDisplay().getRefreshRate());
+            Display display = getDisplay();
+            nativeSurfaceChanged(display.getDisplayId(), display.getName(), isWireless(display),
+                    holder.getSurface(), width, height, metrics.densityDpi, display.getRefreshRate());
         }
 
         @Override
         public void surfaceDestroyed(SurfaceHolder holder) {
-            nativeSurfaceDestroyed();
+            nativeSurfaceDestroyed(getDisplay().getDisplayId());
         }
     }
 
     private static native void nativeSurfaceChanged(
-        Surface surface, int width, int height, int densityDpi, float refreshRate);
+        int display, String name, boolean wireless, Surface surface, int width, int height,
+        int densityDpi, float refreshRate);
 
-    private static native void nativeSurfaceDestroyed();
+    private static native void nativeSurfaceDestroyed(int display);
 
+    /** On the phone x and y are how far the mouse moved, and the display is INVALID_DISPLAY. */
     static native void nativeOnPointer(
-        float x, float y, boolean relative, int buttons, float scrollX, float scrollY);
+        int display, float x, float y, int buttons, float scrollX, float scrollY);
 }

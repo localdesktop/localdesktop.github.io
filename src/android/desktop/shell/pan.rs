@@ -52,15 +52,17 @@ impl Shell {
         let to = self.pan.to - (self.pan.covered - server.covered).max(0.0);
         let part = ((now - from.1) as f32 / ANIMATION).min(1.0);
         let mut rest = from.0 * (1.0 - easing::cubic_out(part));
-        let up = server.lift(cursor, to);
-        let jump = server.lift(last, to) - up;
+        // Android's keyboard only covers the phone, which is the one screen then.
+        let screen = &server.screens[0];
+        let up = server.lift(screen, cursor, to);
+        let jump = server.lift(screen, last, to) - up;
         if jump != 0.0 {
             rest += jump;
             self.pan.from = (rest, now);
         }
         (self.pan.cursor, self.pan.to) = (Some(cursor), up);
         self.pan.covered = server.covered;
-        let pan = server.screen.snap(pos2(0.0, up + rest)).y;
+        let pan = screen.snap(pos2(0.0, up + rest)).y;
         if pan != server.pan || rest != 0.0 {
             server.pan = pan;
             server.stale_layout = true;

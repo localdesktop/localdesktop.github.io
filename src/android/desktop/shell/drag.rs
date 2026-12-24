@@ -54,7 +54,7 @@ impl Desktop {
             AndroidDrag::Over(..) if self.trackpad => {}
             AndroidDrag::Over(at, may_be_text) => {
                 self.server.start_android_drag(may_be_text);
-                self.move_to(at / self.server.screen.scale);
+                self.move_to(at / self.scale());
             }
             AndroidDrag::Left => self.server.drag_over(Target::Nothing),
             AndroidDrag::Ended(taken) => self.server.android_drag_ended(taken),
@@ -95,12 +95,13 @@ fn show(ctx: &Context, server: &Server) {
             let offset = server.surfaces.get(&surface.id()).map(|it| it.offset);
             let place = at + offset.unwrap_or_default();
             let place = TSTransform::from_translation(place.to_vec2());
-            paint_surface(&painter, server, surface, place);
+            paint_surface(&painter, server, server.pointer_screen(), surface, place);
         }
         Some(Icon::Files(picture, count)) => {
             let size = picture.resolution_vec2();
             let size = size * (PICTURE / size.max_elem());
-            let rect = server.screen.snap_rect(Rect::from_center_size(at, size));
+            let rect = Rect::from_center_size(at, size);
+            let rect = server.pointer_screen().snap_rect(rect);
             let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
             let tint = Color32::WHITE.gamma_multiply(0.8);
             painter.image(picture.id(), rect, all, tint);
@@ -177,7 +178,9 @@ impl Arrival {
     fn card(&self, ctx: &Context, server: &Server, add: impl FnOnce(&mut Ui) -> bool) -> bool {
         let area = Area::new(Id::unique(("arrival", self.start)));
         let area = area.order(Order::Foreground).pivot(Align2::CENTER_CENTER);
-        let area = area.constrain_to(server.work_area()).fixed_pos(self.place);
+        // Android only drops on the phone, which is the one screen then.
+        let room = server.screens[0].work_area();
+        let area = area.constrain_to(room).fixed_pos(self.place);
         let shown = area.show(ctx, |ui| {
             let frame = Frame::popup(ui.style()).inner_margin(12);
             let layout = Layout::left_to_right(Align::Center);

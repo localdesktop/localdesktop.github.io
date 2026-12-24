@@ -31,14 +31,15 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    /// Draw it where it is, on top of everything.
+    /// Draw it where it is on its screen, on top of everything.
     pub fn draw(
         &mut self,
         cursor: &Cursor,
         server: &Server,
         renderer: &mut Renderer,
     ) -> Option<ClippedPrimitive> {
-        let (at, scale) = (server.seat.pointer, server.screen.scale);
+        let screen = server.pointer_screen();
+        let (at, scale) = (server.seat.pointer - screen.origin.to_vec2(), screen.scale);
         let (texture, uv, size, tip) = match cursor {
             Cursor::Hidden => return None,
             Cursor::Picture(surface, tip) => {
@@ -56,9 +57,9 @@ impl Pointer {
         };
         let mut mesh = Mesh::with_texture(texture);
         let rect = Rect::from_min_size(at - tip, size);
-        mesh.add_rect_with_uv(server.screen.snap_rect(rect), uv, Color32::WHITE);
+        mesh.add_rect_with_uv(screen.snap_rect(rect), uv, Color32::WHITE);
         Some(ClippedPrimitive {
-            clip_rect: server.screen.rect(),
+            clip_rect: Rect::from_min_size(Pos2::ZERO, screen.size()),
             primitive: Primitive::Mesh(mesh),
         })
     }
@@ -72,7 +73,7 @@ impl Pointer {
         server: &Server,
         renderer: &Renderer,
     ) {
-        let scale = server.screen.scale;
+        let scale = server.pointer_screen().scale;
         let now = Some((cursor, scale));
         if self.told == now && !redrawn {
             return;

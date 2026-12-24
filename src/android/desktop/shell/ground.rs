@@ -5,18 +5,24 @@ use std::{f32::consts::TAU, time::Duration};
 use egui::{pos2, vec2, Color32, Context, LayerId, Painter, Pos2, Rect, TextureHandle, Vec2};
 
 use super::{icons, theme};
-use crate::android::desktop::server::Server;
+use crate::android::desktop::server::{Screen, Server};
 
 pub fn show(ctx: &Context, server: &Server) {
-    let screen = server.screen.rect();
-    let painter = Painter::new(ctx.clone(), LayerId::background(), screen);
+    for screen in &server.screens {
+        show_on(ctx, server, screen);
+    }
+}
+
+fn show_on(ctx: &Context, server: &Server, screen: &Screen) {
+    let area = screen.rect();
+    let painter = Painter::new(ctx.clone(), LayerId::background(), area);
     let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    painter.image(glow(ctx).id(), screen, all, Color32::WHITE);
+    painter.image(glow(ctx).id(), area, all, Color32::WHITE);
     // Its picture is a square, in which its feet are this far above the lower edge.
     let feet = 0.19;
-    let size = (screen.width() * 0.6).min(screen.height()).round();
-    let corner = screen.max - vec2(size * 1.05, size * (1.0 - feet));
-    let rect = Rect::from_min_size(server.screen.snap(corner), Vec2::splat(size));
+    let size = (area.width() * 0.6).min(area.height()).round();
+    let corner = area.max - vec2(size * 1.05, size * (1.0 - feet));
+    let rect = Rect::from_min_size(screen.snap(corner), Vec2::splat(size));
     painter.image(
         icons::bear(ctx, size).id(),
         rect,
@@ -25,7 +31,7 @@ pub fn show(ctx: &Context, server: &Server) {
     );
     if server.is_guest && server.focus.is_none() {
         let accent = theme::palette(&ctx.global_style().visuals).accent;
-        waiting(&painter, screen.center(), accent);
+        waiting(&painter, area.center(), accent);
     }
 }
 

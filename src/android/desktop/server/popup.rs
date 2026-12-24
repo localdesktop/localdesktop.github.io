@@ -129,7 +129,11 @@ impl Server {
 
     fn place_popup(&self, popup: &Popup) -> Rect {
         let parent = self.origin(&popup.parent).unwrap_or_default();
-        popup.positioner.place(parent.inverse() * self.in_sight())
+        let window = self.window_of_surface(&popup.parent);
+        let window = window.and_then(|it| self.find(it));
+        let screen = window.map_or(self.pointer_screen(), |it| self.screen(it.screen));
+        let room = parent.inverse() * self.in_sight(screen);
+        popup.positioner.place(room)
     }
 
     /// Where the window or popup of this surface is on the screen.

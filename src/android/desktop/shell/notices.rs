@@ -248,7 +248,8 @@ impl Notices {
 
     pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
         self.read(ctx, shared, false);
-        let screen = server.screen.rect();
+        let first = &server.screens[0];
+        let screen = first.rect();
         let width = WIDTH.min(screen.width() - 2.0 * GAP);
         // On a phone they fill the top, elsewhere they keep to the corner. The buttons of a
         // maximized window stay free.
@@ -258,7 +259,7 @@ impl Notices {
         } else {
             screen.right() - width - GAP
         };
-        let mut top = server.work_area().top() + GAP;
+        let mut top = first.work_area().top() + GAP;
         // Ends before the next card.
         let shadow = Shadow {
             offset: [0, 3],
@@ -289,6 +290,7 @@ impl Notices {
             let shown = Area::new(id)
                 .order(Order::Foreground)
                 .fixed_pos(at)
+                .constrain_to(screen)
                 .constrain(false)
                 .fade_in(false)
                 .sense(Sense::click_and_drag())

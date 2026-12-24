@@ -6,6 +6,7 @@ use std::{
     os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
     ptr::{null, null_mut},
     sync::Arc,
+    time::Instant,
 };
 
 use egui::{
@@ -50,6 +51,7 @@ extern "C" {
     fn eglDestroySurface(display: Egl, surface: Egl) -> u32;
     fn eglMakeCurrent(display: Egl, draw: Egl, read: Egl, context: Egl) -> u32;
     fn eglSwapBuffers(display: Egl, surface: Egl) -> u32;
+    fn eglSwapInterval(display: Egl, interval: i32) -> u32;
     fn eglGetError() -> i32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
     fn eglCreateImageKHR(
@@ -99,17 +101,27 @@ impl Drop for Image {
     }
 }
 
+/// The window that shows a screen, which belongs to Android.
+struct Target {
+    screen: i32,
+    window: NativeWindow,
+    /// When it began to draw to it. It has to begin again if that changes, or the next frame may
+    /// still have the old size.
+    size: (i32, i32),
+    surface: Egl,
+    /// `Screen::mode` in the last frame, and when that was.
+    painted: Option<((i32, i32, f32), Instant)>,
+}
+
 pub struct Renderer {
     display: Egl,
     config: Egl,
     context: Egl,
     /// One pixel, for the GPU to work without a window.
     spare: Egl,
-    /// Its window belongs to Android.
-    surface: Option<Egl>,
-    /// Of the window when it began to draw to it. It has to begin again if that changes, or the
-    /// next frame may still have the old size.
-    pub size: (i32, i32),
+    targets: Vec<Target>,
+    /// The surface it draws to right now.
+    current: Egl,
     painter: Painter,
     /// The buffers of clients that the GPU still reads, and what tells when it is done.
     in_use: Vec<(OwnedFd, WlBuffer)>,
@@ -170,8 +182,8 @@ impl Renderer {
                 config,
                 context,
                 spare,
-                surface: None,
-                size: (0, 0),
+                targets: Vec::new(),
+                current: spare,
                 max_texture: painter.gl().get_parameter_i32(glow::MAX_TEXTURE_SIZE),
                 painter,
                 in_use: Vec::new(),
@@ -185,25 +197,56 @@ impl Renderer {
         self.max_texture as usize
     }
 
-    /// Draw to this window from now on. Without one, let go of the last, which Android is about to
-    /// take away.
-    pub fn show_on(&mut self, window: Option<&NativeWindow>) {
-        unsafe {
-            eglMakeCurrent(self.display, self.spare, self.spare, self.context);
-            if let Some(old) = self.surface.take() {
-                eglDestroySurface(self.display, old);
+    /// Draw to these windows from now on, each with the id of its screen. Let go of all others,
+    /// which Android is about to take away.
+    pub fn show_on(&mut self, windows: &[(i32, NativeWindow)]) {
+        let size = |it: &NativeWindow| (it.width(), it.height());
+        let stays = |it: &Target| {
+            let mut windows = windows.iter();
+            windows
+                .any(|(id, window)| (*id, window, size(window)) == (it.screen, &it.window, it.size))
+        };
+        let (kept, old) = self.targets.drain(..).partition(stays);
+        self.targets = kept;
+        for target in old {
+            self.draw_to(self.spare);
+            unsafe { eglDestroySurface(self.display, target.surface) };
+        }
+        for (screen, window) in windows {
+            if self.targets.iter().any(|it| it.screen == *screen) {
+                continue;
             }
-            let Some(window) = window else { return };
-            self.size = (window.width(), window.height());
-            let window = window.ptr().as_ptr().cast();
-            let surface =
-                eglCreateWindowSurface(self.display, self.config, window, [NONE].as_ptr());
-            if surface.is_null()
-                || eglMakeCurrent(self.display, surface, surface, self.context) == 0
-            {
+            let native = window.ptr().as_ptr().cast();
+            let surface = unsafe {
+                eglCreateWindowSurface(self.display, self.config, native, [NONE].as_ptr())
+            };
+            if surface.is_null() {
                 self.failed("Failed to draw to a window");
+                continue;
             }
-            self.surface = Some(surface).filter(|it| !it.is_null());
+            self.targets.push(Target {
+                screen: *screen,
+                window: window.clone(),
+                size: size(window),
+                surface,
+                painted: None,
+            });
+        }
+        // Displays refresh at different times, and waiting for one after the other takes too long.
+        let interval = (self.targets.len() == 1) as i32;
+        for surface in self.targets.iter().map(|it| it.surface).collect::<Vec<_>>() {
+            self.draw_to(surface);
+            unsafe { eglSwapInterval(self.display, interval) };
+        }
+    }
+
+    fn draw_to(&mut self, surface: Egl) {
+        if self.current == surface {
+            return;
+        }
+        self.current = surface;
+        if unsafe { eglMakeCurrent(self.display, surface, surface, self.context) } == 0 {
+            self.failed("Failed to draw to a window");
         }
     }
 
@@ -220,10 +263,10 @@ impl Renderer {
             return false;
         }
         self.painter.destroy();
-        let surface = self.surface.unwrap_or(self.spare);
+        self.current = self.spare;
         (self.context, self.painter) = unsafe {
             eglDestroyContext(self.display, self.context);
-            start(self.display, self.config, surface).expect("Failed to start the GPU again")
+            start(self.display, self.config, self.spare).expect("Failed to start the GPU again")
         };
         self.load(TextureId::default(), &ctx.fonts(|it| it.image()));
         for (id, image) in &self.images {
@@ -233,7 +276,22 @@ impl Renderer {
     }
 
     pub fn is_showing(&self) -> bool {
-        self.surface.is_some()
+        !self.targets.is_empty()
+    }
+
+    fn target(&self, screen: i32) -> Option<&Target> {
+        self.targets.iter().find(|it| it.screen == screen)
+    }
+
+    /// Whether it still draws to the window at that size.
+    pub fn fits(&self, screen: i32, window: &NativeWindow) -> bool {
+        let size = self.target(screen).map(|it| it.size);
+        size == Some((window.width(), window.height()))
+    }
+
+    /// The last frame of a screen: see `Target`.
+    pub fn painted(&self, screen: i32) -> Option<((i32, i32, f32), Instant)> {
+        self.target(screen)?.painted
     }
 
     pub fn update_textures(&mut self, new: &mut TexturesDelta) {
@@ -290,15 +348,21 @@ impl Renderer {
         }
     }
 
-    /// `top` is on top of the shapes.
+    /// Positions are relative to the corner of the screen. `top` is on top of the shapes.
     pub fn paint(
         &mut self,
-        screen: Screen,
+        screen: &Screen,
         shapes: &[ClippedPrimitive],
         top: Option<ClippedPrimitive>,
     ) {
-        let Some(surface) = self.surface else { return };
-        let size = [self.size.0 as u32, self.size.1 as u32];
+        let mut targets = self.targets.iter_mut();
+        let Some(target) = targets.find(|it| it.screen == screen.id) else {
+            return;
+        };
+        target.painted = Some((screen.mode(), Instant::now()));
+        let (surface, size) = (target.surface, target.size);
+        let size = [size.0 as u32, size.1 as u32];
+        self.draw_to(surface);
         self.painter.clear(size, [0.0, 0.0, 0.0, 1.0]);
         self.painter.paint_primitives(size, screen.scale, shapes);
         self.painter

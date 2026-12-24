@@ -8,8 +8,8 @@ use std::{
 };
 
 use egui::{
-    vec2, Align, Context, Frame, Id, Image, Key, Label, Layout, Margin, RichText, ScrollArea,
-    Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
+    pos2, vec2, Align, Align2, Context, Frame, Id, Image, Key, Label, Layout, Margin, Rect,
+    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
 
 use super::App;
@@ -17,6 +17,7 @@ use crate::{
     android::{
         bridges::{self, Bridge, State, DOORS},
         desktop::{
+            server::Screen,
             settings::{Settings, ANDROID},
             shell::{
                 icons,
@@ -45,6 +46,7 @@ const SMALLEST: f32 = 320.0;
 enum Page {
     #[default]
     General,
+    Displays,
     Keyboard,
     Layouts,
     Phone,
@@ -52,8 +54,9 @@ enum Page {
     About,
 }
 
-const PAGES: [(Page, &str); 5] = [
+const PAGES: [(Page, &str); 6] = [
     (Page::General, "settings"),
+    (Page::Displays, "display"),
     (Page::Keyboard, "keyboard"),
     (Page::Phone, "phone"),
     (Page::Account, "user"),
@@ -64,6 +67,7 @@ impl Page {
     fn title(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Displays => "Displays",
             Self::Keyboard => "Keyboard",
             Self::Layouts => "Layout",
             Self::Phone => "Phone",
@@ -80,6 +84,8 @@ type KeyLayout = (String, String);
 pub struct SettingsPage {
     page: Page,
     sidebar: bool,
+    /// The name of the chosen one, and how far it is dragged to the side.
+    display: (String, f32),
     layouts: Vec<KeyLayout>,
     search: String,
     focus_search: bool,
@@ -94,6 +100,10 @@ pub struct SettingsPage {
 
 impl App for SettingsPage {
     fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, chrome: Chrome) {
+        let several = shared.screens.len() > 1;
+        if self.page == Page::Displays && !several {
+            self.open(Page::General);
+        }
         let content = UiBuilder::new().max_rect(Chrome::content(ui));
         let scrolled = self.page(&mut ui.new_child(content), shared);
         let mut toolbar = chrome.toolbar(ui, scrolled, &mut self.sidebar);
@@ -108,7 +118,7 @@ impl App for SettingsPage {
         toolbar.add_space(4.0);
         toolbar.heading(title);
         if let Some(mut sidebar) = chrome.sidebar(ui, &mut self.sidebar) {
-            ScrollArea::vertical().show(&mut sidebar, |ui| self.pages(ui));
+            ScrollArea::vertical().show(&mut sidebar, |ui| self.pages(ui, several));
         }
     }
 
@@ -122,12 +132,13 @@ impl App for SettingsPage {
 }
 
 impl SettingsPage {
-    fn pages(&mut self, ui: &mut Ui) {
+    fn pages(&mut self, ui: &mut Ui, several: bool) {
         let shown = match self.page {
             Page::Layouts => Page::Keyboard,
             page => page,
         };
-        for (page, symbol) in PAGES {
+        let pages = PAGES.into_iter();
+        for (page, symbol) in pages.filter(|it| several || it.0 != Page::Displays) {
             if widgets::sidebar_item(ui, symbol, page.title(), page == shown).clicked() {
                 self.open(page);
             }
@@ -163,6 +174,7 @@ impl SettingsPage {
                 match page {
                     Page::General => general(ui, shared),
                     Page::Phone => phone(ui, shared),
+                    Page::Displays => self.displays(ui, shared),
                     Page::Account => self.account(ui),
                     Page::About => self.about(ui, shared),
                     Page::Keyboard | Page::Layouts => self.keyboard(ui, shared),
@@ -171,6 +183,75 @@ impl SettingsPage {
             });
         });
         shown.state.clamped_offset().y > 0.0
+    }
+
+    /// The screens in their order, which changes when one is dragged past another.
+    fn displays(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        let palette = theme::palette(ui.visuals());
+        let room = vec2(ui.available_width(), 200.0);
+        let (area, _) = ui.allocate_exact_size(room, Sense::hover());
+        ui.painter().rect_filled(area, theme::CORNER, palette.soft);
+        let mut screens: Vec<&Screen> = shared.screens.iter().collect();
+        let all = screens
+            .iter()
+            .fold(Rect::NOTHING, |all, it| all | it.rect());
+        let part = ((area.size() - Vec2::splat(40.0)) / all.size()).min_elem();
+        let (chosen, moved) = &mut self.display;
+        if !screens.iter().any(|it| it.name == *chosen) {
+            (*chosen, *moved) = (screens[0].name.clone(), 0.0);
+        }
+        let center = |it: &Screen| {
+            let by = match it.name == *chosen {
+                true => *moved / part,
+                false => 0.0,
+            };
+            it.rect().center().x + by
+        };
+        screens.sort_by(|a, b| center(a).total_cmp(&center(b)));
+        let mut at = area.center() - all.size() * part / 2.0;
+        let mut dropped = false;
+        for screen in &screens {
+            let id = Id::unique(("display", &screen.name));
+            let is_chosen = screen.name == *chosen;
+            let size = screen.size() * part;
+            // It follows the window at once.
+            let by = ui
+                .ctx()
+                .animate_value_with_time(id, at.x - area.left(), 0.12);
+            let mut left = area.left() + by;
+            if is_chosen && *moved != 0.0 {
+                left = area.center().x + (screen.origin.x - all.center().x) * part + *moved;
+                left = left.clamp(area.left(), area.right() - size.x);
+            }
+            let rect = Rect::from_min_size(pos2(left, at.y), size).shrink(3.0);
+            at.x += size.x;
+            let response = ui.interact(rect, id, Sense::click_and_drag());
+            if response.clicked() || response.drag_started() {
+                (*chosen, *moved) = (screen.name.clone(), 0.0);
+            }
+            if response.dragged() {
+                *moved += response.drag_delta().x;
+            }
+            dropped |= response.drag_stopped();
+            let (fill, text) = match is_chosen {
+                true => (palette.chosen, palette.on_chosen),
+                false => (palette.paper, palette.text),
+            };
+            let line = ui.visuals().window_stroke;
+            ui.painter()
+                .rect(rect, theme::SMALL_CORNER, fill, line, StrokeKind::Inside);
+            let (align, room) = (Align2::CENTER_CENTER, rect.shrink(6.0));
+            widgets::text(ui, room, align, &screen.name, theme::font(), text);
+        }
+        if dropped {
+            *moved = 0.0;
+            let place = |name: &str| screens.iter().position(|it| it.name == name);
+            let displays = &mut shared.settings.displays;
+            displays.sort_by_key(|(name, _)| place(name).unwrap_or(usize::MAX));
+        }
+        if let Some(screen) = screens.iter().find(|it| it.name == *chosen) {
+            widgets::card(ui, |ui| size(ui, &mut shared.settings, screen));
+        }
     }
 
     fn keyboard(&mut self, ui: &mut Ui, shared: &Shared) {
@@ -333,21 +414,9 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
                 settings.mac_buttons = chosen == 1;
             }
         });
-        widgets::row(ui, "Size", |ui| {
-            let scale = ui.pixels_per_point();
-            let screen = ui.ctx().viewport_rect().size().min_elem();
-            let larger = screen * scale / (scale + SIZE_STEP) >= SMALLEST;
-            let steps = [
-                ("minus", "Smaller", scale > 0.75),
-                ("plus", "Larger", larger),
-            ];
-            match widgets::segments(ui, &steps, None) {
-                Some(0) => settings.extra_scale -= SIZE_STEP,
-                Some(_) => settings.extra_scale += SIZE_STEP,
-                None => {}
-            }
-            value(ui, &format!("{:.0}%", scale * 100.0));
-        });
+        if let [screen] = &shared.screens[..] {
+            size(ui, settings, screen);
+        }
     });
     widgets::card(ui, |ui| {
         widgets::row(ui, "Volume", |ui| {
@@ -406,6 +475,25 @@ fn bridge(ui: &mut Ui, shared: &Shared, bridge: Bridge) {
             State::Waiting => value(ui, bridges::waiting()),
             _ => {}
         }
+    });
+}
+
+/// Of everything on this screen.
+fn size(ui: &mut Ui, settings: &mut Settings, screen: &Screen) {
+    widgets::row(ui, "Size", |ui| {
+        let pixels = screen.width.min(screen.height) as f32;
+        let larger = pixels / (screen.scale + SIZE_STEP) >= SMALLEST;
+        let steps = [
+            ("minus", "Smaller", screen.scale > 0.75),
+            ("plus", "Larger", larger),
+        ];
+        let extra = settings.extra_scale(&screen.name);
+        match widgets::segments(ui, &steps, None) {
+            Some(0) => *extra -= SIZE_STEP,
+            Some(_) => *extra += SIZE_STEP,
+            None => {}
+        }
+        value(ui, &format!("{:.0}%", screen.scale * 100.0));
     });
 }
 

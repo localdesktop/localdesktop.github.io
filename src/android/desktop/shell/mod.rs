@@ -14,6 +14,8 @@ mod notices;
 pub mod pan;
 mod phone;
 pub mod shortcuts;
+mod spaces;
+mod split;
 mod status;
 mod switcher;
 pub mod theme;
@@ -30,14 +32,15 @@ use std::{
 
 use android_activity::AndroidApp;
 use egui::{
-    epaint::MarginF32, vec2, Align2, Area, ClippedPrimitive, Color32, Context, CursorIcon, Event,
-    IMEPurpose, Id, LayerId, Order, PlatformOutput, Pos2, RawInput, SafeAreaInsets, Sense,
-    TextureHandle, Theme, Vec2, ViewportId, ViewportInfo,
+    epaint::{MarginF32, Primitive},
+    vec2, Align2, Area, ClippedPrimitive, Color32, Context, CursorIcon, Event, IMEPurpose, Id,
+    LayerId, Order, PlatformOutput, Pos2, RawInput, Rect, SafeAreaInsets, Sense, TextureHandle,
+    Theme, Vec2, ViewportId, ViewportInfo,
 };
 
 use self::{
     bar::Bar, clipboard::Panel, dock::Dock, drag::Arrival, frame::Looks, launcher::Launcher,
-    notices::Notices, pan::Pan, shortcuts::Shortcuts, switcher::Switcher,
+    notices::Notices, pan::Pan, shortcuts::Shortcuts, spaces::Slides, switcher::Switcher,
 };
 use super::{
     android_apps,
@@ -45,7 +48,7 @@ use super::{
     entries::Entries,
     history::History,
     render::Renderer,
-    server::{Dragged, Icon, Selection, Server},
+    server::{Dragged, Icon, Screen, Selection, Server, PHONE},
     session,
     settings::Settings,
     system,
@@ -64,7 +67,15 @@ pub enum Action {
     /// Or back, if it is there already.
     Place(WindowId, Placement),
     Move(WindowId),
+    /// To this screen and virtual desktop.
+    MoveTo(WindowId, (i32, usize)),
+    /// The same without a window.
+    GoTo((i32, usize)),
+    /// Give up a virtual desktop.
+    CloseSpace((i32, usize)),
     Resize(WindowId, super::windows::Edges),
+    /// Put what this window shares with those next to it back to the middle.
+    Center(WindowId, super::windows::Edges),
     /// The pointer holds files that look like this.
     Drag(Vec<PathBuf>, TextureHandle),
     /// Start one of our apps.
@@ -95,6 +106,7 @@ pub struct Shared {
     pub actions: Vec<Action>,
     /// What an app can take if it is over its window: see `Chrome`.
     pub drag: Option<Dragged>,
+    pub screens: Vec<Screen>,
     /// What can be pasted now, and what was copied before.
     pub copied: Option<Selection>,
     pub history: History,
@@ -103,11 +115,16 @@ pub struct Shared {
 pub struct Shell {
     pub ctx: Context,
     pub shared: Shared,
+    /// The id of the screen that egui keeps its menus on.
+    menus_on: i32,
+    /// The user chose another size for a screen, or another place.
+    pub resizes: bool,
     /// The window that had the keys in the last pass.
     focus: Option<WindowId>,
     /// What Linux apps were told last.
     look: Option<(bool, (&'static str, Color32), bool)>,
     looks: Looks,
+    slides: Slides,
     bar: Bar,
     dock: Dock,
     launcher: Launcher,
@@ -120,8 +137,8 @@ pub struct Shell {
     pub events: Vec<Event>,
     /// See `Action::Press`.
     pub presses: Vec<String>,
-    /// What was drawn last.
-    pub shapes: Vec<ClippedPrimitive>,
+    /// What was drawn last on each of the screens, relative to its corner.
+    pub shapes: Vec<Vec<ClippedPrimitive>>,
     pub output: PlatformOutput,
     /// How many points of the screen's bottom Android's keyboard covers right now.
     pub keyboard: f32,
@@ -161,12 +178,16 @@ impl Shell {
                 settings,
                 actions: Vec::new(),
                 drag: None,
+                screens: Vec::new(),
                 copied: None,
                 history: History::load(),
             },
+            menus_on: PHONE,
+            resizes: false,
             focus: None,
             look: None,
             looks: Looks::default(),
+            slides: Slides::default(),
             bar: Bar::default(),
             dock: Dock::default(),
             launcher: Launcher::default(),
@@ -236,7 +257,6 @@ impl Shell {
     }
 
     pub fn draw(&mut self, server: &mut Server, renderer: &mut Renderer) {
-        let screen = server.screen;
         let look = (
             self.shared.settings.is_dark(),
             self.shared.settings.accent(),
@@ -256,14 +276,22 @@ impl Shell {
         }
         let before = self.shared.settings.clone();
         server.covered = self.covered();
-        let covered = MarginF32 {
-            bottom: server.covered,
-            ..MarginF32::ZERO
+        if !egui::Popup::is_any_open(&self.ctx) {
+            self.menus_on = server.pointer_screen().id;
+        }
+        let rects = server.screens.iter().map(|it| it.rect());
+        let all = rects.fold(Rect::NOTHING, Rect::union);
+        let menus = server.screen(self.menus_on).rect();
+        let around = MarginF32 {
+            left: menus.left() - all.left(),
+            right: all.right() - menus.right(),
+            top: menus.top() - all.top(),
+            bottom: all.bottom() - menus.bottom() + server.covered,
         };
         let input = RawInput {
-            screen_rect: Some(screen.rect()),
+            screen_rect: Some(all),
             // Menus keep out of it.
-            safe_area_insets: Some(SafeAreaInsets(covered)),
+            safe_area_insets: Some(SafeAreaInsets(around)),
             max_texture_side: Some(renderer.max_texture()),
             time: Some(self.start.elapsed().as_secs_f64()),
             focused: self.takes_keys(server),
@@ -271,7 +299,7 @@ impl Shell {
             viewports: [(
                 ViewportId::ROOT,
                 ViewportInfo {
-                    native_pixels_per_point: Some(screen.scale),
+                    native_pixels_per_point: Some(server.scale()),
                     ..Default::default()
                 },
             )]
@@ -283,7 +311,11 @@ impl Shell {
         self.asked.store(false, Ordering::Relaxed);
         let ctx = self.ctx.clone();
         let mut output = ctx.run_pass(input, |ctx| self.pass(ctx, server));
-        self.shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
+        self.shapes = divide(shapes, &server.screens);
+        for screen in &mut server.screens {
+            screen.is_stale = true;
+        }
         renderer.update_textures(&mut output.textures_delta);
         renderer.free_textures(output.textures_delta.free.drain());
         // Those that still fade out need theirs.
@@ -301,6 +333,8 @@ impl Shell {
         if self.shared.settings != before {
             let settings = &self.shared.settings;
             settings.save();
+            let sizes = |it: &Settings| (it.extra_scale, it.displays.clone());
+            self.resizes |= sizes(settings) != sizes(&before);
             if settings.layout() != before.layout() {
                 server.change_layout(settings.layout());
             }
@@ -310,6 +344,7 @@ impl Shell {
 
     fn pass(&mut self, ctx: &Context, server: &mut Server) {
         self.pan(ctx, server);
+        self.slides.follow(ctx, server);
         if server.is_guest {
             ground::show(ctx, server);
             self.windows(ctx, server);
@@ -320,16 +355,19 @@ impl Shell {
             return self.order(ctx, server);
         }
         if self.measure(server) {
-            server.arrange(false);
+            server.arrange(&[]);
         }
+        self.shared.screens = server.screens.clone();
+        server.forget_splits();
         ground::show(ctx, server);
-        self.switcher.arrange(ctx, server);
+        self.switcher.arrange(ctx, server, &self.slides);
         self.shared.drag = server.dragged(ctx);
         self.shared.copied = server.data.selection.clone();
         self.windows(ctx, server);
+        self.splits(ctx, server);
         self.switcher.show(ctx, server, &mut self.shared);
-        self.dock(ctx, server);
-        self.bar(ctx, server);
+        self.docks(ctx, server);
+        self.bars(ctx, server);
         let shared = &mut self.shared;
         self.switcher.open &= !self.launcher.open;
         self.launcher.show(ctx, server, shared);
@@ -348,7 +386,7 @@ impl Shell {
         if let Some(grab) = &server.grab {
             ctx.set_cursor_icon(match grab {
                 Grab::Move { .. } => CursorIcon::Grabbing,
-                Grab::Resize { edges, .. } => frame::cursor(*edges),
+                Grab::Resize { edges, .. } | Grab::Split { edges, .. } => frame::cursor(*edges),
             });
         }
     }
@@ -358,10 +396,19 @@ impl Shell {
         if server.is_guest {
             return false;
         }
-        let sizes = (bar::height(server), dock::height(server, &self.shared));
-        let before = (server.panel, server.dock);
-        (server.panel, server.dock) = sizes;
-        sizes != before
+        let mut changed = false;
+        for index in 0..server.screens.len() {
+            let screen = &server.screens[index];
+            let full = server.is_fullscreen(screen.id);
+            let sizes = match full {
+                true => (0.0, 0.0),
+                false => (bar::HEIGHT, dock::height(screen, &self.shared)),
+            };
+            changed |= (screen.panel, screen.dock) != sizes;
+            let screen = &mut server.screens[index];
+            (screen.panel, screen.dock) = sizes;
+        }
+        changed
     }
 
     pub fn has_mouse(&self) -> bool {
@@ -377,8 +424,9 @@ impl Shell {
     /// Another desktop doesn't tell when a finger is on a text field. The button can be dragged,
     /// and has a place for each way to hold the screen.
     fn keyboard_button(&self, ctx: &Context, server: &Server) {
-        let at = server.screen.rect().right_center() - vec2(theme::GAP, 0.0);
-        let id = Id::unique(format!("keyboard {}", server.screen.rect()));
+        let screen = server.screens[0].rect();
+        let at = screen.right_center() - vec2(theme::GAP, 0.0);
+        let id = Id::unique(format!("keyboard {screen}"));
         let area = Area::new(id).order(Order::Foreground);
         area.pivot(Align2::RIGHT_CENTER)
             .default_pos(at)
@@ -405,7 +453,11 @@ impl Shell {
             Action::Minimize(id) => server.minimize(id),
             Action::Place(id, placement) => server.toggle(id, placement),
             Action::Move(id) => server.start_move(id),
+            Action::MoveTo(id, to) => server.move_to(id, to),
+            Action::GoTo(desktop) => server.show_space(desktop),
+            Action::CloseSpace(desktop) => server.close_space(desktop),
             Action::Resize(id, edges) => server.start_resize(id, edges),
+            Action::Center(id, edges) => server.set_split(id, edges, Vec2::splat(0.5)),
             Action::Drag(files, picture) => {
                 let icon = Icon::Files(picture, files.len());
                 server.start_drag(Some(files[..].into()), None, Some(icon));
@@ -442,7 +494,10 @@ impl Shell {
 
     /// Keep the layers in the order of the windows. Only one can be raised per pass.
     fn order(&self, ctx: &Context, server: &Server) {
-        let wanted: Vec<_> = server.shown_windows().map(|it| layer(it.id)).collect();
+        let pushed = |id| self.switcher.pushed(server, id).is_some();
+        let mut wanted: Vec<_> = server.shown_windows().map(|it| it.id).collect();
+        wanted.sort_by_key(|it| pushed(*it));
+        let wanted: Vec<_> = wanted.into_iter().map(layer).collect();
         let layers: Vec<_> = ctx.memory(|memory| {
             let ours = memory.layer_ids().filter(|it| wanted.contains(it));
             ours.collect()
@@ -458,6 +513,30 @@ impl Shell {
             ctx.request_repaint();
         }
     }
+}
+
+/// What is on each of the screens, relative to its corner.
+fn divide(shapes: Vec<ClippedPrimitive>, screens: &[Screen]) -> Vec<Vec<ClippedPrimitive>> {
+    if screens.len() == 1 {
+        return vec![shapes];
+    }
+    let on = |screen: &Screen| {
+        let (rect, by) = (screen.rect(), -screen.origin.to_vec2());
+        let parts = shapes.iter().filter_map(|shape| {
+            let Primitive::Mesh(mesh) = &shape.primitive else {
+                return None;
+            };
+            let is_there = shape.clip_rect.intersects(rect) && mesh.calc_bounds().intersects(rect);
+            let mut mesh = is_there.then(|| mesh.clone())?;
+            mesh.translate(by);
+            Some(ClippedPrimitive {
+                clip_rect: shape.clip_rect.intersect(rect).translate(by),
+                primitive: Primitive::Mesh(mesh),
+            })
+        });
+        parts.collect()
+    };
+    screens.iter().map(on).collect()
 }
 
 fn layer(window: WindowId) -> LayerId {

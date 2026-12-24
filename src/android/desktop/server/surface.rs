@@ -241,7 +241,7 @@ pub struct Picture {
 }
 
 pub struct Surface {
-    pub(super) id: WlSurface,
+    pub id: WlSurface,
     pub(super) pending: Changes,
     /// What a synced child committed, until its parent commits.
     committed: Changes,
@@ -273,6 +273,8 @@ pub struct Surface {
     pub(super) xdg_configured: Option<u32>,
     /// It wants a title bar from us.
     pub decorated: bool,
+    /// The screen its client was told it is on.
+    pub(super) on: Option<i32>,
     /// Where its app tells the menus of this window.
     pub menus: Option<Source>,
 }
@@ -301,6 +303,7 @@ impl Surface {
             fractional_scale: None,
             xdg_configured: None,
             decorated: false,
+            on: None,
             menus: None,
         }
     }
@@ -417,11 +420,7 @@ impl Server {
             }
         }
         if has_pixels && !had_pixels {
-            for output in &self.seat.outputs {
-                if output.id().same_client_as(&id.id()) {
-                    id.enter(output);
-                }
-            }
+            self.announce_screen(id);
         }
         match role {
             Role::Window(window) => self.commit_window(window),

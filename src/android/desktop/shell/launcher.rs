@@ -29,6 +29,8 @@ const TITLE: f32 = 36.0;
 pub struct Launcher {
     pub open: bool,
     was_open: bool,
+    /// The id of the one it opened on.
+    pub screen: i32,
     query: String,
     /// Chosen with the arrow keys, or the first one that was found.
     selected: Option<usize>,
@@ -46,6 +48,7 @@ impl Launcher {
         let shown =
             ctx.animate_bool_with_time_and_easing(id, self.open, ANIMATION, easing::cubic_out);
         if opened {
+            self.screen = server.pointer_screen().id;
             self.clear();
             shared.entries.refresh(ctx);
         }
@@ -60,12 +63,13 @@ impl Launcher {
             return;
         }
 
-        let area = server.work_area();
+        let screen = server.screen(self.screen);
+        let area = screen.work_area();
         let room = area.shrink(theme::GAP);
         let size = room.size().min(SIZE);
         let corner = pos2(room.center().x - size.x / 2.0, room.bottom() - size.y);
-        let sheet = Rect::from_min_size(server.screen.snap(corner), size);
-        let up = server.lift(sheet.expand(theme::GAP), 0.0);
+        let sheet = Rect::from_min_size(screen.snap(corner), size);
+        let up = server.lift(screen, sheet.expand(theme::GAP), 0.0);
         let sheet = sheet.translate(vec2(0.0, 12.0 * (1.0 - shown) - up));
 
         // It covers the windows too, so that a click there closes it and does nothing else.
@@ -86,7 +90,7 @@ impl Launcher {
                 let frame = Frame::window(ui.style()).inner_margin(0);
                 ui.painter().add(frame.paint(sheet));
                 let inner = sheet.shrink(MARGIN);
-                let end = server.in_sight().bottom() - MARGIN;
+                let end = server.in_sight(screen).bottom() - MARGIN;
                 let inner = inner.with_max_y(inner.bottom().min(end));
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(inner));
                 // A click on the dock may come from a finger, which has no keys to type with.

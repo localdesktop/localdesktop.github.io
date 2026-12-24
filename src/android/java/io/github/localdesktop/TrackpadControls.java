@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -254,7 +255,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
             scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
         }
-        ExternalDisplay.nativeOnPointer(dx, dy, true, event.getButtonState(), scrollX, scrollY);
+        ExternalDisplay.nativeOnPointer(Display.INVALID_DISPLAY, dx, dy, event.getButtonState(), scrollX, scrollY);
         return true;
     }
 

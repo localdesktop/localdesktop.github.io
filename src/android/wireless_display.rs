@@ -14,7 +14,7 @@ use jni::sys::{jboolean, jbyteArray, jint, jlong, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::android::app::event_loop::{send_event, AppUserEvent};
-use crate::android::external_display::{with_surface, PointerEvent};
+use crate::android::external_display::{with_surfaces, PointerEvent};
 use crate::android::utils::ndk::call_java;
 use crate::core::wireless::{
     generate_qr_matrix, ClientResolution, RemoteInputEvent, WirelessCallbacks, WirelessServer,
@@ -93,10 +93,10 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
     }
 
     fn on_input(&self, event: RemoteInputEvent) {
-        let pointer = |at, relative, buttons, scroll| {
+        let pointer = |at, screen, buttons, scroll| {
             send_event(AppUserEvent::ExternalPointer(PointerEvent {
                 at,
-                relative,
+                screen,
                 buttons,
                 scroll,
             }));
@@ -107,19 +107,24 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
                 y_norm,
                 buttons,
             } => {
-                if let Some((width, height)) = with_surface(|surface| surface.map(|it| it.size)) {
+                let ours = with_surfaces(|surfaces| {
+                    let mut surfaces = surfaces.iter();
+                    let (id, surface) = surfaces.find(|(_, it)| it.is_wireless)?;
+                    Some((*id, surface.size))
+                });
+                if let Some((id, (width, height))) = ours {
                     let at = vec2(x_norm * width as f32, y_norm * height as f32);
-                    pointer(at, false, buttons, Vec2::ZERO);
+                    pointer(at, Some(id), buttons, Vec2::ZERO);
                 }
             }
             RemoteInputEvent::PointerMoveRel { dx, dy, buttons } => {
-                pointer(vec2(dx, dy), true, buttons, Vec2::ZERO);
+                pointer(vec2(dx, dy), None, buttons, Vec2::ZERO);
             }
             RemoteInputEvent::PointerWheel {
                 scroll_x,
                 scroll_y,
                 buttons,
-            } => pointer(Vec2::ZERO, true, buttons, vec2(scroll_x, scroll_y)),
+            } => pointer(Vec2::ZERO, None, buttons, vec2(scroll_x, scroll_y)),
             RemoteInputEvent::Key { scancode, pressed } => {
                 send_event(AppUserEvent::Key { scancode, pressed });
             }

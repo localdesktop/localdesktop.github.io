@@ -16,11 +16,12 @@ use crate::android::desktop::{
     apps::OurApp,
     dbus::{menus::Source, Bus},
     menus::{self, Command, Item, Menu},
-    server::Server,
+    server::{Screen, Server},
     system,
     windows::{Content, Window},
 };
 
+/// Of the space it takes from the windows.
 pub const HEIGHT: f32 = 36.0;
 const BEAR: f32 = 52.0;
 /// Around what is lit, also at the edge of the screen.
@@ -30,24 +31,20 @@ const EDGE: f32 = 4.0;
 pub struct Bar {
     /// The menu that is open. While one is, the pointer opens the others.
     open: Option<Id>,
-    /// A window is below it in this pass, not only the wallpaper.
-    pub covered: bool,
-}
-
-/// Of the space it takes from the windows.
-pub fn height(server: &Server) -> f32 {
-    if server.is_fullscreen() {
-        0.0
-    } else {
-        HEIGHT
-    }
+    /// The ids of the screens where a window is below it in this pass, not only the wallpaper.
+    pub covered: Vec<i32>,
 }
 
 impl Bar {
     fn menu(&mut self, title: &Response, content: impl FnOnce(&mut Ui)) {
         let id = Popup::default_response_id(title);
+        let screen = title.ctx.content_rect();
         let switches = title.hovered() && self.open.is_some_and(|it| it != id);
-        let below = title.rect.with_min_x(title.rect.left().max(EDGE));
+        // Not from the bar of another screen.
+        let switches = switches && screen.intersects(title.rect);
+        let below = title
+            .rect
+            .with_min_x(title.rect.left().max(screen.left() + EDGE));
         let popup = Popup::menu(title).anchor(below).gap(2.0);
         let popup = match switches {
             true => popup.open_memory(Some(SetOpenCommand::Bool(true))),
@@ -62,19 +59,26 @@ impl Bar {
 }
 
 impl Shell {
-    pub(super) fn bar(&mut self, ctx: &Context, server: &mut Server) {
-        let bottom = server.in_sight().top();
+    pub(super) fn bars(&mut self, ctx: &Context, server: &mut Server) {
+        for screen in server.screens.clone() {
+            self.bar(ctx, server, &screen);
+        }
+    }
+
+    fn bar(&mut self, ctx: &Context, server: &mut Server, screen: &Screen) {
+        let bottom = server.in_sight(screen).top();
         if bottom == 0.0 {
             return;
         }
-        let covered = std::mem::take(&mut self.bar.covered);
-        let solid = ctx.animate_bool(Id::unique("solid bar"), covered);
-        let bar = server.screen.rect().with_max_y(HEIGHT);
+        let covered = self.bar.covered.contains(&screen.id);
+        let solid = ctx.animate_bool(Id::unique(("solid bar", screen.id)), covered);
+        let bar = screen.rect().with_max_y(HEIGHT);
         let bar = bar.translate(vec2(0.0, bottom - HEIGHT));
-        Area::new(Id::unique("bar"))
+        Area::new(Id::unique(("bar", screen.id)))
             .order(Order::Foreground)
             .default_size(bar.size())
             .fixed_pos(bar.min)
+            .constrain_to(screen.rect())
             .constrain(false)
             .show(ctx, |ui| {
                 ui.allocate_rect(bar, Sense::click());
@@ -88,7 +92,7 @@ impl Shell {
                 let layout = Layout::left_to_right(Align::Center);
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(left).layout(layout));
                 self.bear(&mut ui, server);
-                if let Some(window) = server.front_window() {
+                if let Some(window) = server.front_window(screen.id) {
                     self.menus(&mut ui, server, window);
                 }
             });
@@ -170,7 +174,7 @@ impl Shell {
         let mut chosen = Vec::new();
         let window_menu = |ui: &mut Ui, chosen: &mut _, actions: &mut _| {
             ui.spacing_mut().indent = theme::SYMBOL_INDENT;
-            frame::menu_items(ui, window, actions);
+            frame::menu_items(ui, server, window, actions);
             widgets::menu_gap(ui);
             // Theirs has a list of windows too.
             match &theirs {
@@ -208,7 +212,13 @@ impl Shell {
         for command in chosen {
             match (command.remote, source) {
                 (Some(remote), Some(source)) => bus.choose(source, &remote),
-                _ => shared.actions.push(Action::Press(command.keys)),
+                _ => {
+                    // The one with the keys may be on another screen.
+                    if server.focus.map(|it| server.main_window(it)) != Some(window.id) {
+                        shared.actions.push(Action::Raise(window.id));
+                    }
+                    shared.actions.push(Action::Press(command.keys));
+                }
             }
         }
     }
@@ -265,7 +275,7 @@ fn button(ui: &mut Ui, id: impl AsIdSalt, width: f32) -> Response {
     let (_, rect) = ui.allocate_space(vec2(width, HEIGHT));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
-    let left = rect.left().max(EDGE);
+    let left = rect.left().max(ui.clip_rect().left() + EDGE);
     let rect = rect.shrink2(vec2(0.0, EDGE)).with_min_x(left);
     widgets::ground(ui, &response, rect, theme::LIGHT, open);
     response

@@ -180,7 +180,8 @@ impl App for Terminal {
         let id = ui.scope_id().with("terminal");
         let focused = chrome.focused && self.question.is_none();
         let has_focus = focused && self.take_focus(ui, id);
-        if focused {
+        // Android's keyboard is only over ours if there is one screen.
+        if focused && shared.screens.len() == 1 {
             self.extra_keys(ui.ctx());
         }
         if self.tabs.is_empty() {

@@ -14,7 +14,7 @@ use jni::{
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
-    external_display::with_surface,
+    external_display::with_surfaces,
 };
 use android_activity::input::Keycode;
 
@@ -37,7 +37,7 @@ pub fn set_focused(focused: bool) {
 /// With the desktop on an external display, that has the focus, or the trackpad's buttons do.
 fn takes_keys() -> bool {
     RUNTIME_ACTIVE.load(Ordering::Relaxed)
-        && (FOCUSED.load(Ordering::Relaxed) || with_surface(|surface| surface.is_some()))
+        && (FOCUSED.load(Ordering::Relaxed) || with_surfaces(|it| !it.is_empty()))
 }
 
 /// Android gives a key to the app's window too when the keyboard service takes half a second to

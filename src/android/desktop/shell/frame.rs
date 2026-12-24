@@ -16,7 +16,7 @@ use super::{
     theme, widgets, Action, Shell,
 };
 use crate::android::desktop::{
-    server::Server,
+    server::{Screen, Server},
     windows::{Content, Edges, Grab, Placement, Window, WindowId, NARROW},
     REACH, TOUCH_REACH,
 };
@@ -86,21 +86,32 @@ impl Shell {
             .windows
             .iter()
             // It starts from nothing, in the pass after this.
-            .map(|it| animate(it, it.is_shown() && looks.contains_key(&it.id)))
+            .map(|it| animate(it, it.is_open() && looks.contains_key(&it.id)))
             .collect();
-        // What is below one that fills the screen can only be seen while that moves.
-        let hides = |(window, shown): (&Window, &f32)| {
-            let look = looks.get(&window.id).filter(|_| *shown == 1.0);
-            look.is_some_and(|it| it.from.is_none() && it.placement.fills_screen())
-        };
-        let mut all = server.windows.iter().zip(&windows);
         let all_shown = self.shows_all_windows();
-        let first = all.rposition(hides).filter(|_| !all_shown).unwrap_or(0);
-        for (window, shown) in server.windows.iter().zip(windows).skip(first) {
+        // What is below one that fills the screen can only be seen while that moves.
+        let mut filled = Vec::new();
+        let mut visible = Vec::new();
+        for (window, shown) in server.windows.iter().zip(windows).rev() {
+            let desktop = window.desktop();
+            let held = server.grab.is_some_and(|it| it.window() == window.id);
+            let aside = match held {
+                true => Some(0.0),
+                false => self.slides.aside(desktop),
+            };
+            let aside = aside.filter(|_| all_shown || !filled.contains(&desktop));
+            visible.extend(aside.map(|it| (window, shown, it)));
+            let look = looks.get(&window.id).filter(|_| shown == 1.0);
+            if look.is_some_and(|it| it.from.is_none() && it.placement.fills_screen()) {
+                filled.push(desktop);
+            }
+        }
+        self.bar.covered.clear();
+        for (window, shown, aside) in visible.into_iter().rev() {
             let known = self.looks.looks.contains_key(&window.id);
             if known && (shown > 0.0 || (all_shown && window.mapped)) {
-                self.window(ctx, server, window, shown);
-            } else if window.is_shown() && !is_behind(ctx, server, window) {
+                self.window(ctx, server, window, shown, aside);
+            } else if window.is_open() && !is_behind(ctx, server, window) {
                 let frame = window.frame_rect(server);
                 self.looks.looks.insert(window.id, Look::new(window, frame));
                 ctx.request_repaint();
@@ -108,8 +119,9 @@ impl Shell {
         }
         for window in std::mem::take(&mut server.closed) {
             let shown = animate(&window, false);
-            if shown > 0.0 {
-                self.window(ctx, server, &window, shown);
+            let aside = self.slides.aside(window.desktop());
+            if let Some(aside) = aside.filter(|_| shown > 0.0) {
+                self.window(ctx, server, &window, shown, aside);
                 server.closed.push(window);
             } else {
                 self.looks.looks.remove(&window.id);
@@ -117,8 +129,10 @@ impl Shell {
         }
     }
 
-    fn window(&mut self, ctx: &Context, server: &Server, window: &Window, shown: f32) {
+    /// `aside`: see `Slides::aside`.
+    fn window(&mut self, ctx: &Context, server: &Server, window: &Window, shown: f32, aside: f32) {
         let id = window.id;
+        let screen = server.screen(window.screen);
         let Some(look) = self.looks.looks.get_mut(&id) else {
             return;
         };
@@ -129,7 +143,7 @@ impl Shell {
         let frame = look.frame;
         let layer = layer(id);
         let overview = self.switcher.part;
-        let interactable = shown == 1.0 && overview == 0.0;
+        let interactable = shown == 1.0 && overview == 0.0 && aside == 0.0;
         ctx.memory_mut(|memory| {
             let around = frame.expand(TOUCH_REACH);
             let state = AreaState {
@@ -145,7 +159,7 @@ impl Shell {
         let eased = easing::cubic_out(shown);
         let full = if closed { look.drawn } else { frame };
         let hidden = if window.minimized {
-            Rect::from_center_size(self.dock.place(server, id), full.size() * 0.1)
+            Rect::from_center_size(self.dock.place(server, window), full.size() * 0.1)
         } else {
             Rect::from_center_size(full.center(), full.size() * 0.94)
         };
@@ -158,19 +172,28 @@ impl Shell {
         if !closed {
             look.drawn = drawn;
         }
-        self.bar.covered |= drawn.top() < server.panel - 1.0;
+        if drawn.top() < screen.panel - 1.0 {
+            self.bar.covered.push(screen.id);
+        }
+        drawn = drawn.translate(vec2(aside * screen.size().x, 0.0));
         let scale = drawn.width() / frame.width();
         let corner = drawn.min.to_vec2() - frame.min.to_vec2() * scale;
-        ctx.set_transform_layer(layer, TSTransform::new(corner, scale));
+        let moves = TSTransform::new(corner, scale);
+        ctx.set_transform_layer(layer, moves);
 
         let builder = UiBuilder::new().layer_id(layer).max_rect(frame);
         let mut ui = Ui::new(ctx.clone(), Id::unique(("window", id)), builder);
-        ui.set_clip_rect(Rect::EVERYTHING);
+        let floats = look.placement == Placement::Floating;
+        let pushed = self.switcher.pushed(server, id).is_some();
+        // The others don't reach into the next screen, not even with their shadow.
+        ui.set_clip_rect(match pushed || (floats && aside == 0.0) {
+            true => Rect::EVERYTHING,
+            false => moves.inverse() * screen.rect(),
+        });
         ui.set_opacity(opacity);
         // So that nothing below gets the clicks on its empty parts.
         ui.interact(frame, ui.scope_id().with("frame"), Sense::hover());
         let focused = server.focus == Some(id) && !closed;
-        let floats = look.placement == Placement::Floating;
         let app = match &window.content {
             Content::App(app) => Some(app),
             Content::Client(_) => None,
@@ -188,7 +211,7 @@ impl Shell {
         }
         let palette = theme::palette(ui.visuals());
 
-        show_preview(&mut self.looks.preview, &ui, server, id);
+        show_preview(&mut self.looks.preview, &ui, server, window);
         let mut resize = None;
         if outlined && !look.placement.fills_screen() {
             let shadow = if focused {
@@ -197,7 +220,7 @@ impl Shell {
                 theme::SHADOW
             };
             ui.painter().add(shadow.as_shape(frame, corner));
-            let line = Stroke::new(1.0 / server.screen.scale, palette.text.gamma_multiply(0.2));
+            let line = Stroke::new(1.0 / screen.scale, palette.text.gamma_multiply(0.2));
             ui.painter()
                 .rect_stroke(frame, corner, line, StrokeKind::Outside);
             if floats && window.is_resizable() {
@@ -213,10 +236,10 @@ impl Shell {
         }
         if decorated {
             // Before the content, which can have buttons there.
-            title_bar(&ui, window, bar, &mut self.shared.actions);
+            title_bar(&ui, server, window, bar, &mut self.shared.actions);
         }
         let painter = match framed {
-            true => ui.painter().with_clip_rect(content),
+            true => ui.painter_at(content.intersect(ui.clip_rect())),
             false => ui.painter().clone(),
         };
         for picture in &look.pictures {
@@ -270,13 +293,13 @@ impl Shell {
         self.shared.actions.extend(resize);
         // The popups of a client come last, over its title bar.
         for (popup, place) in server.popups_of(id) {
-            paint_surface(ui.painter(), server, popup, place);
+            paint_surface(ui.painter(), server, screen, popup, place);
         }
     }
 }
 
 /// What can be done with the row at the top of a window.
-fn title_bar(ui: &Ui, window: &Window, bar: Rect, actions: &mut Vec<Action>) {
+fn title_bar(ui: &Ui, server: &Server, window: &Window, bar: Rect, actions: &mut Vec<Action>) {
     let id = window.id;
     let response = ui.interact(bar, ui.scope_id().with("title"), Sense::click());
     if response.is_pointer_button_down_on() && ui.input(|it| it.pointer.primary_pressed()) {
@@ -285,7 +308,7 @@ fn title_bar(ui: &Ui, window: &Window, bar: Rect, actions: &mut Vec<Action>) {
     if response.double_clicked() {
         actions.push(Action::Place(id, Placement::Maximized));
     }
-    Popup::context_menu(&response).show(|ui| menu_items(ui, window, actions));
+    Popup::context_menu(&response).show(|ui| menu_items(ui, server, window, actions));
 }
 
 /// The buttons of a window, from its edge inwards: like the Mac at the left, or like Windows at the
@@ -402,14 +425,14 @@ impl Buttons {
 }
 
 /// Where the window goes once the pointer lets go of it, below the window.
-fn show_preview(preview: &mut Preview, ui: &Ui, server: &Server, window: WindowId) {
-    let ctx = ui.ctx();
+fn show_preview(preview: &mut Preview, ui: &Ui, server: &Server, dragged: &Window) {
+    let (ctx, window) = (ui.ctx(), dragged.id);
     let target = match server.grab {
         Some(Grab::Move {
             window: id,
             snap: Some(placement),
             ..
-        }) if id == window => Some(server.place_rect(placement)),
+        }) if id == window => Some(server.place_rect(dragged, placement)),
         _ => None,
     };
     let last = preview.filter(|(id, _)| *id == window);
@@ -449,6 +472,7 @@ impl Look {
             return;
         }
         let now = ctx.input(|it| it.time);
+        let screen = server.screen(window.screen);
         if self.placement != window.placement {
             self.placement = window.placement;
             self.from = Some((self.frame, now));
@@ -456,7 +480,7 @@ impl Look {
         self.title_bar = window.title_bar(server);
         self.outlined = window.outlined(server);
         // Whole pixels before it moves up by some, or its size would change on the way.
-        let rest = server.screen.snap_rect(window.rest_rect(server));
+        let rest = screen.snap_rect(window.rest_rect(server));
         self.frame = rest.translate(vec2(0.0, -server.pan));
         if let Some((from, start)) = self.from {
             let part = (now - start) as f32 / ANIMATION;
@@ -485,7 +509,7 @@ impl Look {
             if let Some(picture) = surface.picture {
                 let min = origin + place.translation * stretch;
                 let rect = Rect::from_min_size(min, surface.size * stretch);
-                let rect = server.screen.snap_rect(rect);
+                let rect = screen.snap_rect(rect);
                 self.pictures.push(Picture {
                     texture: picture.texture,
                     uv: surface.uv(),
@@ -506,11 +530,17 @@ fn is_behind(ctx: &Context, server: &Server, window: &Window) -> bool {
 }
 
 /// Everything a client drew on this surface and those that belong to it.
-pub fn paint_surface(painter: &Painter, server: &Server, root: &WlSurface, place: TSTransform) {
+pub fn paint_surface(
+    painter: &Painter,
+    server: &Server,
+    screen: &Screen,
+    root: &WlSurface,
+    place: TSTransform,
+) {
     server.visit(root, place, &mut |_, surface, place| {
         if let Some(picture) = surface.picture {
             let rect = place * Rect::from_min_size(Pos2::ZERO, surface.size);
-            let rect = server.screen.snap_rect(rect);
+            let rect = screen.snap_rect(rect);
             painter.image(picture.texture, rect, surface.uv(), Color32::WHITE);
         }
     });
@@ -526,7 +556,7 @@ pub fn glide(ctx: &Context, id: Id, to: Rect, seconds: f32) -> Rect {
 }
 
 /// What can be done with a window.
-pub fn menu_items(ui: &mut Ui, window: &Window, actions: &mut Vec<Action>) {
+pub fn menu_items(ui: &mut Ui, server: &Server, window: &Window, actions: &mut Vec<Action>) {
     let id = window.id;
     let two_fit = ui.ctx().content_rect().width() >= NARROW;
     let mut item = |text: &str, action: Action| {
@@ -546,7 +576,27 @@ pub fn menu_items(ui: &mut Ui, window: &Window, actions: &mut Vec<Action>) {
             item(text, Action::Place(id, Placement::Half { right }));
         }
     }
-    item("Close", Action::Close(id));
+    let here = server.screen(window.screen);
+    let mut places: Vec<_> = server.spaces(here).into_iter().enumerate().collect();
+    places.retain(|(_, space)| *space != window.space);
+    let places = places
+        .into_iter()
+        .map(|(index, space)| (format!("Desktop {}", index + 1), (here.id, space)));
+    let screens = server.screens.iter().filter(|it| it.id != here.id);
+    let screens = screens.map(|it| (it.name.clone(), (it.id, it.space)));
+    let places: Vec<_> = places.chain(screens).collect();
+    if !places.is_empty() {
+        widgets::submenu(ui, None, "Move to", |ui| {
+            for (name, place) in places {
+                if widgets::menu_item(ui, &name) {
+                    actions.push(Action::MoveTo(id, place));
+                }
+            }
+        });
+    }
+    if widgets::menu_item(ui, "Close") {
+        actions.push(Action::Close(id));
+    }
 }
 
 /// Let the sides and corners of a window be dragged.

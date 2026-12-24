@@ -135,7 +135,7 @@ impl Desktop {
         if std::mem::replace(&mut self.toolbar, toolbar) != toolbar {
             self.resize();
         }
-        let screen = self.server.screen;
+        let screen = &self.server.screens[0];
         let covered = screen.height - (window.height() - covered);
         let covered = covered.max(0) as f32 / screen.scale;
         if self.shell.keyboard != covered {

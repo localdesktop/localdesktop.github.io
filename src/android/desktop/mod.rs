@@ -12,6 +12,7 @@ mod history;
 mod keys;
 mod menus;
 mod pictures;
+mod places;
 mod render;
 mod server;
 mod session;
@@ -24,7 +25,7 @@ mod windows;
 pub use apps::files::{for_android, receive};
 pub use keys::scancode;
 pub use server::{
-    mime_types, paths, Content, CopiedPicture, Received, Selection, HTML, UDMABUF, URI_LIST,
+    mime_types, paths, Content, CopiedPicture, Received, Selection, HTML, PHONE, UDMABUF, URI_LIST,
 };
 
 use std::{
@@ -98,8 +99,6 @@ pub struct Desktop {
     shell: Shell,
     renderer: Renderer,
     frame_clock: FrameClock,
-    /// How large the desktop was when it was drawn last.
-    painted: Screen,
     /// Android waits for a frame, until this is gone.
     drawn: Option<Sender<()>>,
     /// A frame was already drawn for the upcoming refresh, so the next one waits for it.
@@ -156,7 +155,6 @@ impl Desktop {
             shell: Shell::new(android_app.clone(), settings, move || waker.wake()),
             renderer: Renderer::new().expect("Failed to start the GPU"),
             frame_clock: FrameClock::default(),
-            painted: Screen::default(),
             drawn: None,
             drawn_since_refresh: false,
             hidden_frame_at: Instant::now(),
@@ -204,7 +202,8 @@ impl Desktop {
                 if phase == TouchPhase::Start {
                     self.touches.mode = match id {
                         0 => TouchMode::Scroll,
-                        _ => TouchMode::Pinch,
+                        1 => TouchMode::Pinch,
+                        _ => TouchMode::Undecided,
                     };
                 }
                 if let Some(gesture) = gesture {
@@ -217,75 +216,98 @@ impl Desktop {
     /// The phone's window is there to draw to.
     pub fn resume(&mut self) {
         self.on_external_display();
-        session::start(&self.android_app, self.server.screen.scale);
+        session::start(&self.android_app, self.server.scale());
     }
 
-    /// Size the desktop to the external display or to the phone's window, and draw it again.
+    /// Size the desktop to the external displays or to the phone's window, and draw it again.
     pub fn resize(&mut self) {
         let look = Look::read(&self.android_app);
-        self.shell.shared.settings.android_is_dark = look.is_dark;
-        self.shell.shared.settings.android_accent = look.accent;
-        let external = external_display::with_surface(|surface| {
-            surface.map(|surface| (surface.size, surface.density_dpi))
-        });
-        let window = || {
-            let window = self.android_app.native_window()?;
-            let size = (window.width(), window.height());
-            Some((size, look.density_dpi))
-        };
-        if let Some((size, density_dpi)) = external.or_else(window) {
+        let settings = &mut self.shell.shared.settings;
+        settings.android_is_dark = look.is_dark;
+        settings.android_accent = look.accent;
+        let screen = |id, name: String, size: (i32, i32), density_dpi: i32, extra: f32| {
             // As large as Android's own apps, unless that leaves too little room for windows.
             let density = density_dpi as f32 / BASELINE_DPI as f32 * look.font_scale;
             let fits = density.min(size.0.min(size.1) as f32 / 480.0);
-            let extra = self.shell.shared.settings.extra_scale;
             // In quarters: many apps can't draw sharply in between.
             let scale = ((fits + extra) * 4.0).round() / 4.0;
-            let scale = scale.max(0.75);
-            let resized = self.server.resize(Screen {
-                width: size.0,
-                height: (size.1 - self.toolbar).max(1),
-                scale,
+            Screen::new(id, name, size, scale.max(0.75))
+        };
+        let mut screens = external_display::with_surfaces(|surfaces| {
+            let mut all: Vec<_> = surfaces.iter().collect();
+            // Monitors come before the wireless display, unless the user moves them.
+            all.sort_by_key(|(_, it)| it.is_wireless);
+            for (_, surface) in &all {
+                if !settings.displays.iter().any(|it| it.0 == surface.name) {
+                    settings.displays.push((surface.name.clone(), 0.0));
+                }
+            }
+            let place = |name: &str| settings.displays.iter().position(|it| it.0 == name);
+            all.sort_by_key(|(_, it)| place(&it.name));
+            let screens = all.into_iter().map(|(id, it)| {
+                let extra = *settings.extra_scale(&it.name);
+                screen(*id, it.name.clone(), it.size, it.density_dpi, extra)
             });
+            screens.collect::<Vec<_>>()
+        });
+        if self.server.is_guest {
+            screens.truncate(1);
+        }
+        if let (true, Some(window)) = (screens.is_empty(), self.android_app.native_window()) {
+            let size = (window.width(), window.height());
+            let extra = *settings.extra_scale("Phone");
+            let mut phone = screen(PHONE, "Phone".into(), size, look.density_dpi, extra);
+            phone.height = (size.1 - self.toolbar).max(1);
+            screens.push(phone);
+        }
+        if !screens.is_empty() {
+            let resized = self.server.set_screens(screens);
             self.shell.measure(&mut self.server);
-            self.server.arrange(resized);
+            self.server.arrange(&resized);
         }
         self.redraw();
     }
 
-    /// Draw to the external display if one is connected, otherwise back to the phone's screen.
+    /// Draw to the external displays if some are connected, otherwise back to the phone's screen.
     pub fn on_external_display(&mut self) {
-        let connected = external_display::with_surface(|surface| surface.is_some());
+        let mut windows = external_display::with_surfaces(|surfaces| {
+            let windows = surfaces.iter().map(|(id, it)| (*id, it.window.clone()));
+            windows.collect::<Vec<_>>()
+        });
+        let connected = !windows.is_empty();
         let switched = connected != self.trackpad;
         // What was held can't be released from the other screen.
         self.trackpad = false;
         self.release_input();
         self.trackpad = connected;
         let phone = self.android_app.native_window();
+        windows.extend(phone.map(|it| (PHONE, it)));
+        self.renderer.show_on(&windows);
         if connected {
             // Android's keyboard covers nothing there.
             (self.shell.keyboard, self.toolbar) = (0.0, 0);
             // The phone's screen is a blank trackpad; `TrackpadControls` draws its outline on top.
-            if let Some(phone) = &phone {
-                self.renderer.show_on(Some(phone));
-                self.renderer.paint(Screen::default(), &[], None);
-            }
-            external_display::with_surface(|surface| {
-                self.renderer.show_on(surface.map(|it| &it.window));
-            });
-        } else {
-            self.renderer.show_on(phone.as_ref());
+            let phone = Screen::new(PHONE, String::new(), (1, 1), 1.0);
+            self.renderer.paint(&phone, &[], None);
+            windows.retain(|it| it.0 != PHONE);
+            self.renderer.show_on(&windows);
         }
         self.resize();
-        if connected && switched {
-            self.move_to(self.server.screen.rect().center());
+        if connected {
+            self.move_to(match switched {
+                true => self.server.screens[0].rect().center(),
+                // Its screen may be gone.
+                false => self.server.reach(self.server.seat.pointer),
+            });
         }
     }
 
     /// The phone's window is about to go away.
     pub fn suspend(&mut self) {
         self.release_input();
+        self.server.keep_places();
         if !self.trackpad {
-            self.renderer.show_on(None);
+            self.renderer.show_on(&[]);
         }
     }
 
@@ -298,20 +320,20 @@ impl Desktop {
     /// Draw a frame even if nothing changed.
     pub fn redraw(&mut self) {
         self.shell.repaint();
-        self.server.stale_pictures = true;
         self.drawn_since_refresh = false;
     }
 
     /// A mouse or a pen: it moves the cursor, and its buttons and wheel go straight to the desktop.
     fn on_pointer(&mut self, event: PointerEvent) {
         self.shell.set_has_mouse(true);
-        let at = event.at;
-        if event.relative {
-            // Mouse counts, scaled up on monitors larger than 1080p so crossing them is no chore.
-            let speed = (self.server.screen.width as f32 / 1920.0).max(1.0);
-            self.move_by(at * speed / self.server.screen.scale);
+        if let Some(id) = event.screen {
+            let screen = self.server.screen(id);
+            self.move_to(screen.origin + event.at / screen.scale);
         } else {
-            self.move_to(at.to_pos2() / self.server.screen.scale);
+            // Mouse counts, scaled up on monitors larger than 1080p so crossing them is no chore.
+            let screen = self.server.pointer_screen();
+            let speed = (screen.width as f32 / 1920.0).max(1.0);
+            self.move_by(event.at * speed / screen.scale);
         }
 
         // `MotionEvent.BUTTON_PRIMARY` and those that follow.
@@ -344,20 +366,28 @@ impl Desktop {
         if self.server.seat.is_locked() {
             return self.server.send_motion(by);
         }
-        let screen = self.server.screen.rect();
-        if !self.trackpad && !screen.contains(to) {
+        if !self.trackpad && !self.server.screens[0].rect().contains(to) {
             if let Some((what, mime_type)) = self.server.hand_over() {
                 clipboard::drag(&self.android_app, &what, mime_type);
             }
         }
-        let last = screen.max - Vec2::splat(1.0 / self.server.screen.scale);
-        self.server.seat.pointer = to.clamp(screen.min, last);
-        let slop = self.touches.slop / self.server.screen.scale;
+        // We draw it there, and no longer where it was.
+        if self.trackpad {
+            self.server.mark_stale(None);
+        }
+        self.server.seat.pointer = self.server.reach(to);
+        if self.trackpad {
+            self.server.mark_stale(None);
+        }
+        let slop = self.touches.slop / self.scale();
         self.tap.take_if(|(it, _)| it.distance(to) > slop);
         self.over = self.hover();
         self.moved(by);
-        // We draw it there.
-        self.server.stale_pictures |= self.trackpad;
+    }
+
+    /// Of the screen with the pointer.
+    fn scale(&self) -> f32 {
+        self.server.pointer_screen().scale
     }
 
     /// Tell what is under the pointer that it moved.
@@ -440,7 +470,7 @@ impl Desktop {
             self.server.end_drag(false);
             self.tap = Some((self.server.seat.pointer, self.server.focus));
             self.typing.clicked = true;
-            self.shell.press();
+            self.shell.press(&mut self.server);
         } else {
             held.retain(|it| *it != button);
         }
@@ -505,7 +535,7 @@ impl Desktop {
 
     fn touch(&mut self, Touch { phase, id, at }: Touch) {
         if !self.trackpad {
-            let at = at / self.server.screen.scale;
+            let at = at / self.scale();
             if phase == TouchPhase::Start && !self.shell_fingers.is_empty() {
                 self.shell_fingers.push(id);
             } else if phase == TouchPhase::Start && self.touches.is_empty() {
@@ -565,7 +595,7 @@ impl Desktop {
     }
 
     fn gesture(&mut self, gesture: Gesture) {
-        let scale = self.server.screen.scale;
+        let scale = self.scale();
         let trackpad = self.trackpad;
         match gesture {
             // Which button (if any) this presses is only known once the finger moves, lifts, or
@@ -593,6 +623,12 @@ impl Desktop {
                     Over::Client => self.server.send_pinch(by),
                     Over::Shell => self.shell.events.push(Event::Zoom(by)),
                     Over::Nothing => {}
+                }
+            }
+            Gesture::Swipe(by) => {
+                self.interrupt();
+                if !self.server.is_guest {
+                    self.server.step_space(by);
                 }
             }
             Gesture::Up { mode, at, fingers } => {
@@ -665,7 +701,7 @@ impl Desktop {
         self.touches.mode = TouchMode::LongPress;
         if !self.trackpad {
             // Anchor the pointer where the finger landed, so a drag selects from there.
-            self.move_to(at / self.server.screen.scale);
+            self.move_to(at / self.scale());
         }
     }
 
@@ -797,7 +833,7 @@ impl Desktop {
             self.button(button, false);
         }
         // Super wasn't let go to open the apps.
-        self.shell.press();
+        self.shell.press(&mut self.server);
         for key in self.server.seat.keys.clone() {
             self.key(key, false);
         }
@@ -837,9 +873,11 @@ impl Desktop {
                 self.frame_done();
             }
             if self.server.new_callbacks || self.drawn_since_refresh {
-                if self.trackpad && self.android_app.native_window().is_none() {
-                    let time =
-                        external_display::with_surface(|surface| surface.map(|it| it.frame_time));
+                let several = self.server.screens.len() > 1;
+                if self.trackpad && (several || self.android_app.native_window().is_none()) {
+                    let time = external_display::with_surfaces(|surfaces| {
+                        surfaces.values().map(|it| it.frame_time).min()
+                    });
                     self.frame_clock.request_after(time.unwrap_or_default());
                 } else {
                     self.frame_clock.request();
@@ -858,9 +896,11 @@ impl Desktop {
 
         let long_press = self.touches.long_press_at().map(|(_, at)| at);
         let repeat = self.repeat.map(|(_, at)| at);
-        let repaint = self.shell.repaint_at();
+        let held = self.server.screens.iter().map(|it| self.held_until(it));
+        let held: Vec<_> = held.collect();
+        let repaint = self.shell.repaint_at().filter(|_| held.contains(&None));
         // The next refresh wakes us for one that is already due.
-        let repaint = self.held_until().or(repaint);
+        let repaint = held.into_iter().flatten().chain(repaint).min();
         let repaint = repaint.filter(|_| showing && !self.drawn_since_refresh);
         [
             long_press,
@@ -896,15 +936,23 @@ impl Desktop {
                 surface.picture = None;
             }
             // Apps draw everything again when the scale changes.
-            let screen = self.server.screen;
-            let scale = screen.scale + 1.0;
-            self.server.resize(Screen { scale, ..screen });
-            self.server.resize(screen);
+            for by in [1.0, -1.0] {
+                let screens = self.server.screens.iter_mut();
+                screens.for_each(|it| it.scale += by);
+                self.server.announce_screens();
+            }
+            self.server.stale_layout = true;
         }
         for id in self.server.new_pictures(wake_for) {
-            self.server.stale_pictures = true;
-            if let Some(surface) = self.server.surfaces.get_mut(&id) {
-                self.renderer.upload(surface);
+            let Some(surface) = self.server.surfaces.get_mut(&id) else {
+                continue;
+            };
+            self.renderer.upload(surface);
+            let surface = surface.id.clone();
+            let window = self.server.window_of_surface(&surface);
+            let shown = window.and_then(|it| self.server.find(it));
+            if shown.is_none_or(|it| it.is_shown(&self.server)) || self.shell.shows_all_windows() {
+                self.server.mark_stale(window);
             }
         }
         self.draw_changes();
@@ -921,54 +969,67 @@ impl Desktop {
     }
 
     fn draw_changes(&mut self) {
-        let extra_scale = self.shell.shared.settings.extra_scale;
         let due = self
             .shell
             .repaint_at()
             .is_some_and(|at| at <= Instant::now());
         let due = due || self.server.stale_layout;
-        if !due && !self.server.stale_pictures {
+        if !due && !self.server.screens.iter().any(|it| it.is_stale) {
             return;
         }
         let phone = self.android_app.native_window();
         let phone = phone.filter(|_| !self.trackpad);
-        if let Some(window) = phone.filter(|it| self.renderer.size != (it.width(), it.height())) {
-            self.renderer.show_on(Some(&window));
+        if let Some(window) = phone.filter(|it| !self.renderer.fits(PHONE, it)) {
+            self.renderer.show_on(&[(PHONE, window)]);
             return self.resize();
         }
-        if self.held_until().is_some() {
+        let mut screens = self.server.screens.iter();
+        if screens.all(|it| self.held_until(it).is_some()) {
             return;
         }
         if due {
             self.shell.draw(&mut self.server, &mut self.renderer);
             self.run_commands();
         }
-        self.server.stale_pictures = false;
         self.drawn_since_refresh = true;
-        let screen = self.server.screen;
-        if self.trackpad {
-            let cursor = self.cursor();
-            let cursor = self.pointer.draw(&cursor, &self.server, &mut self.renderer);
-            external_display::with_surface(|surface| {
-                if surface.is_some() {
-                    self.renderer.paint(screen, &self.shell.shapes, cursor);
+        let cursor = self.cursor();
+        let pointer = self.server.pointer_screen().id;
+        let several = self.server.screens.len() > 1;
+        external_display::with_surfaces(|surfaces| {
+            for index in 0..self.server.screens.len() {
+                let screen = &self.server.screens[index];
+                let external = surfaces.get(&screen.id);
+                // One that refreshes less often than others waits for its turn.
+                let waits = external.filter(|_| several).is_some_and(|it| {
+                    let last = self.renderer.painted(screen.id);
+                    last.is_some_and(|(_, at)| at.elapsed() < it.frame_time.mul_f32(0.8))
+                });
+                let is_gone = self.trackpad && external.is_none();
+                if !screen.is_stale || waits || is_gone || self.held_until(screen).is_some() {
+                    continue;
                 }
-            });
-        } else {
-            self.renderer.paint(screen, &self.shell.shapes, None);
-        }
-        self.painted = screen;
+                let cursor = match self.trackpad && screen.id == pointer {
+                    true => self.pointer.draw(&cursor, &self.server, &mut self.renderer),
+                    false => None,
+                };
+                let shapes = &self.shell.shapes[index];
+                self.renderer
+                    .paint(&self.server.screens[index], shapes, cursor);
+                self.server.screens[index].is_stale = false;
+            }
+        });
         self.drawn = None;
-        if self.shell.shared.settings.extra_scale != extra_scale {
+        if std::mem::take(&mut self.shell.resizes) {
             self.resize();
         }
     }
 
-    /// Until when the screen stays as it was before it changed its size, for the windows on it to
+    /// Until when a screen stays as it was before it changed its size, for the windows on it to
     /// draw at theirs.
-    fn held_until(&self) -> Option<Instant> {
+    fn held_until(&self, screen: &Screen) -> Option<Instant> {
+        let painted = self.renderer.painted(screen.id).map(|(mode, _)| mode);
         let windows = self.server.shown_windows();
-        let windows = windows.filter(|_| self.painted != self.server.screen);
+        let windows = windows.filter(|it| it.screen == screen.id && painted != Some(screen.mode()));
         windows.filter_map(|it| self.server.waits_until(it)).max()
     }
 

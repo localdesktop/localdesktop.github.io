@@ -1,6 +1,8 @@
 use android_activity::{input::Keycode, AndroidApp};
 use egui::{vec2, Vec2};
 use std::{
+    collections::BTreeMap,
+    iter,
     sync::{Mutex, PoisonError},
     time::Duration,
 };
@@ -21,6 +23,8 @@ use crate::android::{
 
 /// Where the desktop is shown on an external monitor or a wireless display.
 pub struct ExternalSurface {
+    pub name: String,
+    pub is_wireless: bool,
     pub window: NativeWindow,
     pub size: (i32, i32),
     pub density_dpi: i32,
@@ -28,29 +32,27 @@ pub struct ExternalSurface {
     pub frame_time: Duration,
 }
 
-static SURFACE: Mutex<Option<ExternalSurface>> = Mutex::new(None);
+/// By the ids of their displays.
+type Surfaces = BTreeMap<i32, ExternalSurface>;
 
-/// The surface stays valid while `use_it` runs: Android waits for it before taking it back.
-pub fn with_surface<T>(use_it: impl FnOnce(Option<&ExternalSurface>) -> T) -> T {
-    use_it(
-        SURFACE
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref(),
-    )
+static SURFACES: Mutex<Surfaces> = Mutex::new(Surfaces::new());
+
+/// The surfaces stay valid while `use_them` runs: Android waits for it before taking one back.
+pub fn with_surfaces<T>(use_them: impl FnOnce(&Surfaces) -> T) -> T {
+    use_them(&SURFACES.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-fn set_surface(surface: Option<ExternalSurface>) {
-    *SURFACE.lock().unwrap_or_else(PoisonError::into_inner) = surface;
+fn change_surfaces(change: impl FnOnce(&mut Surfaces)) {
+    change(&mut SURFACES.lock().unwrap_or_else(PoisonError::into_inner));
     send_event(AppUserEvent::ExternalDisplayChanged);
 }
 
 /// A mouse or a pen, or a finger on the external display.
 #[derive(Debug, Clone, Copy)]
 pub struct PointerEvent {
-    /// Where on the screen, in its pixels, or how far a phone's mouse moved when `relative`.
+    /// Where on that screen, in its pixels, or how far a phone's mouse moved without one.
     pub at: Vec2,
-    pub relative: bool,
+    pub screen: Option<i32>,
     /// `MotionEvent.getButtonState()`.
     pub buttons: i32,
     /// `AXIS_HSCROLL` and `AXIS_VSCROLL`, in wheel notches.
@@ -93,8 +95,11 @@ pub fn stop(android_app: &AndroidApp) {
 
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeSurfaceChanged(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _class: JClass,
+    display: jint,
+    name: JString,
+    is_wireless: jboolean,
     surface: JObject,
     width: jint,
     height: jint,
@@ -102,13 +107,28 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeSurface
     refresh_rate: jfloat,
 ) {
     let window = unsafe { NativeWindow::from_surface(env.get_raw(), surface.as_raw()) };
-    log::info!("External display surface {width}x{height} at {density_dpi} dpi");
-    set_surface(window.map(|window| ExternalSurface {
-        window,
-        size: (width, height),
-        density_dpi,
-        frame_time: Duration::from_secs_f32(1.0 / refresh_rate.max(1.0)),
-    }));
+    log::info!("External display {display}: {width}x{height} at {density_dpi} dpi");
+    let Some(window) = window else { return };
+    let name = env.get_string(&name).map(String::from).unwrap_or_default();
+    change_surfaces(|surfaces| {
+        // Two of the same monitor.
+        let is_taken = |name: &String| {
+            let mut others = surfaces.iter().filter(|(id, _)| **id != display);
+            others.any(|(_, it)| it.name == *name)
+        };
+        let names = (2..).map(|number| format!("{name} {number}"));
+        let mut names = iter::once(name.clone()).chain(names);
+        let name = names.find(|it| !is_taken(it));
+        let surface = ExternalSurface {
+            name: name.unwrap_or_default(),
+            is_wireless: is_wireless == JNI_TRUE,
+            window,
+            size: (width, height),
+            density_dpi,
+            frame_time: Duration::from_secs_f32(1.0 / refresh_rate.max(1.0)),
+        };
+        surfaces.insert(display, surface);
+    });
 }
 
 /// The surface must not be drawn to once this returns.
@@ -116,25 +136,28 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeSurface
 pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeSurfaceDestroyed(
     _env: JNIEnv,
     _class: JClass,
+    display: jint,
 ) {
-    log::info!("External display surface destroyed");
-    set_surface(None);
+    log::info!("External display {display}: surface destroyed");
+    change_surfaces(|surfaces| {
+        surfaces.remove(&display);
+    });
 }
 
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeOnPointer(
     _env: JNIEnv,
     _class: JClass,
+    display: jint,
     x: jfloat,
     y: jfloat,
-    relative: jboolean,
     buttons: jint,
     scroll_x: jfloat,
     scroll_y: jfloat,
 ) {
     send_event(AppUserEvent::ExternalPointer(PointerEvent {
         at: vec2(x, y),
-        relative: relative == JNI_TRUE,
+        screen: (display >= 0).then_some(display),
         buttons,
         scroll: vec2(scroll_x, scroll_y),
     }));

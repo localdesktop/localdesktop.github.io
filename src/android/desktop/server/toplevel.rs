@@ -48,7 +48,7 @@ pub struct Toplevel {
     pub surface: WlSurface,
     xdg_surface: XdgSurface,
     toplevel: XdgToplevel,
-    /// The last size and states it was asked for, and how much smaller it is drawn.
+    /// The last size and states it was asked for, and how many pixels its points have.
     sent: Option<(Vec2, Vec<State>, f32)>,
     resize: Option<Resize>,
 }
@@ -87,10 +87,9 @@ impl Server {
         let Content::Client(client) = &window.content else {
             return None;
         };
-        let held = |(Grab::Move { window, .. } | Grab::Resize { window, .. })| window;
-        let by_hand = self.grab.map(held) == Some(window.id);
         let until = client.resize.as_ref()?.since + PATIENCE;
-        (!by_hand && until > Instant::now() && !self.has_resized(client)).then_some(until)
+        (!self.is_held(window) && until > Instant::now() && !self.has_resized(client))
+            .then_some(until)
     }
 
     /// Firefox answers with its background first and the X server with its old picture, stretched.
@@ -137,7 +136,8 @@ impl Server {
             return;
         }
         let version = client.toplevel.version();
-        let resizes = matches!(self.grab, Some(Grab::Resize { window, .. }) if window == id);
+        let moves = matches!(self.grab, Some(Grab::Move { .. }));
+        let resizes = self.is_held(window) && !moves;
         let mut states = Vec::new();
         if focused {
             states.push(State::Activated);
@@ -157,18 +157,18 @@ impl Server {
         if resizes {
             states.push(State::Resizing);
         }
-        if window.minimized && version >= 6 {
+        if window.mapped && !window.is_shown(self) && version >= 6 {
             states.push(State::Suspended);
         }
         let size = window.wanted_size(self).unwrap_or_default().round();
-        let shrink = window.shrink(self);
-        let new = Some((size, states, shrink));
+        let scale = window.scale(self);
+        let new = Some((size, states, scale));
         // Asking for more sizes than it can draw at would only pile up.
         let waits = |last: &Resize| acknowledged < Some(last.serial);
         if client.sent == new || (resizes && client.resize.as_ref().is_some_and(waits)) {
             return;
         }
-        if client.sent.as_ref().is_none_or(|it| it.2 != shrink) {
+        if client.sent.as_ref().is_none_or(|it| it.2 != scale) {
             for surface in self.surfaces.values().map(|it| &it.id) {
                 if self.window_of_surface(surface) == Some(id) {
                     self.announce_scale(surface);
@@ -214,6 +214,7 @@ impl Server {
             return;
         };
         let (surface, mapped) = (client.surface.clone(), window.mapped);
+        let room = self.screen(window.screen).work_area().size();
         let geometry = self.geometry(&surface).size() * window.shrink(self);
         let Some(state) = self.surfaces.get_mut(&surface.id()) else {
             return;
@@ -222,10 +223,9 @@ impl Server {
         if !has_pixels && state.xdg_configured.is_none() {
             // The first commit asks which size to draw at.
             state.xdg_configured = Some(0);
-            let screen = self.work_area().size();
             if let Some(client) = self.toplevel(id) {
                 if client.toplevel.version() >= 4 {
-                    let bounds = screen.round();
+                    let bounds = room.round();
                     client
                         .toplevel
                         .configure_bounds(bounds.x as i32, bounds.y as i32);
@@ -424,7 +424,15 @@ impl Dispatch<XdgToplevel, ()> for Server {
             }
             Request::SetMaximized => server.place(id, Placement::Maximized),
             Request::UnsetMaximized => server.unplace(id, Placement::Maximized),
-            Request::SetFullscreen { .. } => server.place(id, Placement::Fullscreen),
+            Request::SetFullscreen { output } => {
+                let screen = output.and_then(|it| server.screen_of_output(&it));
+                let screen = screen.map(|it| (it.id, it.space));
+                let now = server.find(id).map(|it| it.screen);
+                if let Some(to) = screen.filter(|it| Some(it.0) != now) {
+                    server.move_to(id, to);
+                }
+                server.place(id, Placement::Fullscreen);
+            }
             Request::UnsetFullscreen => server.unplace(id, Placement::Fullscreen),
             Request::SetMinimized => server.minimize(id),
             _ => return,

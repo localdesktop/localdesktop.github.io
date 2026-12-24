@@ -25,7 +25,7 @@ pub use data::{paths, Data, Selection};
 pub use dmabuf::UDMABUF;
 pub use drag::{Drag, Dragged, Files, Icon, Received};
 pub use menus::Program;
-pub use output::Screen;
+pub use output::{Screen, PHONE};
 pub use popup::Popup;
 pub use seat::{Cursor, Seat, REPEAT};
 pub use surface::{Area, Buffer, Picture, Surface};
@@ -34,7 +34,7 @@ pub use toplevel::Toplevel;
 
 use std::{collections::HashMap, time::Instant};
 
-use egui::TextureId;
+use egui::{TextureId, Vec2};
 use menus::{GtkShell1, OrgKdeKwinAppmenuManager};
 use pinch::Pinches;
 use wayland_protocols::{
@@ -62,14 +62,15 @@ use wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decor
 use wayland_server::{
     backend::ObjectId,
     protocol::{
-        wl_compositor::WlCompositor, wl_data_device_manager::WlDataDeviceManager,
-        wl_output::WlOutput, wl_seat::WlSeat, wl_shm::WlShm, wl_subcompositor::WlSubcompositor,
+        wl_compositor::WlCompositor, wl_data_device_manager::WlDataDeviceManager, wl_seat::WlSeat,
+        wl_shm::WlShm, wl_subcompositor::WlSubcompositor,
     },
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 
 use super::{
     gpu::has_gpu,
+    places::Places,
     windows::{Grab, Window, WindowId},
 };
 
@@ -77,7 +78,12 @@ pub struct Server {
     pub display: DisplayHandle,
     start: Instant,
     serial: u32,
-    pub screen: Screen,
+    /// From left to right, never none.
+    pub screens: Vec<Screen>,
+    /// Which part of a virtual desktop is left of the edge between windows side by side, and above
+    /// that between those below each other. Half of it if there is nothing here.
+    pub splits: HashMap<(i32, usize), Vec2>,
+    pub places: Places,
     pub surfaces: HashMap<ObjectId, Surface>,
     /// Bottom to top. A minimized one keeps its place.
     pub windows: Vec<Window>,
@@ -92,9 +98,6 @@ pub struct Server {
     pub(super) last_window: WindowId,
     /// The window that gets the keys.
     pub focus: Option<WindowId>,
-    /// The height of the bar above the windows, and of the dock below them.
-    pub panel: f32,
-    pub dock: f32,
     /// How much of the bottom of the screen Android's keyboard covers right now, with the keys we
     /// add to it.
     pub covered: f32,
@@ -102,8 +105,6 @@ pub struct Server {
     pub pan: f32,
     /// Another desktop fills the screen, and has everything that ours would draw around it.
     pub is_guest: bool,
-    /// The pictures on the screen are no longer up to date.
-    pub stale_pictures: bool,
     /// Clients asked when to draw again since we last told them.
     pub new_callbacks: bool,
     /// Windows were opened, moved, renamed and so on.
@@ -122,7 +123,6 @@ impl Server {
         display.create_global::<Self, ZwpTextInputManagerV3, _>(1, Inert(()));
         display.create_global::<Self, XdgWmBase, _>(6, Inert(()));
         display.create_global::<Self, WlSeat, _>(8, ());
-        display.create_global::<Self, WlOutput, _>(4, ());
         display.create_global::<Self, ZxdgOutputManagerV1, _>(3, Inert(()));
         display.create_global::<Self, WpViewporter, _>(1, Inert(()));
         display.create_global::<Self, WpFractionalScaleManagerV1, _>(1, Inert(()));
@@ -144,7 +144,10 @@ impl Server {
             display,
             start: Instant::now(),
             serial: 0,
-            screen: Screen::default(),
+            // Until Android shows our window.
+            screens: vec![Screen::new(PHONE, "Phone".into(), (1, 1), 1.0)],
+            splits: HashMap::new(),
+            places: Places::load(),
             surfaces: HashMap::new(),
             windows: Vec::new(),
             closed: Vec::new(),
@@ -156,12 +159,9 @@ impl Server {
             grab: None,
             last_window: 0,
             focus: None,
-            panel: 0.0,
-            dock: 0.0,
             covered: 0.0,
             pan: 0.0,
             is_guest,
-            stale_pictures: true,
             new_callbacks: false,
             stale_layout: true,
             dropped_pictures: Vec::new(),

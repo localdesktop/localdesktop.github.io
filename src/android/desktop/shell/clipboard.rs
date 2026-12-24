@@ -88,6 +88,11 @@ impl Shell {
                 .text_field()
                 .map(|it| Rect::from_min_max(it.area.center_top(), it.area.center_bottom())),
         };
+        let screen = match window.filter(|_| cursor.is_some()) {
+            Some(window) => server.screen(window.screen),
+            None => server.pointer_screen(),
+        };
+        self.menus_on = screen.id;
         let pointer = Rect::from_pos(server.seat.pointer);
         let middle = RectAlign {
             parent: Align2::CENTER_CENTER,
@@ -97,7 +102,7 @@ impl Shell {
         self.clipboard = Some(Panel {
             anchor: match cursor.or(self.has_mouse.then_some(pointer)) {
                 Some(anchor) => (anchor, RectAlign::BOTTOM_START),
-                None => (server.in_sight(), middle),
+                None => (server.in_sight(screen), middle),
             },
             count: self.shared.history.find("").count(),
             query: String::new(),
@@ -142,7 +147,7 @@ impl Shell {
         }
         let mut asked = panel.keys(ctx, &found);
         let (anchor, align) = panel.anchor;
-        let room = server.screen.size().x - 2.0 * (theme::GAP + MARGIN);
+        let room = server.screen(self.menus_on).size().x - 2.0 * (theme::GAP + MARGIN);
         Popup::new(id(), ctx.clone(), anchor, LayerId::background())
             .open_memory(None)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

@@ -281,7 +281,7 @@ impl Server {
         let hovered = self.seat.hovered.as_ref();
         if hovered.is_some_and(|(it, _)| it.id().same_client_as(&pointer.id())) {
             self.seat.cursor = cursor;
-            self.stale_pictures = true;
+            self.mark_stale(None);
         }
     }
 }

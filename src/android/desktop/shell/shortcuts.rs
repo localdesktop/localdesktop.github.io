@@ -21,6 +21,12 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Super+Right", "Right half"),
     ("Super+Up", "Maximize"),
     ("Super+Down", "Restore or minimize"),
+    ("Super+Shift+Left", "Move to the screen on the left"),
+    ("Super+Shift+Right", "Move to the screen on the right"),
+    ("Super+Ctrl+Left", "Previous desktop"),
+    ("Super+Ctrl+Right", "Next desktop"),
+    ("Super+Ctrl+Shift+Left", "Move to the previous desktop"),
+    ("Super+Ctrl+Shift+Right", "Move to the next desktop"),
     ("Super+D", "Show the desktop"),
     ("Super+Q", "Close the window"),
     ("Super+E", "Files"),
@@ -39,8 +45,17 @@ pub struct Shortcuts {
 
 impl Shell {
     /// The pointer pressed something, anywhere.
-    pub fn press(&mut self) {
+    pub fn press(&mut self, server: &mut Server) {
         self.shortcuts.super_alone = false;
+        let screen = server.pointer_screen().id;
+        if screen != self.menus_on {
+            // The next one opens on this screen.
+            egui::Popup::close_all(&self.ctx);
+        }
+        if self.launcher.open && screen != self.launcher.screen {
+            self.launcher.open = false;
+            server.stale_layout = true;
+        }
     }
 
     /// Returns whether this key belongs to a shortcut of the desktop. The release of a key whose
@@ -94,6 +109,34 @@ impl Shell {
 
     /// Apps never get a key while Super is held, or some would type it.
     fn super_shortcut(&mut self, server: &mut Server, key: Key) {
+        let sideways = match key {
+            Key::ArrowLeft => -1,
+            Key::ArrowRight => 1,
+            _ => 0,
+        };
+        let modifiers = server.seat.keyboard.modifiers();
+        if sideways != 0 && (modifiers.ctrl || modifiers.shift) {
+            if !modifiers.shift {
+                return server.step_space(sideways);
+            }
+            let Some(window) = server.focused_window() else {
+                return;
+            };
+            let (id, screen) = (window.id, server.screen(window.screen));
+            let to = if modifiers.ctrl {
+                let space = server.next_space(screen, sideways);
+                space.map(|it| (screen.id, it))
+            } else {
+                let at = server.screens.iter().position(|it| it.id == screen.id);
+                let to = at.and_then(|it| server.screens.get(it.checked_add_signed(sideways)?));
+                to.map(|it| (it.id, it.space))
+            };
+            if let Some(to) = to {
+                server.move_to(id, to);
+                server.raise(id);
+            }
+            return;
+        }
         let place = match key {
             Key::ArrowLeft => Some(Placement::Half { right: false }),
             Key::ArrowRight => Some(Placement::Half { right: true }),
@@ -140,7 +183,7 @@ impl Shell {
 
     /// Put all windows away, or bring them back.
     fn show_desktop(&mut self, server: &mut Server) {
-        let shown = server.windows.iter().filter(|it| it.is_shown());
+        let shown = server.windows.iter().filter(|it| it.is_shown(server));
         let shown: Vec<_> = shown.map(|it| it.id).collect();
         for id in &shown {
             server.minimize(*id);

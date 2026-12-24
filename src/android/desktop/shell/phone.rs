@@ -65,7 +65,7 @@ impl Desktop {
             match share {
                 Share::Files(files, opens) => {
                     let job = files::receive(&shell.ctx, files, "Downloads");
-                    let place = self.server.screen.rect().center();
+                    let place = self.server.pointer_screen().rect().center();
                     shell
                         .arrivals
                         .push(Arrival::new(job, To::User(opens), place));
