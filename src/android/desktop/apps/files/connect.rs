@@ -249,6 +249,7 @@ fn install(network: &Network, say: &dyn Fn(&'static str)) -> Result<(), Problem>
     apps::add(job.clone());
     while apps::is_left(&job) {
         if !network.goes_on() {
+            apps::stop(&job);
             return Err(Problem::Cancelled);
         }
         thread::sleep(PAUSE);

@@ -19,6 +19,7 @@ use crate::android::{
     app::event_loop::{send_event, AppUserEvent},
     controllers,
     desktop::{scancode, system},
+    device_lock,
     utils::ndk::call_java,
 };
 
@@ -196,6 +197,10 @@ pub extern "system" fn Java_io_github_localdesktop_TrackpadControls_nativeOnKey(
         // It may change the volume, and we show it.
         system::refresh();
         return JNI_FALSE;
+    }
+    // Android's prompt is on the phone, but the monitor may still have the focus.
+    if device_lock::is_open() {
+        return JNI_TRUE;
     }
     // Apps on the desktop repeat held keys themselves.
     if repeats == JNI_TRUE || controllers::on_key(device, key, pressed) {

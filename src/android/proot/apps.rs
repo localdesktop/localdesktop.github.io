@@ -338,12 +338,9 @@ pub fn speak(language: &str) {
 /// Do what is left from the last time.
 pub fn start() {
     let mut queue = queue();
-    if queue.jobs.is_empty() && is_unfinished() {
+    let is_behind = queue.jobs.is_empty() && is_unfinished() || !missing_packages().is_empty();
+    if is_behind && !queue.jobs.contains(&Job::Update) {
         queue.jobs.push(Job::Update);
-    }
-    let missing = Job::Install(missing_packages().join(" "));
-    if missing != Job::Install(String::new()) && !queue.jobs.contains(&missing) {
-        queue.jobs.push(missing);
     }
     drop(queue);
     work();
@@ -402,7 +399,10 @@ fn run(job: &Job) -> Result<(), String> {
     let (id, what, commands) = match job {
         Job::Install(id) => (&**id, name(id), format!("{TOOLS}\n{}", install(id))),
         Job::Remove(id) => (&**id, name(id), REMOVE.into()),
-        Job::Update => ("", "updates", format!("{TOOLS}\nupgrade")),
+        Job::Update => {
+            let missing = missing_packages().join(" ");
+            ("", "updates", format!("{TOOLS}\nupgrade {missing}"))
+        }
     };
     let is_removal = matches!(job, Job::Remove(_));
     let (user, id, locale) = (account.name, quote(id), queue().locale.clone());

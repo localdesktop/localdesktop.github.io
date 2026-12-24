@@ -130,7 +130,7 @@ impl Tab {
             self.listing = listing;
             self.stale = true;
         }
-        if self.listing.is_ok() {
+        if self.listing.is_ok() || network::server(&self.place).is_some() {
             self.above = None;
         } else if self.above.is_none() {
             let above = self.place.parent();

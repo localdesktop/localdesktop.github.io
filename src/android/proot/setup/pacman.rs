@@ -28,6 +28,7 @@ use crate::{
     core::config::arch_fs_root,
 };
 use std::{
+    cell::Cell,
     cmp::Ordering,
     fs::{self, File},
     path::Path,
@@ -116,7 +117,8 @@ pub fn run(
             pacman -Rdd pulse-native-provider > /dev/null 2>&1 || true
             (cd /var/cache/pacman/pkg && rm -f download-*/*.part && mv download-*/* .) 2> /dev/null || true
             pacman -Syu --needed --ask 4 --assume-installed qt6-webengine \"$@\"
-            $cut_short && pacman -S $(pacman -Qqo /usr/share/libalpm/hooks/*) || true
+            $cut_short && pacman -S $(pacman -Qqo /usr/share/libalpm/hooks/*) &&
+                touch $copy/{UNTOUCHED} || true
             cut_short=false
         }}
         {commands}
@@ -148,16 +150,16 @@ pub fn run(
                 thread::sleep(Duration::from_millis(250));
             }
         });
+        let removed = Cell::new(false);
         let _ = read_lines(&mut child, |line| {
             log(&line);
             let mut pacman = pacman.lock().unwrap();
             let could_stop = pacman.can_stop();
             pacman.line(&line);
-            if !cut_short && could_stop != pacman.can_stop() {
-                let _ = match could_stop {
-                    true => fs::remove_file(&untouched),
-                    false => File::create(&untouched).map(drop),
-                };
+            match (could_stop, pacman.can_stop()) {
+                (true, false) => removed.set(fs::remove_file(&untouched).is_ok()),
+                (false, true) if removed.get() => drop(File::create(&untouched)),
+                _ => {}
             }
             report(&pacman);
         });

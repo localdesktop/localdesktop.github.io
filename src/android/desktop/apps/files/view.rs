@@ -418,6 +418,7 @@ impl Browser {
             };
             let about = match file.is_folder {
                 true => date,
+                false if date.is_empty() => words::size(file.size),
                 false => format!("{date}, {}", words::size(file.size)),
             };
             let about = widgets::line(ui, about, theme::small_font(), muted, text.width() - 8.0);
