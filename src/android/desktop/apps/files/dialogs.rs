@@ -12,8 +12,7 @@ use std::{
 };
 
 use egui::{
-    pos2, vec2, Align, Align2, Frame, Grid, Key, Label, Layout, Rect, RichText, ScrollArea, Sense,
-    Ui, UiBuilder,
+    pos2, vec2, Align, Align2, Grid, Key, Label, Layout, Rect, RichText, ScrollArea, Sense, Ui,
 };
 
 use super::{
@@ -174,13 +173,11 @@ impl Browser {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        chrome.cover(ui);
-        let all = ui.max_rect();
         let (wanted, height) = match &dialog {
             Dialog::OpenWith { apps, .. } => {
                 (340.0, 126.0 + 40.0 * (apps.len() as f32).clamp(1.0, 7.5))
             }
-            Dialog::Delete(_) => (280.0, 156.0),
+            Dialog::Delete(_) => QUESTION,
             Dialog::Conflict(_, None) => (280.0, 194.0),
             Dialog::Conflict(..) => (280.0, 234.0),
             Dialog::Properties(it) => {
@@ -188,15 +185,7 @@ impl Browser {
                 (360.0, 136.0 + 28.0 * (it.lines.len() + 1 + more) as f32)
             }
         };
-        let size = vec2(wanted, height).min(all.size() - vec2(24.0, 24.0));
-        let rect = Align2::CENTER_CENTER.align_size_within_rect(size, all);
-        let rect = Rect::from_min_size(rect.min.round(), rect.size());
-        let frame = Frame::window(ui.style()).inner_margin(0);
-        ui.painter().add(frame.paint(rect));
-        let inner = rect.shrink(20.0);
-        let mut ui = ui.new_child(UiBuilder::new().id_salt("dialog").max_rect(inner));
-        ui.shrink_clip_rect(rect);
-        ui.spacing_mut().interact_size.y = 32.0;
+        let mut ui = chrome.dialog(ui, vec2(wanted, height));
         let key = |key| chrome.focused && ui.input(|it| it.key_pressed(key));
         let (escape, enter) = (key(Key::Escape), key(Key::Enter));
         let done = match &mut dialog {
@@ -213,14 +202,8 @@ impl Browser {
                     [file] => format!("“{}”", jobs::name(file)),
                     files => words::count(files.len(), "file", "files"),
                 };
-                let clicked = question(&mut ui, &format!("Delete {what} forever?"), |ui| {
-                    let delete = primary_button(ui, "Delete").clicked();
-                    let cancel = ui.button("Cancel").clicked();
-                    (delete || cancel).then_some(delete)
-                });
-                let answer = clicked
-                    .or(enter.then_some(true))
-                    .or(escape.then_some(false));
+                let text = format!("Delete {what} forever?");
+                let answer = confirm(&mut ui, &text, "Delete", chrome.focused);
                 if answer == Some(true) {
                     self.tasks.push_back(Task::Delete(std::mem::take(files)));
                 }
@@ -391,6 +374,22 @@ fn heading(ui: &mut Ui, text: &str) {
     let mut job = egui::text::LayoutJob::simple(text.into(), theme::bold_font(), color, width);
     job.wrap.max_rows = 2;
     ui.add(Label::new(job).wrap());
+}
+
+/// How large the dialog around `confirm` is.
+pub const QUESTION: (f32, f32) = (280.0, 156.0);
+
+/// Whether to do it, once there is an answer. `focused`: it gets the keys.
+pub fn confirm(ui: &mut Ui, text: &str, yes: &str, focused: bool) -> Option<bool> {
+    let clicked = question(ui, text, |ui| {
+        let yes = primary_button(ui, yes).clicked();
+        let cancel = ui.button("Cancel").clicked();
+        (yes || cancel).then_some(yes)
+    });
+    let key = |key| focused && ui.input(|it| it.key_pressed(key));
+    clicked
+        .or(key(Key::Enter).then_some(true))
+        .or(key(Key::Escape).then_some(false))
 }
 
 /// In the middle, with the answers below each other, the most important one first.

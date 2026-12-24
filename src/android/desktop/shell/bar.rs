@@ -21,7 +21,7 @@ use crate::android::desktop::{
     windows::{Content, Window},
 };
 
-const HEIGHT: f32 = 36.0;
+pub const HEIGHT: f32 = 36.0;
 const BEAR: f32 = 52.0;
 /// Around what is lit, also at the edge of the screen.
 const EDGE: f32 = 4.0;

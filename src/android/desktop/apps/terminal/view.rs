@@ -1,6 +1,9 @@
 //! One shell on the screen, and what the pointer does to it.
 
-use std::ops::RangeInclusive;
+use std::{
+    ops::RangeInclusive,
+    os::fd::{AsRawFd, RawFd},
+};
 
 use alacritty_terminal::{
     grid::{Dimensions, Scroll},
@@ -18,6 +21,7 @@ use super::{
     keys,
     paint::{Cells, Marks},
     pty::{End, Listener, Pty},
+    search::Search,
 };
 use crate::android::desktop::shell::theme;
 
@@ -50,12 +54,15 @@ enum Hold {
 }
 
 pub struct View {
-    pty: Pty,
+    pub pty: Pty,
+    /// When it got the keys last.
+    pub used: f64,
+    pub search: Option<Search>,
     /// Of the cells, and one that waits until the window stops changing.
     size: (usize, usize),
     next_size: (usize, usize),
     pub rect: Rect,
-    cells: Cells,
+    pub cells: Cells,
     hold: Option<Hold>,
     /// How far the content is moved down, by less than a line.
     shift: f32,
@@ -75,7 +82,7 @@ pub enum Wish {
     Open(String),
 }
 
-fn size_of(rect: Rect, cells: &Cells) -> (usize, usize) {
+pub fn size_of(rect: Rect, cells: &Cells) -> (usize, usize) {
     let size = ((rect.size() - 2.0 * MARGIN) / cells.size + Vec2::splat(0.01)).floor();
     (size.x.max(2.0) as usize, size.y.max(1.0) as usize)
 }
@@ -86,10 +93,18 @@ impl View {
         rect: Rect,
         cells: Cells,
         command: Option<&str>,
+        beside: Option<&View>,
     ) -> std::io::Result<Self> {
         let size = size_of(rect, &cells);
         Ok(Self {
-            pty: Pty::start(ui.ctx(), command, TermSize::new(size.0, size.1))?,
+            pty: Pty::start(
+                ui.ctx(),
+                command,
+                beside.and_then(|it| it.pty.folder()),
+                TermSize::new(size.0, size.1),
+            )?,
+            used: ui.input(|it| it.time),
+            search: None,
             size,
             next_size: size,
             rect,
@@ -102,6 +117,11 @@ impl View {
             focused: false,
             bell: None,
         })
+    }
+
+    /// Another one for each that is open.
+    pub fn id(&self) -> RawFd {
+        self.pty.master.as_raw_fd()
     }
 
     pub fn title(&self) -> String {
@@ -155,9 +175,12 @@ impl View {
         }
     }
 
+    /// Of the text cursor, or of what the search chose.
     pub fn cursor_rect(&self) -> Rect {
         let term = self.pty.term.lock();
-        let Point { line, column } = term.grid().cursor.point;
+        let chosen = self.search.as_ref().and(term.selection.as_ref());
+        let chosen = chosen.and_then(|it| it.to_range(&term));
+        let Point { line, column } = chosen.map_or(term.grid().cursor.point, |it| it.start);
         let row = line.0 + term.grid().display_offset() as i32;
         let at = vec2(column.0 as f32, row as f32) * self.cells.size;
         Rect::from_min_size(self.corner() + at, self.cells.size)
@@ -174,8 +197,9 @@ impl View {
         self.pty.term.lock().grid_mut().clear_history();
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, rect: Rect, cells: Cells, focused: bool) -> Option<Wish> {
-        self.rect = rect;
+    /// The pointer can be `free`, or drag something else.
+    pub fn ui(&mut self, ui: &Ui, cells: Cells, focused: bool, free: bool) -> Option<Wish> {
+        let rect = self.rect;
         self.cells = cells;
         let now = ui.input(|it| it.time);
         self.resize(ui);
@@ -218,8 +242,8 @@ impl View {
                             let settled = OutputCommand::TextSelectionSettled(text);
                             ui.ctx().send_cmd(settled);
                         }
-                    } else if ui.ctx().layer_id_at(pos) == Some(ui.layer_id()) && rect.contains(pos)
-                    {
+                    } else if free && self.is_at(ui, pos) {
+                        self.used = now;
                         let finger = ui.input(|it| it.any_touches());
                         wish = self.press(pos, button, modifiers, finger, now).or(wish);
                     }
@@ -234,10 +258,11 @@ impl View {
         self.keep_going(ui, now);
 
         // The strip on the right belongs to the scrollbar.
-        let hovered = ui.rect_contains_pointer(rect) || self.hold.is_some();
-        let pointer = ui.input(|it| it.pointer.latest_pos()).filter(|_| hovered);
+        let pointer = ui.input(|it| it.pointer.latest_pos());
+        let hovered = free && pointer.is_some_and(|it| self.is_at(ui, it));
+        let pointer = pointer.filter(|_| hovered || self.hold.is_some());
         let held = ui.input(|it| it.modifiers);
-        if ui.rect_contains_pointer(rect) {
+        if hovered {
             let by = ui.input(|it| it.smooth_scroll_delta().y);
             if by != 0.0 {
                 self.speed = 0.0;
@@ -258,6 +283,13 @@ impl View {
 
         self.paint(ui, now, pointer, link.map(|(range, _)| range));
         wish
+    }
+
+    /// This is on it, and nothing else is above.
+    pub fn is_at(&self, ui: &Ui, at: Pos2) -> bool {
+        let search = self.search.as_ref().and_then(|it| it.rect);
+        let covered = search.is_some_and(|it| it.contains(at));
+        self.rect.contains(at) && !covered && ui.ctx().layer_id_at(at) == Some(ui.layer_id())
     }
 
     /// Where the cells start.
@@ -536,7 +568,7 @@ impl View {
     }
 
     /// How far the end of the output is below the window.
-    fn scroll_to(&mut self, offset: f32) {
+    pub fn scroll_to(&mut self, offset: f32) {
         let mut term = self.pty.term.lock();
         let line = self.cells.size.y;
         let end = term.history_size() as f32 * line;
@@ -609,6 +641,11 @@ impl View {
         let term = self.pty.term.lock();
         let pixels = ui.ctx().pixels_per_point();
         let alone = term.mode().contains(TermMode::ALT_SCREEN);
+        let top = -(term.grid().display_offset() as i32);
+        let found = self.search.as_mut().map(|it| {
+            let first = Line(top - 1).max(term.topmost_line());
+            it.matches(&term, first, Line(top) + term.screen_lines() - 1)
+        });
         let marks = Marks {
             focused: self.focused,
             shift: match alone {
@@ -616,6 +653,7 @@ impl View {
                 false => (self.shift * pixels).round() / pixels,
             },
             link,
+            found: found.unwrap_or_default(),
         };
         let corner = (self.corner().to_vec2() * pixels).round() / pixels;
         let rect = Rect::from_min_max(corner.to_pos2(), self.rect.max);

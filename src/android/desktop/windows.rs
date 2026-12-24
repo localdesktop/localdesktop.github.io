@@ -460,7 +460,14 @@ impl Server {
     pub fn close(&mut self, id: WindowId) {
         match self.find(id).map(|it| &it.content) {
             Some(Content::Client(client)) => client.close(),
-            Some(Content::App(_)) => self.remove(id),
+            Some(Content::App(app)) => {
+                let may_close = app.borrow_mut().may_close();
+                if may_close {
+                    self.remove(id);
+                } else {
+                    self.raise(id);
+                }
+            }
             None => {}
         }
     }

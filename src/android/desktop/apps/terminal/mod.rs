@@ -5,21 +5,24 @@ mod colors;
 mod keys;
 mod paint;
 mod pty;
+mod search;
+mod split;
 mod view;
 
-use std::time::Duration;
+use std::{os::fd::RawFd, time::Duration};
 
 use egui::{
     pos2, vec2, Align2, Area, Color32, Context, Event, EventFilter, IMEPurpose, Id, Key, Modifiers,
-    Order, Popup, Pos2, Rect, Response, Sense, SetOpenCommand, Ui,
+    Order, Popup, Pos2, Rect, Response, Sense, SetOpenCommand, Ui, Vec2,
 };
 
 use self::{
     paint::Cells,
     pty::End,
+    split::Split,
     view::{View, Wish},
 };
-use super::{App, OurApp};
+use super::{files, App, OurApp};
 use crate::android::desktop::{
     menus::{self, menu, Menu},
     session::quote,
@@ -34,6 +37,15 @@ use crate::android::desktop::{
 };
 
 const FONT_SIZE: f32 = 14.0;
+/// A terminal needs this much to give half of it away.
+const ROOM: f32 = 240.0;
+/// None of them moves the focus.
+const ALL_KEYS: EventFilter = EventFilter {
+    tab: true,
+    horizontal_arrows: true,
+    vertical_arrows: true,
+    escape: true,
+};
 
 /// What a touch keyboard lacks: what is on it, and what it types.
 const EXTRA_KEYS: [(&str, Extra); 12] = [
@@ -62,13 +74,15 @@ enum Extra {
 pub struct Terminal {
     /// To run instead of a shell.
     command: Option<String>,
-    views: Vec<View>,
+    tabs: Vec<Split>,
     active: usize,
     font_size: f32,
     /// Ctrl and Alt of the extra keys, for the next key.
     sticky: Modifiers,
     /// Where the menu is, and the link there.
     menu: (Pos2, Option<String>),
+    /// Close these, if the user says yes to this question.
+    question: Option<(Vec<RawFd>, String)>,
     done: bool,
 }
 
@@ -76,68 +90,115 @@ impl Terminal {
     pub fn new(command: Option<String>) -> Self {
         Self {
             command,
-            views: Vec::new(),
+            tabs: Vec::new(),
             active: 0,
             font_size: FONT_SIZE,
             sticky: Modifiers::NONE,
             menu: (Pos2::ZERO, None),
+            question: None,
             done: false,
         }
     }
 
-    fn open(&mut self, ui: &Ui, rect: Rect) {
+    /// Start a terminal in the folder of the active one.
+    fn start(&mut self, ui: &Ui) -> Option<View> {
+        let last = self.tabs.get_mut(self.active).map(Split::active);
+        let last = last.map(|it| &*it);
+        let rect = last.map_or(ui.max_rect(), |it| it.rect);
         let cells = Cells::new(ui.ctx(), self.font_size);
-        match View::start(ui, rect, cells, self.command.as_deref()) {
+        match View::start(ui, rect, cells, self.command.as_deref(), last) {
             Ok(view) => {
                 self.command = None;
-                self.views.push(view);
-                self.active = self.views.len() - 1;
+                Some(view)
             }
-            Err(error) => log::error!("Failed to open a terminal: {error}"),
+            Err(error) => {
+                log::error!("Failed to open a terminal: {error}");
+                None
+            }
         }
     }
 
-    /// Close a tab, or the window with the last one.
-    fn close(&mut self, index: usize) {
-        if self.views.len() == 1 {
+    /// In a new tab.
+    fn open(&mut self, ui: &Ui) {
+        if let Some(view) = self.start(ui) {
+            self.tabs.push(Split::new(view));
+            self.active = self.tabs.len() - 1;
+        }
+    }
+
+    /// In the same tab, if there is room.
+    fn split(&mut self, ui: &Ui, below: bool) {
+        let size = self.tabs[self.active].active().rect.size();
+        if (if below { size.y } else { size.x }) < ROOM {
+            return;
+        }
+        if let Some(view) = self.start(ui) {
+            self.tabs[self.active].add(view, below);
+        }
+    }
+
+    fn views(&self) -> impl Iterator<Item = &View> {
+        self.tabs.iter().flat_map(Split::views)
+    }
+
+    /// Close these terminals. If programs run in them, ask first.
+    fn close(&mut self, ids: Vec<RawFd>) {
+        let views = self.views().filter(|it| ids.contains(&it.id()));
+        let programs: Vec<_> = views.filter_map(|it| it.pty.program()).collect();
+        let what = match &programs[..] {
+            [] => return self.remove(&ids),
+            [program] => program.clone(),
+            all => format!("{} programs", all.len()),
+        };
+        self.question = Some((ids, format!("Close and stop {what}?")));
+    }
+
+    /// The window closes with the last one, and shows them until it is gone.
+    fn remove(&mut self, ids: &[RawFd]) {
+        let stays = |view: &View| !ids.contains(&view.id());
+        if !self.views().any(stays) {
             self.done = true;
             return;
         }
-        self.views.remove(index);
-        if self.active > index || self.active == self.views.len() {
-            self.active = self.active.saturating_sub(1);
-        }
+        let stay: Vec<_> = self.tabs.iter_mut().map(|it| it.retain(&stays)).collect();
+        let before = stay[..self.active].iter().filter(|it| **it).count();
+        let mut stay = stay.into_iter();
+        self.tabs.retain(|_| stay.next() == Some(true));
+        self.active = before.min(self.tabs.len() - 1);
     }
 }
 
 impl App for Terminal {
-    fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, Chrome { focused, .. }: Chrome) {
+    fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, chrome: Chrome) {
         let mut rect = ui.max_rect();
-        for index in (0..self.views.len()).rev() {
-            if self.views[index].end() == Some(End::Done) {
-                self.close(index);
-            }
+        let ended = self.views().filter(|it| it.end() == Some(End::Done));
+        let ended: Vec<_> = ended.map(View::id).collect();
+        if !ended.is_empty() {
+            self.remove(&ended);
         }
 
         let id = ui.scope_id().with("terminal");
+        let focused = chrome.focused && self.question.is_none();
         let has_focus = focused && self.take_focus(ui, id);
         if focused {
             self.extra_keys(ui.ctx());
         }
-        if self.views.is_empty() {
-            self.open(ui, rect);
+        if self.tabs.is_empty() {
+            self.open(ui);
         }
-        if self.views.is_empty() {
+        let Some(tab) = self.tabs.get_mut(self.active) else {
             let text = "Linux can't start a terminal right now";
             let (align, font) = (Align2::CENTER_CENTER, theme::font());
             widgets::text(ui, rect, align, text, font, theme::LIGHT);
             // Try again.
             return ui.ctx().request_repaint_after(Duration::from_secs(1));
+        };
+        let field = id.with(tab.active().id());
+        let searches = focused && ui.memory(|it| it.has_focus(field));
+        if (has_focus || searches) && !Popup::is_any_open(ui.ctx()) {
+            self.keys(ui, shared, searches);
         }
-        if has_focus && !Popup::is_any_open(ui.ctx()) {
-            self.keys(ui, shared, rect);
-        }
-        if self.views.len() > 1 {
+        if self.tabs.len() > 1 {
             let strip = rect.with_max_y(rect.top() + TABS);
             rect.min.y = strip.bottom();
             self.tabs(ui, strip);
@@ -145,11 +206,28 @@ impl App for Terminal {
 
         let response = ui.interact(rect, id, Sense::click_and_drag());
         let cells = Cells::new(ui.ctx(), self.font_size);
-        let Some(view) = self.views.get_mut(self.active) else {
-            return;
-        };
-        let wish = view.ui(ui, rect, cells, has_focus);
+        let tab = &mut self.tabs[self.active];
+        let free = tab.arrange(ui, rect, self.question.is_none());
+        let active = tab.active().id();
+        let mut wish = None;
+        for view in tab.views_mut() {
+            let is_active = view.id() == active;
+            wish = wish.or(view.ui(ui, cells.clone(), has_focus && is_active, free));
+            if !is_active {
+                let shade = theme::NIGHT.gamma_multiply(0.35);
+                ui.painter().rect_filled(view.rect.shrink(6.0), 0.0, shade);
+            }
+        }
+        for view in tab.views_mut() {
+            let gets_keys = view.id() == active && self.question.is_none();
+            view.search_bar(ui, id.with(view.id()), gets_keys);
+        }
+        let view = tab.active();
+        if view.id() != active {
+            ui.ctx().request_repaint();
+        }
         if has_focus {
+            let rect = view.rect;
             let cursor_rect = view.cursor_rect();
             ui.ctx().output_mut(|it| {
                 it.ime = Some(egui::output::IMEOutput {
@@ -170,11 +248,22 @@ impl App for Terminal {
             None => {}
         }
         self.show_menu(shared, &response, opens);
+
+        if let Some((ids, text)) = self.question.take() {
+            let mut dialog = chrome.dialog(ui, files::QUESTION.into());
+            match files::confirm(&mut dialog, &text, "Close", chrome.focused) {
+                Some(true) => self.remove(&ids),
+                Some(false) => {}
+                None => self.question = Some((ids, text)),
+            }
+        }
     }
 
     fn title(&self) -> String {
-        let view = self.views.get(self.active);
-        view.map_or("Terminal".into(), View::title)
+        let views = self.tabs.get(self.active).map(Split::views);
+        let views = views.into_iter().flatten();
+        let active = views.max_by(|a, b| a.used.total_cmp(&b.used));
+        active.map_or("Terminal".into(), View::title)
     }
 
     fn color(&self) -> Option<Color32> {
@@ -182,17 +271,31 @@ impl App for Terminal {
     }
 
     fn menus(&self, _shared: &Shared) -> Vec<Menu> {
+        let close = if self.is_split() {
+            "Close split"
+        } else {
+            "Close tab"
+        };
         let tabs = [
             ("New tab", "Ctrl+Shift+T"),
+            ("Split right", "Ctrl+Shift+D"),
+            ("Split down", "Ctrl+Shift+E"),
+            ("", ""),
             ("Next tab", "Ctrl+Tab"),
-            ("Close tab", "Ctrl+Shift+W"),
+            (close, "Ctrl+Shift+W"),
         ];
         vec![menu("Tab", &tabs), menus::edit_in_terminal(), menus::zoom()]
     }
 
     fn is_done(&self) -> bool {
-        self.done
-            || !self.views.is_empty() && self.views.iter().all(|it| it.end() == Some(End::Done))
+        self.done || !self.tabs.is_empty() && self.views().all(|it| it.end() == Some(End::Done))
+    }
+
+    fn may_close(&mut self) -> bool {
+        if !self.is_done() {
+            self.close(self.views().map(View::id).collect());
+        }
+        self.is_done()
     }
 }
 
@@ -202,26 +305,41 @@ fn open_link(shared: &mut Shared, link: &str) {
 }
 
 impl Terminal {
+    fn is_split(&self) -> bool {
+        let tab = self.tabs.get(self.active);
+        tab.is_some_and(|it| it.views().len() > 1)
+    }
+
     /// Returns whether the keys are for the terminal, and not for a menu or such.
     fn take_focus(&self, ui: &Ui, id: Id) -> bool {
         ui.ctx().memory_mut(|memory| {
             if memory.focused().is_none() {
                 memory.request_focus(id);
             }
-            let filter = EventFilter {
-                tab: true,
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                escape: true,
-            };
-            memory.set_focus_lock_filter(id, filter);
+            memory.set_focus_lock_filter(id, ALL_KEYS);
             memory.has_focus(id)
         })
     }
 
-    fn keys(&mut self, ui: &Ui, shared: &mut Shared, rect: Rect) {
+    /// `searches`: a text field gets all but the shortcuts.
+    fn keys(&mut self, ui: &Ui, shared: &mut Shared, searches: bool) {
         for event in ui.input(|it| it.events.clone()) {
-            let view = &mut self.views[self.active];
+            if let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            {
+                if self.shortcut(ui, shared, key, modifiers) {
+                    continue;
+                }
+            }
+            if searches {
+                continue;
+            }
+            let tab = &mut self.tabs[self.active];
+            let view = tab.active();
             match event {
                 Event::Text(text) | Event::Ime(egui::ImeEvent::Commit(text)) => {
                     let held = std::mem::take(&mut self.sticky);
@@ -233,8 +351,9 @@ impl Terminal {
                 Event::Paste(text) => view.paste(&text),
                 Event::MiddleClickPaste { pos, text } => {
                     let held = ui.input(|it| it.modifiers);
-                    let is_here = ui.ctx().layer_id_at(pos) == Some(ui.layer_id());
-                    if is_here && view.rect.contains(pos) && !view.wants_mouse(held) {
+                    let mut views = tab.views_mut().into_iter();
+                    let view = views.find(|it| it.is_at(ui, pos) && !it.wants_mouse(held));
+                    if let Some(view) = view {
                         view.paste(&text);
                     }
                 }
@@ -245,11 +364,10 @@ impl Terminal {
                     ..
                 } => {
                     if view.end().is_some() && key == Key::Enter {
-                        return self.close(self.active);
+                        let ids = [view.id()];
+                        return self.remove(&ids);
                     }
-                    if !self.shortcut(ui, shared, rect, key, modifiers) {
-                        self.views[self.active].key(key, modifiers, &mut self.sticky);
-                    }
+                    view.key(key, modifiers, &mut self.sticky);
                 }
                 _ => {}
             }
@@ -257,21 +375,39 @@ impl Terminal {
     }
 
     /// Returns whether this is one of ours, and not for the shell.
-    fn shortcut(
-        &mut self,
-        ui: &Ui,
-        shared: &mut Shared,
-        rect: Rect,
-        key: Key,
-        held: Modifiers,
-    ) -> bool {
-        let count = self.views.len();
+    fn shortcut(&mut self, ui: &Ui, shared: &mut Shared, key: Key, held: Modifiers) -> bool {
+        let count = self.tabs.len();
+        let is_split = self.is_split();
+        let tab = &mut self.tabs[self.active];
         match (key, held.ctrl && !held.alt, held.shift) {
-            (Key::C, true, true) => self.copy(ui),
+            (Key::C, true, true) => {
+                if let Some(text) = tab.active().selected() {
+                    ui.ctx().copy_text(text);
+                }
+            }
             // `Desktop::type_key` pastes.
             (Key::V, true, true) | (Key::Insert, false, true) => {}
-            (Key::T, true, true) => self.open(ui, rect),
-            (Key::W, true, true) => self.close(self.active),
+            (Key::F, true, true) => tab.active().search.get_or_insert_default().fresh = true,
+            (Key::T, true, true) => self.open(ui),
+            (Key::D, true, true) => self.split(ui, false),
+            (Key::E, true, true) => self.split(ui, true),
+            (Key::W, true, true) => {
+                let ids = vec![tab.active().id()];
+                self.close(ids);
+            }
+            (Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown, true, true)
+                if is_split =>
+            {
+                let way = match key {
+                    Key::ArrowLeft => Vec2::LEFT,
+                    Key::ArrowRight => Vec2::RIGHT,
+                    Key::ArrowUp => Vec2::UP,
+                    _ => Vec2::DOWN,
+                };
+                if let Some(view) = tab.next_to_active(way) {
+                    view.used = ui.input(|it| it.time);
+                }
+            }
             (Key::N, true, true) => shared.actions.push(Action::Open(OurApp::Terminal(None))),
             (Key::Tab, true, false) if count > 1 => self.active = (self.active + 1) % count,
             (Key::Tab, true, true) if count > 1 => self.active = (self.active + count - 1) % count,
@@ -285,56 +421,58 @@ impl Terminal {
         true
     }
 
-    fn copy(&self, ui: &Ui) {
-        if let Some(text) = self.views[self.active].selected() {
-            ui.ctx().copy_text(text);
-        }
-    }
-
     fn show_menu(&mut self, shared: &mut Shared, response: &Response, opens: bool) {
         let (at, link) = self.menu.clone();
         let popup = Popup::menu(response).at_position(at);
         let popup = popup.open_memory(opens.then_some(SetOpenCommand::Bool(true)));
         popup.show(|ui| {
             ui.set_min_width(220.0);
-            let item = |ui: &mut Ui, text, keys| widgets::menu_line(ui, None, text, keys);
             if let Some(link) = &link {
-                if item(ui, "Open link", "Ctrl+click") {
+                if widgets::menu_line(ui, None, "Open link", "Ctrl+click") {
                     open_link(shared, link);
                 }
-                if item(ui, "Copy link", "") {
+                if widgets::menu_item(ui, "Copy link") {
                     ui.ctx().copy_text(link.clone());
                 }
                 widgets::menu_gap(ui);
             }
-            let selected = self.views[self.active].selected().is_some();
-            let copy = |ui: &mut Ui| item(ui, "Copy", "Ctrl+Shift+C");
-            if ui.add_enabled_ui(selected, copy).inner {
-                self.copy(ui);
-            }
-            if item(ui, "Paste", "Ctrl+Shift+V") {
-                shared.actions.push(Action::Press("Ctrl+Shift+V".into()));
-            }
-            if item(ui, "Clear", "") {
-                self.views[self.active].clear();
+            let is_split = self.is_split();
+            let view = self.tabs[self.active].active();
+            let mut item = |ui: &mut Ui, text, keys: &str| {
+                if widgets::menu_line(ui, None, text, keys) {
+                    shared.actions.push(Action::Press(keys.into()));
+                }
+            };
+            let selected = view.selected().is_some();
+            ui.add_enabled_ui(selected, |ui| item(ui, "Copy", "Ctrl+Shift+C"));
+            item(ui, "Paste", "Ctrl+Shift+V");
+            item(ui, "Find", "Ctrl+Shift+F");
+            if widgets::menu_item(ui, "Clear") {
+                view.clear();
             }
             widgets::menu_gap(ui);
-            if item(ui, "New tab", "Ctrl+Shift+T") {
-                let rect = self.views[self.active].rect;
-                self.open(ui, rect);
+            item(ui, "Split right", "Ctrl+Shift+D");
+            item(ui, "Split down", "Ctrl+Shift+E");
+            if is_split {
+                item(ui, "Close split", "Ctrl+Shift+W");
             }
-            if item(ui, "New window", "Ctrl+Shift+N") {
-                shared.actions.push(Action::Open(OurApp::Terminal(None)));
+            item(ui, "New tab", "Ctrl+Shift+T");
+            item(ui, "New window", "Ctrl+Shift+N");
+            widgets::menu_gap(ui);
+            if widgets::menu_item(ui, "Open in Files") {
+                let open = view.pty.folder();
+                let open = open.map(|it| Action::Run(format!("xdg-open {it}")));
+                shared.actions.extend(open);
             }
         });
     }
 
     fn tabs(&mut self, ui: &mut Ui, strip: Rect) {
-        let titles: Vec<_> = self.views.iter().map(View::title).collect();
+        let titles: Vec<_> = self.tabs.iter_mut().map(|it| it.active().title()).collect();
         match widgets::tabs(ui, strip, &titles, self.active, theme::LIGHT, |_, _, _| {}) {
             Some(TabWish::Show(index)) => self.active = index,
-            Some(TabWish::Close(index)) => self.close(index),
-            Some(TabWish::New) => self.open(ui, self.views[self.active].rect),
+            Some(TabWish::Close(index)) => self.close(self.tabs[index].ids()),
+            Some(TabWish::New) => self.open(ui),
             None => {}
         }
     }
@@ -398,12 +536,12 @@ impl Terminal {
                 Extra::Ctrl => self.sticky.ctrl = !self.sticky.ctrl,
                 Extra::Alt => self.sticky.alt = !self.sticky.alt,
                 Extra::Key(key) => {
-                    if let Some(view) = self.views.get_mut(self.active) {
+                    if let Some(view) = self.tabs.get_mut(self.active).map(Split::active) {
                         view.key(key, Modifiers::NONE, &mut self.sticky);
                     }
                 }
                 Extra::Text => {
-                    if let Some(view) = self.views.get_mut(self.active) {
+                    if let Some(view) = self.tabs.get_mut(self.active).map(Split::active) {
                         view.send(name.as_bytes());
                     }
                 }

@@ -56,7 +56,11 @@ impl Desktop {
                 IMEPurpose::Password => input_type::PASSWORD,
                 IMEPurpose::Terminal => input_type::PLAIN,
             },
-            area: self.shell.ctx.read_response(focused)?.rect,
+            // `read_response` would take away the focus after a click elsewhere.
+            area: self
+                .shell
+                .ctx
+                .viewport(|it| Some(it.prev_pass.widgets.get(focused)?.rect))?,
         })
     }
 

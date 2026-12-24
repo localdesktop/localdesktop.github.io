@@ -22,7 +22,6 @@ use std::{
 use egui::{Context, Id, Key, Modifiers, Pos2, Rect, Ui, UiBuilder};
 use serde::{Deserialize, Serialize};
 
-pub use self::jobs::{Job, News};
 use self::{
     dialogs::Dialog,
     folder::{File, Tools, PLACES},
@@ -30,6 +29,10 @@ use self::{
     linux::Linux,
     tab::{Renaming, Tab},
     thumbnails::Thumbnails,
+};
+pub use self::{
+    dialogs::{confirm, QUESTION},
+    jobs::{Job, News},
 };
 use super::{App, OurApp};
 use crate::android::{

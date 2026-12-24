@@ -1,6 +1,6 @@
 //! Everything on the desktop that we draw: windows, the bar, the dock, menus and our own apps.
 
-mod bar;
+pub mod bar;
 mod dock;
 mod drag;
 pub mod file_icons;

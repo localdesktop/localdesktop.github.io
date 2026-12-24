@@ -6,6 +6,7 @@ use alacritty_terminal::{
     term::{
         cell::{Cell, Flags},
         color::Colors,
+        search::Match,
     },
     vte::ansi::{Color, CursorShape, NamedColor},
     Term,
@@ -20,6 +21,9 @@ use crate::android::desktop::shell::theme;
 
 /// Behind selected text.
 const SELECTED: Color32 = Color32::from_rgb(0x2a, 0x5a, 0x3a);
+/// Behind what a search found, and the match that is chosen.
+const FOUND: Color32 = Color32::from_rgb(0x5e, 0x4d, 0x1d);
+const CHOSEN: Color32 = Color32::from_rgb(0xf0, 0xc2, 0x4b);
 
 /// The size of a cell is a whole number of pixels, and the size of the font follows from that.
 #[derive(Clone, PartialEq)]
@@ -37,6 +41,8 @@ pub struct Marks {
     pub shift: f32,
     /// The link under the pointer.
     pub link: Option<(Point, Point)>,
+    /// From the top to the bottom.
+    pub found: Vec<Match>,
 }
 
 impl Cells {
@@ -81,8 +87,14 @@ impl Cells {
             let look = |cell: &Cell, column: usize| {
                 let point = Point::new(line, Column(column));
                 let mut look = Look::new(cell, content.colors);
-                if content.selection.is_some_and(|it| it.contains(point)) {
-                    look.ground = SELECTED;
+                let next = marks.found.partition_point(|it| *it.end() < point);
+                let found = marks.found.get(next).is_some_and(|it| it.contains(&point));
+                let selected = content.selection.is_some_and(|it| it.contains(point));
+                match (found, selected) {
+                    (true, true) => (look.color, look.ground) = (theme::NIGHT, CHOSEN),
+                    (true, false) => look.ground = FOUND,
+                    (false, true) => look.ground = SELECTED,
+                    _ => {}
                 }
                 if marks
                     .link

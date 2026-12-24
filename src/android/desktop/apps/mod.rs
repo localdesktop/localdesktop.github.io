@@ -34,6 +34,12 @@ pub trait App {
         false
     }
 
+    /// Somebody wants to close its window. If it has to ask the user first, it returns false, and
+    /// `is_done` once the answer was yes.
+    fn may_close(&mut self) -> bool {
+        true
+    }
+
     /// Of a new window's content.
     fn size(&self) -> Vec2 {
         vec2(920.0, 600.0)
