@@ -45,8 +45,7 @@
   --ifm-table-stripe-background: transparent;
   --ifm-table-head-background: var(--ld-soft);
   --ifm-menu-color: var(--ld-ink);
-  --ifm-menu-color-active: #fff;
-  --ifm-menu-color-background-active: var(--ld-dark);
+  --ifm-menu-color-active: var(--ld-ink);
   --ifm-menu-color-background-hover: var(--ld-line);
   --ifm-container-width: 100%;
   --ifm-container-width-xl: 100%;
@@ -398,13 +397,10 @@ kbd {
   text-decoration: none;
 }
 
-.menu__link--active:not(.menu__link--sublist) {
-  font-weight: 600;
-}
-
-.menu__link--active:hover {
+.menu__list-item > .menu__link--active {
   background: var(--ld-dark);
   color: #fff;
+  font-weight: 600;
 }
 
 .ld-page {
