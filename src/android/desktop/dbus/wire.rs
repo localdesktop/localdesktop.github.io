@@ -8,10 +8,11 @@ use std::{
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
-/// All numbers are integers. Structs and entries of dictionaries are lists, too.
+/// Structs and entries of dictionaries are lists, too.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Number(i64),
+    Real(f64),
     Text(String),
     Bytes(Vec<u8>),
     List(Vec<Value>),
@@ -79,7 +80,7 @@ impl Reader<'_> {
             b'i' => Value::Number(i32::from_le_bytes(self.number()?).into()),
             b'b' | b'u' | b'h' => Value::Number(u32::from_le_bytes(self.number()?).into()),
             b'x' | b't' => Value::Number(i64::from_le_bytes(self.number()?)),
-            b'd' => Value::Number(f64::from_le_bytes(self.number()?) as i64),
+            b'd' => Value::Real(f64::from_le_bytes(self.number()?)),
             b's' | b'o' => {
                 let length = u32::from_le_bytes(self.number()?);
                 Value::Text(self.text(length as usize)?)
@@ -183,6 +184,12 @@ impl Args {
         self
     }
 
+    pub fn object(mut self, path: &str) -> Self {
+        self.signature += "o";
+        self.push_text(path);
+        self
+    }
+
     pub fn signed(mut self, number: i32) -> Self {
         self = self.number(number as u32);
         self.signature.pop();
@@ -192,13 +199,20 @@ impl Args {
 
     fn array(mut self, kind: &str, fill: impl FnOnce(&mut Self)) -> Self {
         self.signature += kind;
-        self.align(4);
-        let start = self.bytes.len() + 4;
-        self.bytes.extend([0; 4]);
-        fill(&mut self);
-        let length = (self.bytes.len() - start) as u32;
-        self.bytes[start - 4..start].copy_from_slice(&length.to_le_bytes());
+        self.push_array(4, fill);
         self
+    }
+
+    /// `size`: what its items are aligned to, which isn't part of its length.
+    fn push_array(&mut self, size: usize, fill: impl FnOnce(&mut Self)) {
+        self.align(4);
+        let length = self.bytes.len();
+        self.bytes.extend([0; 4]);
+        self.align(size);
+        let start = self.bytes.len();
+        fill(self);
+        let bytes = (self.bytes.len() - start) as u32;
+        self.bytes[length..length + 4].copy_from_slice(&bytes.to_le_bytes());
     }
 
     pub fn texts(self, texts: &[&str]) -> Self {
@@ -210,12 +224,45 @@ impl Args {
         self.array("au", |it| it.bytes.extend(bytes))
     }
 
-    /// The type is one of `VARIANTS`.
-    fn push_variant(&mut self, kind: u8, value: &Value) {
-        self.bytes.extend([1, kind, 0]);
-        match value {
-            Value::Text(text) => self.push_text(text),
-            value => {
+    fn push_variant(&mut self, kind: &[u8], value: &Value) {
+        self.bytes.push(kind.len() as u8);
+        self.bytes.extend(kind);
+        self.bytes.push(0);
+        self.push(&mut &*kind, value);
+    }
+
+    /// Add a value whose type is the first one in the signature, like `Reader::value`.
+    fn push(&mut self, signature: &mut &[u8], value: &Value) {
+        let Some((kind, rest)) = signature.split_first() else {
+            return;
+        };
+        *signature = rest;
+        match (kind, value) {
+            (b'a', value) => {
+                let item = *signature;
+                *signature = after_type(item).unwrap_or_default();
+                let size = match item.first() {
+                    Some(b'(' | b'{') => 8,
+                    _ => 4,
+                };
+                self.push_array(size, |it| {
+                    let values = value.list().iter();
+                    values.for_each(|value| it.push(&mut &*item, value));
+                });
+            }
+            (b'(' | b'{', value) => {
+                self.align(8);
+                value.list().iter().for_each(|it| self.push(signature, it));
+                *signature = &signature[1..];
+            }
+            (b'v', Value::Text(_)) => self.push_variant(b"s", value),
+            (b'v', _) => self.push_variant(b"u", value),
+            (_, Value::Real(number)) => {
+                self.align(8);
+                self.bytes.extend(number.to_le_bytes());
+            }
+            (_, Value::Text(text)) => self.push_text(text),
+            (_, value) => {
                 self.align(4);
                 let number = value.number().unwrap_or_default() as u32;
                 self.bytes.extend(number.to_le_bytes());
@@ -223,9 +270,10 @@ impl Args {
         }
     }
 
+    /// The type is one of `VARIANTS`.
     pub fn variant(mut self, kind: u8, value: &Value) -> Self {
         self.signature += "v";
-        self.push_variant(kind, value);
+        self.push_variant(&[kind], value);
         self
     }
 
@@ -233,15 +281,26 @@ impl Args {
     pub fn variants(self, variant: Option<(u8, &Value)>) -> Self {
         self.array("av", |it| {
             if let Some((kind, value)) = variant {
-                it.push_variant(kind, value);
+                it.push_variant(&[kind], value);
             }
         })
     }
 
     /// An empty dictionary.
-    pub fn no_options(mut self) -> Self {
-        self = self.array("a{sv}", |_| {});
-        self.align(8);
+    pub fn no_options(self) -> Self {
+        self.options(&[])
+    }
+
+    /// Each with its name and its type.
+    pub fn options(mut self, options: &[(&str, &str, Value)]) -> Self {
+        self.signature += "a{sv}";
+        self.push_array(8, |it| {
+            for (name, kind, value) in options {
+                it.align(8);
+                it.push_text(name);
+                it.push_variant(kind.as_bytes(), value);
+            }
+        });
         self
     }
 }
@@ -306,11 +365,13 @@ impl Connection {
         if !line.starts_with("OK") {
             return Err(Error::other(format!("refused: {line:?}")));
         }
-        *self.writer() = Some(Writer {
+        let last = self.writer().replace(Writer {
             stream,
             serial: 0,
             takers: HashMap::new(),
         });
+        // Not with the lock: those that waited for a reply may send something.
+        drop(last);
         self.call_bus("Hello", Args::default());
         Ok(reader)
     }
@@ -429,7 +490,9 @@ impl Connection {
         message.extend(args.bytes);
         if let Err(error) = stream.write_all(&message) {
             log::warn!("Failed to write to D-Bus: {error}");
-            *writer = None;
+            // As in `open`.
+            let _last = writer.take();
+            drop(writer);
         }
     }
 }

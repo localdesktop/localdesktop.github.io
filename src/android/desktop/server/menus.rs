@@ -61,8 +61,12 @@ impl ClientData for Program {}
 /// `appmenu-gtk-module`, which tells the menus of GTK 3 apps, may not try both. It has none for
 /// LibreOffice, and with `GtkShell1` GTK would tell of a window before the module does.
 fn is_libreoffice(client: &Client) -> bool {
+    is_program(client, "soffice.bin")
+}
+
+pub(super) fn is_program(client: &Client, name: &str) -> bool {
     let program = client.get_data::<Program>();
-    program.is_some_and(|Program(name, _)| name.trim_end() == "soffice.bin")
+    program.is_some_and(|it| it.0.trim_end() == name)
 }
 
 /// `global_menu_bar`: apps hide their own.

@@ -5,6 +5,7 @@ use std::{collections::HashMap, time::Instant};
 use egui::{
     emath::{easing, TSTransform},
     epaint::RectShape,
+    layers::PaintList,
     lerp, pos2, vec2, Align2, AreaState, Color32, Context, CornerRadius, CursorIcon, Id, Painter,
     Popup, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui, UiBuilder, Vec2,
 };
@@ -16,6 +17,7 @@ use super::{
     theme, widgets, Action, Shared, Shell,
 };
 use crate::android::desktop::{
+    capture::View,
     server::{Screen, Server},
     settings::Settings,
     windows::{Content, Edges, Grab, Placement, Window, WindowId, NARROW},
@@ -100,7 +102,8 @@ impl Shell {
                 true => Some(0.0),
                 false => self.slides.aside(desktop),
             };
-            let aside = aside.filter(|_| all_shown || !filled.contains(&desktop));
+            let is_seen = all_shown || server.is_watched(View::Window(window.id));
+            let aside = aside.filter(|_| is_seen || !filled.contains(&desktop));
             visible.extend(aside.map(|it| (window, shown, it)));
             let look = looks.get(&window.id).filter(|_| shown == 1.0);
             if look.is_some_and(|it| it.from.is_none() && it.placement.fills_screen()) {
@@ -108,10 +111,24 @@ impl Shell {
             }
         }
         self.bar.covered.clear();
+        self.pictures.clear();
         for (window, shown, aside) in visible.into_iter().rev() {
             let known = self.looks.looks.contains_key(&window.id);
             if known && (shown > 0.0 || (all_shown && window.mapped)) {
                 self.window(ctx, server, window, shown, aside);
+                let view = View::Window(window.id);
+                let is_seen = server.is_watched(view) || self.asked_picture(server) == Some(view);
+                // Not while it fades away, so that the last picture stays.
+                if is_seen && window.is_open() && matches!(window.content, Content::App(_)) {
+                    let corner = self.looks.looks[&window.id].frame.min;
+                    let by = TSTransform::from_translation(-corner.to_vec2());
+                    let mut shapes: Vec<_> = ctx.graphics(|it| {
+                        let shapes = it.get(layer(window.id)).into_iter();
+                        shapes.flat_map(PaintList::all_entries).cloned().collect()
+                    });
+                    shapes.iter_mut().for_each(|it| it.transform(by));
+                    self.pictures.insert(window.id, shapes);
+                }
             } else if window.is_open() && !is_behind(ctx, server, window) {
                 let frame = window.frame_rect(server);
                 self.looks.looks.insert(window.id, Look::new(window, frame));

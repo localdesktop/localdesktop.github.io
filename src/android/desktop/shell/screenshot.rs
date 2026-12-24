@@ -5,7 +5,7 @@ use std::{
     io::{Error, Result},
     path::PathBuf,
     sync::{
-        mpsc::{channel, Receiver},
+        mpsc::{channel, Receiver, TryRecvError},
         Arc,
     },
     thread,
@@ -27,10 +27,9 @@ use super::{phone::open, theme, Action, Shared, Shell};
 use crate::android::desktop::{
     apps::files::{desktop_folder, words::Date, Linux},
     capture::View,
-    render::Shot,
+    dbus::portal::Ask,
     server::{Content, CopiedPicture, Selection, Server},
     settings::Settings,
-    wake_for,
     windows::WindowId,
     Desktop,
 };
@@ -57,11 +56,16 @@ pub enum Subject {
 pub struct Camera {
     /// It is taken after the next pass, which is without the menu that asked for it.
     asked: Option<Subject>,
-    /// On its way, and the screen where the user chooses a part of it.
-    shot: Option<(Shot, Option<i32>)>,
+    /// The app that wants it, if it isn't for the user.
+    app: Option<Ask>,
+    taken: Option<Receiver<Taken>>,
     frozen: Option<Frozen>,
-    saved: Option<Receiver<Saved>>,
     preview: Option<(Saved, Instant)>,
+}
+
+enum Taken {
+    Frozen(Frozen),
+    Saved(Saved),
 }
 
 /// The screen as it was, to choose a part of.
@@ -80,55 +84,35 @@ struct Saved {
 }
 
 impl Desktop {
+    pub fn take_picture(&mut self, view: View) {
+        let on = match (view, self.shell.camera.asked.take()) {
+            (View::Screen(id), Some(Subject::Choice)) => Some(id),
+            _ => None,
+        };
+        let Some(shot) = self.shoot(view, f32::INFINITY, None) else {
+            self.shell.camera.app = None;
+            return;
+        };
+        let develop = self.shell.camera.develop(&self.shell.ctx, on);
+        self.renderer
+            .develop(shot, move |picture| develop(picture.image()));
+    }
+}
+
+impl Shell {
     /// Before a pass: what to take a picture of after it.
-    pub fn asked_picture(&self) -> Option<View> {
-        let server = &self.server;
+    pub fn asked_picture(&self, server: &Server) -> Option<View> {
         let screen = server.pointer_screen().id;
         let front = || server.focus.or(server.front_window(screen).map(|it| it.id));
-        match self.shell.camera.asked? {
+        match self.camera.asked? {
             Subject::Front => Some(front().map_or(View::Screen(screen), View::Window)),
             Subject::Window(id) => Some(View::Window(id)),
             Subject::Screen | Subject::Choice => Some(View::Screen(screen)),
         }
     }
 
-    pub fn take_picture(&mut self, view: View) {
-        let on = match (&view, self.shell.camera.asked.take()) {
-            (View::Screen(id), Some(Subject::Choice)) => Some(*id),
-            _ => None,
-        };
-        self.shell.camera.shot = self.shoot(view).map(|it| (it, on));
-    }
-
-    /// Have the picture that was taken, once it is there.
-    pub fn develop_picture(&mut self) {
-        let Some((shot, on)) = self.shell.camera.shot.take() else {
-            return;
-        };
-        if let Some(waits) = shot.waits_for() {
-            wake_for(waits);
-            self.shell.camera.shot = Some((shot, on));
-            return;
-        }
-        let image = self.renderer.develop(shot);
-        let (ctx, camera) = (&self.shell.ctx, &mut self.shell.camera);
-        if let Some(screen) = on {
-            let options = TextureOptions::LINEAR;
-            camera.frozen = Some(Frozen {
-                screen,
-                texture: ctx.load_texture("screen", image.clone(), options),
-                image,
-                from: None,
-            });
-        } else {
-            camera.save(ctx, image);
-        }
-        self.shell.repaint();
-    }
-}
-
-impl Shell {
     pub(super) fn screenshots(&mut self, ctx: &Context, server: &Server) {
+        self.camera.look(&mut self.shared);
         self.camera.choose(ctx, server);
         self.camera.show_saved(ctx, server, &mut self.shared);
     }
@@ -137,25 +121,80 @@ impl Shell {
 impl Camera {
     pub fn ask(&mut self, subject: Subject) {
         self.asked = Some(subject);
+        self.app = None;
         // It isn't in the next one.
         self.preview = None;
+    }
+
+    /// An app wants a picture, or a color that the user points at.
+    pub fn answer(&mut self, app: Ask) {
+        let chooses = app.is_interactive() || app.what() == "PickColor";
+        self.ask(if chooses {
+            Subject::Choice
+        } else {
+            Subject::Screen
+        });
+        self.app = Some(app);
+    }
+
+    pub fn withdraw(&mut self, path: &str) {
+        if self.app.take_if(|it| it.has_path(path)).is_some() {
+            *self = Self::default();
+        }
     }
 
     pub fn is_choosing(&self) -> bool {
         self.frozen.is_some()
     }
 
-    fn save(&mut self, ctx: &Context, image: ColorImage) {
-        let (sender, saved) = channel();
-        self.saved = Some(saved);
+    /// What a thread does with a picture: save it, or show it on this screen to choose a part of.
+    fn develop(&mut self, ctx: &Context, on: Option<i32>) -> impl FnOnce(ColorImage) + Send {
+        let (sender, taken) = channel();
+        self.taken = Some(taken);
         let ctx = ctx.clone();
-        thread::spawn(move || {
-            match save(&ctx, &image) {
-                Ok(saved) => drop(sender.send(saved)),
+        move |image| {
+            let taken = match on {
+                Some(screen) => Ok(Taken::Frozen(Frozen {
+                    screen,
+                    texture: ctx.load_texture("screen", image.clone(), TextureOptions::LINEAR),
+                    image,
+                    from: None,
+                })),
+                None => save(&ctx, &image).map(Taken::Saved),
+            };
+            match taken {
+                Ok(taken) => drop(sender.send(taken)),
                 Err(error) => log::error!("Failed to save a picture of the screen: {error}"),
             }
+            drop(sender);
             ctx.request_repaint();
-        });
+        }
+    }
+
+    fn save(&mut self, ctx: &Context, image: ColorImage) {
+        let develop = self.develop(ctx, None);
+        thread::spawn(move || develop(image));
+    }
+
+    /// Whether a picture is there by now.
+    fn look(&mut self, shared: &mut Shared) {
+        let taken = self.taken.as_ref().map(Receiver::try_recv);
+        if matches!(taken, None | Some(Err(TryRecvError::Empty))) {
+            return;
+        }
+        self.taken = None;
+        match taken {
+            Some(Ok(Taken::Frozen(frozen))) => self.frozen = Some(frozen),
+            Some(Ok(Taken::Saved(saved))) => match self.app.take() {
+                Some(app) => app.give_picture(&saved.path),
+                None => {
+                    let what = Selection::Ours(saved.content.clone());
+                    shared.actions.push(Action::Copy(Some(what)));
+                    self.preview = Some((saved, Instant::now() + STAYS));
+                }
+            },
+            _ => self.app = None,
+        }
     }
 
     fn choose(&mut self, ctx: &Context, server: &Server) {
@@ -165,13 +204,14 @@ impl Camera {
         let screen = server.screen(frozen.screen);
         let pressed = |key| ctx.input_mut(|it| it.consume_key(Modifiers::NONE, key));
         let (leaves, all) = (pressed(Key::Escape), pressed(Key::Enter));
+        let picks = self.app.as_ref().is_some_and(|it| it.what() == "PickColor");
         let area = Area::new(Id::unique("frozen screen"))
             .order(Order::Tooltip)
             .fixed_pos(screen.rect().min)
             .constrain(false)
             .fade_in(false);
         let (response, chosen, window) = area
-            .show(ctx, |ui| frozen.show(ui, server, screen.rect()))
+            .show(ctx, |ui| frozen.show(ui, server, screen.rect(), picks))
             .inner;
         let done = response.drag_stopped() || response.clicked_by(PointerButton::Primary);
         if !(done || all || leaves || response.secondary_clicked()) {
@@ -181,21 +221,32 @@ impl Camera {
             return;
         };
         ctx.request_repaint();
+        // The screen may have turned since.
+        let [width, height] = image.resolution().map(|it| it as f32);
+        let pixels = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+        let to_pixels = RectTransform::from_to(screen.rect(), pixels);
+        if picks {
+            let at = response.interact_pointer_pos().filter(|_| done);
+            if let (Some(at), Some(app)) = (at, self.app.take()) {
+                let at = to_pixels.transform_pos_clamped(at).to_vec2().floor();
+                let at = at.min(vec2(width, height) - Vec2::splat(1.0));
+                app.give_color(image[(at.x as usize, at.y as usize)]);
+            }
+            return;
+        }
         match chosen {
             _ if all => self.save(ctx, image),
-            _ if !done => {}
+            _ if !done => self.app = None,
             Some(rect) if from.is_some() => {
-                // The screen may have turned since.
-                let [width, height] = image.resolution().map(|it| it as f32);
-                let pixels = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
-                let rect = RectTransform::from_to(screen.rect(), pixels).transform_rect(rect);
-                let rect = rect.round();
+                let rect = to_pixels.transform_rect(rect).round();
                 if rect.is_positive() {
                     self.save(ctx, image.region(&rect, None));
+                } else {
+                    self.app = None;
                 }
             }
             _ => match window {
-                Some(window) => self.ask(Subject::Window(window)),
+                Some(window) => self.asked = Some(Subject::Window(window)),
                 None => self.save(ctx, image),
             },
         }
@@ -203,11 +254,6 @@ impl Camera {
 
     /// In the corner: a click opens it, and it can be dragged into apps.
     fn show_saved(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
-        if let Some(saved) = self.saved.as_ref().and_then(|it| it.try_recv().ok()) {
-            let what = Selection::Ours(saved.content.clone());
-            shared.actions.push(Action::Copy(Some(what)));
-            self.preview = Some((saved, Instant::now() + STAYS));
-        }
         let Some((saved, end)) = &mut self.preview else {
             return;
         };
@@ -259,12 +305,13 @@ impl Camera {
 }
 
 impl Frozen {
-    /// Returns what the user chooses right now, and the window that is.
+    /// Returns what the user chooses right now, and the window that is. `picks`: only a color.
     fn show(
         &mut self,
         ui: &mut Ui,
         server: &Server,
         screen: Rect,
+        picks: bool,
     ) -> (egui::Response, Option<Rect>, Option<WindowId>) {
         let response = ui.allocate_rect(screen, Sense::click_and_drag());
         ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
@@ -286,6 +333,9 @@ impl Frozen {
         let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
         let painter = ui.painter();
         painter.image(self.texture.id(), screen, all, Color32::WHITE);
+        if picks {
+            return (response, None, None);
+        }
         let shade = Color32::from_black_alpha(110);
         let hole = chosen.unwrap_or(Rect::from_min_size(screen.min, Vec2::ZERO));
         for part in [

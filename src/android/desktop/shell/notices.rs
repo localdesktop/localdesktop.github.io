@@ -14,6 +14,7 @@ use super::{theme, widgets, Action, Shared};
 use crate::android::{
     bridges::Bridge,
     desktop::{
+        capture::View,
         dbus::{notify, Bus, Notice, Reason, Request},
         pictures,
         server::Server,
@@ -226,6 +227,8 @@ impl Notices {
                 Request::Open(app) => shared.actions.push(Action::Open(app)),
                 Request::Link(link) => system::open_link(&shared.android_app, &link),
                 Request::Stopped(app, code) => shared.actions.push(Action::Stopped(app, code)),
+                Request::Ask(ask) => shared.actions.push(Action::Ask(ask.into())),
+                Request::Withdrawn(path) => shared.actions.push(Action::Withdrawn(path)),
             }
         }
     }
@@ -250,6 +253,10 @@ impl Notices {
     pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
         self.read(ctx, shared, false);
         let first = &server.screens[0];
+        if server.is_watched(View::Screen(first.id)) {
+            // Those in a call would read them, too. They are in the status panel.
+            self.cards.iter_mut().for_each(|it| it.shown = Shown::No);
+        }
         let screen = first.rect();
         let width = WIDTH.min(screen.width() - 2.0 * GAP);
         // On a phone they fill the top, elsewhere they keep to the corner. The buttons of a

@@ -19,6 +19,7 @@ pub mod phone;
 mod quit;
 mod results;
 pub mod screenshot;
+mod share;
 pub mod shortcuts;
 mod spaces;
 mod split;
@@ -29,6 +30,7 @@ mod tray;
 pub mod widgets;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -39,7 +41,7 @@ use std::{
 
 use android_activity::AndroidApp;
 use egui::{
-    epaint::{MarginF32, Primitive},
+    epaint::{ClippedShape, MarginF32, Primitive},
     vec2, Align2, Area, ClippedPrimitive, Color32, Context, CursorIcon, Event, IMEPurpose, Id,
     LayerId, Order, PlatformOutput, Popup, Pos2, RawInput, Rect, SafeAreaInsets, Sense,
     TextureHandle, Theme, Vec2, ViewportId, ViewportInfo,
@@ -47,8 +49,8 @@ use egui::{
 
 use self::{
     bar::Bar, clipboard::Panel, dock::Dock, drag::Arrival, frame::Looks, launcher::Launcher,
-    notices::Notices, pan::Pan, quit::List, screenshot::Camera, shortcuts::Shortcuts,
-    spaces::Slides, switcher::Switcher,
+    notices::Notices, pan::Pan, quit::List, screenshot::Camera, share::Picker,
+    shortcuts::Shortcuts, spaces::Slides, switcher::Switcher,
 };
 use super::{
     android_apps,
@@ -57,6 +59,7 @@ use super::{
         settings::Page,
         OurApp,
     },
+    dbus::portal::Ask,
     entries::{self, Entries},
     history::History,
     language::Language,
@@ -132,6 +135,12 @@ pub enum Action {
     /// Put the app with this id there, or take it away.
     ToggleIcon(String),
     Do(fn(&mut Shell, &mut Server)),
+    /// An app wants something of the screen, or no longer does. Dropping it answers, so copies of
+    /// the action share it.
+    Ask(Arc<Ask>),
+    Withdrawn(String),
+    /// Nobody in a call sees the screen anymore.
+    StopSharing,
 }
 
 /// What the parts of the shell and our apps have in common.
@@ -183,6 +192,7 @@ pub struct Shell {
     clipboard: Option<Panel>,
     camera: Camera,
     list: Option<List>,
+    pub picker: Option<Picker>,
     /// When the user ended an app.
     ended: Option<Instant>,
     /// The files on the desktop, if the user wants to see any.
@@ -193,6 +203,8 @@ pub struct Shell {
     pub presses: Vec<String>,
     /// What was drawn last on each of the screens, relative to its corner.
     pub shapes: Vec<Vec<ClippedPrimitive>>,
+    /// The windows of ours that there shall be pictures of, relative to their corners.
+    pub pictures: HashMap<WindowId, Vec<ClippedShape>>,
     pub output: PlatformOutput,
     /// How many points of the screen's bottom Android's keyboard covers right now.
     pub keyboard: f32,
@@ -257,11 +269,13 @@ impl Shell {
             clipboard: None,
             camera: Camera::default(),
             list: None,
+            picker: None,
             ended: None,
             icons: None,
             events: Vec::new(),
             presses: Vec::new(),
             shapes: Vec::new(),
+            pictures: HashMap::new(),
             output: PlatformOutput::default(),
             keyboard: 0.0,
             pan: Pan::default(),
@@ -304,7 +318,7 @@ impl Shell {
 
     /// Windows that are otherwise covered or minimized are on the screen.
     pub fn shows_all_windows(&self) -> bool {
-        self.switcher.part > 0.0
+        self.switcher.part > 0.0 || self.picker.is_some()
     }
 
     /// The keys are for us, not for a Linux app.
@@ -444,6 +458,7 @@ impl Shell {
         self.hanging(ctx, server);
         self.show_clipboard(ctx, server);
         self.show_list(ctx, server);
+        self.show_picker(ctx, server);
         self.screenshots(ctx, server);
         self.drag(ctx, server);
         self.order(ctx, server);
@@ -676,6 +691,19 @@ impl Shell {
                 }
             }
             Action::Do(what) => what(self, server),
+            Action::Ask(ask) => match Arc::into_inner(ask) {
+                Some(ask) if ask.what() == "Start" => self.pick(ask, server),
+                Some(ask) => {
+                    Popup::close_all(&self.ctx);
+                    self.camera.answer(ask);
+                }
+                None => (),
+            },
+            Action::Withdrawn(path) => {
+                self.picker.take_if(|it| it.ask.has_path(&path));
+                self.camera.withdraw(&path);
+            }
+            Action::StopSharing => server.stop_sharing(),
         }
         server.stale_layout = true;
     }

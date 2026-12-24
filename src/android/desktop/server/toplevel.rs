@@ -38,7 +38,10 @@ use super::{
     surface::{rect, Buffer, Role},
     Server,
 };
-use crate::android::desktop::windows::{Content, Edges, Grab, Placement, Window, WindowId};
+use crate::android::desktop::{
+    capture::View,
+    windows::{Content, Edges, Grab, Placement, Window, WindowId},
+};
 
 const USED: &str = "The surface is used already";
 /// How long the screen waits for a window to draw at its new size.
@@ -157,7 +160,8 @@ impl Server {
         if resizes {
             states.push(State::Resizing);
         }
-        if window.mapped && !window.is_shown(self) && version >= 6 {
+        let is_seen = window.is_open() && self.is_watched(View::Window(id));
+        if window.mapped && !window.is_shown(self) && !is_seen && version >= 6 {
             states.push(State::Suspended);
         }
         let size = window.wanted_size(self).unwrap_or_default().round();

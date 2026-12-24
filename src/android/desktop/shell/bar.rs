@@ -129,7 +129,7 @@ impl Shell {
                 let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(layout));
                 calendar::button(&mut right);
                 status::button(&mut right, &mut self.shared, &mut self.notices);
-                in_use::symbols(&mut right);
+                in_use::symbols(&mut right, &mut self.shared.actions);
                 let settings = &mut self.shared.settings;
                 if let Some(sign) = settings.layout_sign() {
                     let room = right.available_width();

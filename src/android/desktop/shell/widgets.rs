@@ -7,8 +7,9 @@ use egui::{
     lerp, pos2,
     style::HandleShape,
     text::{LayoutJob, TextWrapping},
-    vec2, Align, Align2, Area, Button, Color32, Context, FontId, Frame, Galley, Id, Layout, Margin,
-    Order, Pos2, Rect, Response, RichText, Sense, Slider, Stroke, TextEdit, Ui, Widget,
+    vec2, Align, Align2, Area, Button, Color32, Context, FontId, Frame, Galley, Id, LayerId,
+    Layout, Margin, Order, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, RichText,
+    Sense, Slider, Stroke, TextEdit, Ui, Widget,
 };
 
 use super::{icons, theme, Shared};
@@ -372,6 +373,25 @@ pub fn volume(ui: &mut Ui) {
             system::set_volume(volume);
         }
     });
+}
+
+/// What the user has to look at first, in the middle of what is in sight of a screen, as long as
+/// the popup with this id is open. `add` gets how much height there is.
+pub fn dialog(ctx: &Context, id: Id, sight: Rect, width: f32, add: impl FnOnce(&mut Ui, f32)) {
+    let room = sight.size() - vec2(64.0, 120.0);
+    let middle = RectAlign {
+        parent: Align2::CENTER_CENTER,
+        child: Align2::CENTER_CENTER,
+    };
+    Popup::new(id, ctx.clone(), sight, LayerId::background())
+        .open_memory(None)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .align(middle)
+        .frame(Frame::window(&ctx.global_style()).inner_margin(18))
+        .show(|ui| {
+            ui.set_width(width.min(room.x));
+            add(ui, room.y);
+        });
 }
 
 /// Rows that belong together.

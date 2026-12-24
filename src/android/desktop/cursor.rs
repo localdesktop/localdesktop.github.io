@@ -86,8 +86,8 @@ impl Pointer {
                     let all = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
                     let shape = [quad(picture.texture, all, whole(), all)];
                     let pixels = [width as u32, height as u32];
-                    let shot = renderer.shoot(&shape, pixels, 1.0, [0, 0, width, height]);
-                    (renderer.develop(shot), size, *tip)
+                    let shot = renderer.shoot(&shape, None, pixels, 1.0);
+                    (renderer.develop_now(shot), size, *tip)
                 })
             }
             _ => None,

@@ -11,7 +11,7 @@ use egui::{emath::TSTransform, pos2, vec2, Pos2, Rect, TextureId, Vec2};
 use rustix::{
     event::{poll, PollFd, PollFlags},
     fs::{fstat, memfd_create, seek, MemfdFlags, SeekFrom},
-    io::write,
+    io::{pwrite, write},
     mm::{mmap, munmap, MapFlags, ProtFlags},
     time::{clock_gettime, ClockId},
 };
@@ -42,7 +42,11 @@ use wayland_server::{
 };
 
 use super::{dmabuf::sync, Inert, Server};
-use crate::android::desktop::{dbus::menus::Source, render::Image, windows::WindowId};
+use crate::android::desktop::{
+    dbus::menus::Source,
+    render::{Image, Rows},
+    windows::WindowId,
+};
 
 /// Left, top, right and bottom, in the pixels of a buffer.
 pub type Area = [i32; 4];
@@ -140,6 +144,19 @@ impl Buffer {
             sync(&self.file, false);
         }
         Some(result)
+    }
+
+    /// Draw to it for the client, blue first.
+    pub(super) fn write(&self, picture: Rows) {
+        for (index, row) in picture.iter().enumerate() {
+            let row = row.iter().map(|it| [it.b(), it.g(), it.r(), 255]);
+            let start = self.offset + index * self.stride as usize * 4;
+            let _ = pwrite(
+                &self.file,
+                row.collect::<Vec<_>>().as_flattened(),
+                start as u64,
+            );
+        }
     }
 
     /// The GPU still draws it: what tells when it is done.

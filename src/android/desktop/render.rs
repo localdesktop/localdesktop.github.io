@@ -6,6 +6,7 @@ use std::{
     os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
     ptr::{null, null_mut},
     sync::Arc,
+    thread::{self, JoinHandle},
     time::Instant,
 };
 
@@ -109,13 +110,33 @@ pub struct Shot {
     done: Option<OwnedFd>,
 }
 
-impl Shot {
-    /// What to wait for, unless the picture is there.
-    pub fn waits_for(&self) -> Option<BorrowedFd<'_>> {
-        let done = self.done.as_ref()?;
-        is_pending(done).then_some(done.as_fd())
+/// A picture that is back, in memory of the GPU that any thread can read. It can be slow.
+pub struct Rows {
+    /// Null if there was no memory for it.
+    start: *const Color32,
+    size: [usize; 2],
+}
+
+unsafe impl Send for Rows {}
+
+impl Rows {
+    /// From the top. The GPU counts them from the bottom.
+    pub fn iter(&self) -> impl Iterator<Item = &[Color32]> {
+        let [width, height] = self.size;
+        let rows = (0..height).rev().filter(|_| !self.start.is_null());
+        rows.map(move |row| unsafe {
+            std::slice::from_raw_parts(self.start.add(row * width), width)
+        })
+    }
+
+    pub fn image(&self) -> ColorImage {
+        let mut pixels = self.iter().collect::<Vec<_>>().concat();
+        pixels.resize(self.size[0] * self.size[1], Color32::BLACK);
+        ColorImage::new(self.size, pixels)
     }
 }
+
+type Develop = Box<dyn FnOnce(Rows) + Send>;
 
 /// Whether the GPU still works on it.
 fn is_pending(done: &OwnedFd) -> bool {
@@ -146,6 +167,10 @@ pub struct Renderer {
     painter: Painter,
     /// The buffers of clients that the GPU still reads, and what tells when it is done.
     in_use: Vec<(OwnedFd, WlBuffer)>,
+    /// The pictures that the GPU still sends back, and what a thread does with them then.
+    shots: Vec<(Shot, Develop)>,
+    /// The pictures that threads read right now.
+    readers: Vec<(glow::Buffer, JoinHandle<()>)>,
     /// What textures were made from, except for the one with the letters: egui has its picture.
     images: HashMap<TextureId, ImageDelta>,
     max_texture: i32,
@@ -208,6 +233,8 @@ impl Renderer {
                 max_texture: painter.gl().get_parameter_i32(glow::MAX_TEXTURE_SIZE),
                 painter,
                 in_use: Vec::new(),
+                shots: Vec::new(),
+                readers: Vec::new(),
                 images: HashMap::new(),
                 is_lost: false,
             })
@@ -283,6 +310,15 @@ impl Renderer {
         if !std::mem::take(&mut self.is_lost) {
             return false;
         }
+        for (_, reader) in self.readers.drain(..) {
+            let _ = reader.join();
+        }
+        for (shot, develop) in self.shots.drain(..) {
+            develop(Rows {
+                start: null(),
+                size: shot.size,
+            });
+        }
         self.painter.destroy();
         self.current = self.spare;
         (self.context, self.painter) = unsafe {
@@ -334,25 +370,24 @@ impl Renderer {
         self.set(id, ImageDelta::full(image.clone(), TextureOptions::LINEAR));
     }
 
-    /// Draw something where nobody sees it, and have the GPU send back an area of it: left, top,
-    /// right and bottom. It doesn't wait for that. All sizes are in pixels.
+    /// Draw something and then `top` where nobody sees it, and have the GPU send it back. It
+    /// doesn't wait for that. The size is in pixels.
     pub fn shoot(
         &mut self,
         shapes: &[ClippedPrimitive],
+        top: Option<ClippedPrimitive>,
         size: [u32; 2],
         scale: f32,
-        [left, top, right, bottom]: Area,
     ) -> Shot {
         const FULL: &str = "Out of GPU memory";
         let gl = self.painter.gl().clone();
-        let (width, height) = (right - left, bottom - top);
+        let [width, height] = size.map(|it| it as i32);
         let pixels = unsafe {
             let frame = gl.create_framebuffer().expect(FULL);
             let canvas = gl.create_renderbuffer().expect(FULL);
             let pixels = gl.create_buffer().expect(FULL);
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(canvas));
-            let [across, down] = size.map(|it| it as i32);
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, across, down);
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, width, height);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(frame));
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
@@ -362,24 +397,15 @@ impl Renderer {
             );
             self.painter.clear(size, [0.0; 4]);
             self.painter.paint_primitives(size, scale, shapes);
+            self.painter.paint_primitives(size, scale, top.as_slice());
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(pixels));
             gl.buffer_data_size(
                 glow::PIXEL_PACK_BUFFER,
                 width * height * 4,
                 glow::STREAM_READ,
             );
-            // The GPU counts rows from the bottom.
-            let from = down - bottom;
             let into = PixelPackData::BufferOffset(0);
-            gl.read_pixels(
-                left,
-                from,
-                width,
-                height,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                into,
-            );
+            gl.read_pixels(0, 0, width, height, glow::RGBA, glow::UNSIGNED_BYTE, into);
             gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.delete_framebuffer(frame);
@@ -393,29 +419,57 @@ impl Renderer {
         }
     }
 
-    /// The picture. This waits for the GPU if it isn't done.
-    pub fn develop(&self, shot: Shot) -> ColorImage {
-        let gl = self.painter.gl();
-        let [width, height] = shot.size;
-        let mut pixels = Vec::with_capacity(width * height);
-        unsafe {
-            let (kind, length) = (glow::PIXEL_PACK_BUFFER, width * height * 4);
-            gl.bind_buffer(kind, Some(shot.pixels));
-            let bytes = gl.map_buffer_range(kind, 0, length as i32, glow::MAP_READ_BIT);
-            if bytes.is_null() {
-                pixels.resize(width * height, Color32::BLACK);
-            } else {
-                // Not from the bottom anymore.
-                for row in (0..height).rev() {
-                    let row = bytes.cast::<Color32>().add(row * width);
-                    pixels.extend_from_slice(std::slice::from_raw_parts(row, width));
-                }
-                gl.unmap_buffer(kind);
-            }
-            gl.bind_buffer(kind, None);
-            gl.delete_buffer(shot.pixels);
+    /// The picture. This waits for the GPU.
+    pub fn develop_now(&self, shot: Shot) -> ColorImage {
+        let image = self.rows(&shot).image();
+        self.forget(shot.pixels);
+        image
+    }
+
+    /// Have a thread do this with the picture once the GPU is done.
+    pub fn develop(&mut self, shot: Shot, develop: impl FnOnce(Rows) + Send + 'static) {
+        self.shots.push((shot, Box::new(develop)));
+    }
+
+    /// `wait` gets what tells when the GPU is done with a picture.
+    pub fn develop_shots(&mut self, mut wait: impl FnMut(BorrowedFd)) {
+        let readers = std::mem::take(&mut self.readers).into_iter();
+        let (read, readers) = readers.partition(|(_, it)| it.is_finished());
+        self.readers = readers;
+        for (pixels, _) in read {
+            self.forget(pixels);
         }
-        ColorImage::new(shot.size, pixels)
+        for (shot, develop) in std::mem::take(&mut self.shots) {
+            if let Some(done) = shot.done.as_ref().filter(|it| is_pending(it)) {
+                wait(done.as_fd());
+                self.shots.push((shot, develop));
+            } else {
+                let rows = self.rows(&shot);
+                let reader = thread::spawn(move || develop(rows));
+                self.readers.push((shot.pixels, reader));
+            }
+        }
+    }
+
+    /// They can be read until `forget`.
+    fn rows(&self, shot: &Shot) -> Rows {
+        let (gl, kind) = (self.painter.gl(), glow::PIXEL_PACK_BUFFER);
+        let length = shot.size[0] * shot.size[1] * 4;
+        let start = unsafe {
+            gl.bind_buffer(kind, Some(shot.pixels));
+            let start = gl.map_buffer_range(kind, 0, length as i32, glow::MAP_READ_BIT);
+            gl.bind_buffer(kind, None);
+            start
+        };
+        Rows {
+            start: start.cast(),
+            size: shot.size,
+        }
+    }
+
+    fn forget(&self, pixels: glow::Buffer) {
+        // That also takes it out of our memory.
+        unsafe { self.painter.gl().delete_buffer(pixels) };
     }
 
     pub fn free_textures(&mut self, old: impl IntoIterator<Item = TextureId>) {

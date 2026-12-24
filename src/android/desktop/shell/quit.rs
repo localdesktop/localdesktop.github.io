@@ -7,8 +7,7 @@ use std::{
 };
 
 use egui::{
-    vec2, Align, Align2, Area, Context, Frame, Id, LayerId, Layout, Order, Popup,
-    PopupCloseBehavior, RectAlign, ScrollArea, Sense, Ui,
+    vec2, Align, Align2, Area, Context, Frame, Id, Layout, Order, Popup, ScrollArea, Sense, Ui,
 };
 
 use super::{phone::open, theme, widgets, Action, Shell};
@@ -162,35 +161,24 @@ impl Shell {
         let mut apps = lock(list);
         *apps = self.running(server, &apps);
         let screen = server.in_sight(server.pointer_screen());
-        let room = screen.size() - vec2(64.0, 120.0);
-        let middle = RectAlign {
-            parent: Align2::CENTER_CENTER,
-            child: Align2::CENTER_CENTER,
-        };
         let shared = &mut self.shared;
-        Popup::new(id(), ctx.clone(), screen, LayerId::background())
-            .open_memory(None)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .align(middle)
-            .frame(Frame::window(&ctx.global_style()).inner_margin(18))
-            .show(|ui| {
-                ui.set_width(WIDTH.min(room.x));
-                ui.heading("Force quit");
-                ui.add_space(8.0);
-                if apps.is_empty() {
-                    ui.weak("No Linux app is open");
-                }
-                ScrollArea::vertical().max_height(room.y).show(ui, |ui| {
-                    for app in apps.iter() {
-                        let entry = shared.entries.get(&app.id).cloned();
-                        let name = entry.as_ref().map_or(&app.id, |it| &it.name);
-                        let icon = entry.as_ref().map_or("", |it| &it.icon);
-                        if row(ui, icon, name, app) {
-                            shared.actions.push(Action::ForceQuit(app.id.clone()));
-                        }
+        widgets::dialog(ctx, id(), screen, WIDTH, |ui, height| {
+            ui.heading("Force quit");
+            ui.add_space(8.0);
+            if apps.is_empty() {
+                ui.weak("No Linux app is open");
+            }
+            ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                for app in apps.iter() {
+                    let entry = shared.entries.get(&app.id).cloned();
+                    let name = entry.as_ref().map_or(&app.id, |it| &it.name);
+                    let icon = entry.as_ref().map_or("", |it| &it.icon);
+                    if row(ui, icon, name, app) {
+                        shared.actions.push(Action::ForceQuit(app.id.clone()));
                     }
-                });
+                }
             });
+        });
     }
 }
 

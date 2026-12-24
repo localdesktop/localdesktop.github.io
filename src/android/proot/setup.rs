@@ -668,12 +668,6 @@ fn setup_fonts() {
 }
 
 fn setup_app_services() {
-    // Dialogs that apps ask for, such as to open a file.
-    write_file(
-        "usr/share/xdg-desktop-portal/localdesktop-portals.conf",
-        "[preferred]\ndefault=gtk\n",
-        0o644,
-    );
     // A key is only locked once: see `BUS`.
     write_file(
         "etc/ssh/ssh_config.d/localdesktop.conf",

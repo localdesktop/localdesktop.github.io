@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use egui::{
     emath::{easing, TSTransform},
     epaint::RectShape,
-    pos2, vec2, Color32, Context, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2, Color32, Context, Id, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
 use super::{
@@ -14,7 +14,7 @@ use super::{
 };
 use crate::android::desktop::{
     server::{Screen, Server},
-    windows::Content,
+    windows::{Content, Window},
 };
 
 /// Seconds to slide to another one.
@@ -172,41 +172,62 @@ pub fn close_button(ui: &Ui, response: &Response, radius: f32) {
     icons::paint(ui, "close", center, radius, theme::LIGHT);
 }
 
-fn picture(ui: &Ui, server: &Server, screen: &Screen, shared: &Shared, space: usize, rect: Rect) {
-    let painter = ui.painter().with_clip_rect(rect);
+pub fn picture(
+    ui: &Ui,
+    server: &Server,
+    screen: &Screen,
+    shared: &Shared,
+    space: usize,
+    rect: Rect,
+) {
+    let painter = ui.painter_at(rect.intersect(ui.clip_rect()));
     let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let ground = RectShape::filled(rect, 0.0, Color32::WHITE);
     painter.add(ground.with_texture(glow(ui.ctx()).id(), all));
     let scale = rect.height() / screen.size().y;
     let corner = rect.min.to_vec2() - screen.origin.to_vec2() * scale;
     let small = TSTransform::new(corner, scale);
-    let paper = theme::palette(ui.visuals()).paper;
     let windows = server.windows.iter().filter(|it| it.is_open());
     for window in windows.filter(|it| it.desktop() == (screen.id, space)) {
-        let frame = small * window.frame_rect(server);
-        let color = match &window.content {
-            Content::App(app) => app.borrow().color(),
-            Content::Client(_) => None,
-        };
-        let line = Stroke::new(1.0, Color32::from_black_alpha(90));
-        painter.rect(
-            frame,
-            1.0,
-            color.unwrap_or(paper),
-            line,
-            StrokeKind::Outside,
-        );
-        match &window.content {
-            Content::Client(client) => {
-                if let Some(place) = server.to_screen(&client.surface) {
-                    paint_surface(&painter, server, screen, &client.surface, small * place);
-                }
+        window_picture(ui, &painter, server, screen, shared, window, small);
+    }
+}
+
+/// What is in a window right now, or the symbol of our own app. `small` leads there from the place
+/// of the window.
+pub fn window_picture(
+    ui: &Ui,
+    painter: &Painter,
+    server: &Server,
+    screen: &Screen,
+    shared: &Shared,
+    window: &Window,
+    small: TSTransform,
+) {
+    let frame = small * window.frame_rect(server);
+    let color = match &window.content {
+        Content::App(app) => app.borrow().color(),
+        Content::Client(_) => None,
+    };
+    let paper = theme::palette(ui.visuals()).paper;
+    let line = Stroke::new(1.0, Color32::from_black_alpha(90));
+    painter.rect(
+        frame,
+        1.0,
+        color.unwrap_or(paper),
+        line,
+        StrokeKind::Outside,
+    );
+    match &window.content {
+        Content::Client(client) => {
+            if let Some(place) = server.to_screen(&client.surface) {
+                paint_surface(painter, server, screen, &client.surface, small * place);
             }
-            Content::App(_) => {
-                let size = (frame.size().min_elem() * 0.5).min(28.0);
-                let icon = Rect::from_center_size(frame.center(), Vec2::splat(size));
-                widgets::window_icon(ui, shared, window, icon);
-            }
+        }
+        Content::App(_) => {
+            let size = (frame.size().min_elem() * 0.5).min(28.0);
+            let icon = Rect::from_center_size(frame.center(), Vec2::splat(size));
+            widgets::window_icon(ui, shared, window, icon);
         }
     }
 }

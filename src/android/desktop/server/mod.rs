@@ -7,6 +7,7 @@
 //! Positions and sizes are in points: what Wayland calls logical pixels, `Screen::scale` of the
 //! screen's pixels each.
 
+pub mod capture;
 mod content;
 mod data;
 mod dmabuf;
@@ -37,12 +38,21 @@ pub use toplevel::Toplevel;
 
 use std::{collections::HashMap, time::Instant};
 
+use capture::{ForPortal, Watched};
 use egui::{TextureId, Vec2};
 use menus::{GtkShell1, OrgKdeKwinAppmenuManager};
 use pen::Pens;
 use pinch::Pinches;
 use rustix::time::{clock_gettime, ClockId};
 use wayland_protocols::{
+    ext::{
+        foreign_toplevel_list::v1::server::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1,
+        image_capture_source::v1::server::{
+            ext_foreign_toplevel_image_capture_source_manager_v1::ExtForeignToplevelImageCaptureSourceManagerV1,
+            ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1,
+        },
+        image_copy_capture::v1::server::ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1,
+    },
     wp::{
         cursor_shape::v1::server::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
         fractional_scale::v1::server::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -105,6 +115,7 @@ pub struct Server {
     /// The screen stays on while one of these surfaces is there to see, such as that of a video.
     inhibitors: Vec<(ZwpIdleInhibitorV1, WlSurface)>,
     pings: ping::Pings,
+    pub watched: Watched,
     pub data: Data,
     pub text: TextInputs,
     pub grab: Option<Grab>,
@@ -154,6 +165,14 @@ impl Server {
         display.create_global::<Self, XdgActivationV1, _>(1, Inert(()));
         display.create_global::<Self, OrgKdeKwinAppmenuManager, _>(2, ());
         display.create_global::<Self, GtkShell1, _>(1, ());
+        if !is_guest {
+            display.create_global::<Self, ExtForeignToplevelListV1, _>(1, ());
+            display.create_global::<Self, ExtOutputImageCaptureSourceManagerV1, _>(1, ForPortal);
+            display.create_global::<Self, ExtForeignToplevelImageCaptureSourceManagerV1, _>(
+                1, ForPortal,
+            );
+            display.create_global::<Self, ExtImageCopyCaptureManagerV1, _>(1, ForPortal);
+        }
         if is_guest || has_gpu() {
             display.create_global::<Self, ZwpLinuxDmabufV1, _>(4, Inert(()));
         }
@@ -173,6 +192,7 @@ impl Server {
             pens: Pens::default(),
             inhibitors: Vec::new(),
             pings: ping::Pings::default(),
+            watched: Watched::default(),
             data: Data::default(),
             text: TextInputs::default(),
             grab: None,

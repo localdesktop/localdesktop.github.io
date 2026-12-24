@@ -54,6 +54,7 @@ use wayland_server::{
 };
 
 use self::{
+    capture::View,
     cursor::Pointer,
     frame_clock::FrameClock,
     gestures::{Gesture, TouchMode, Touches},
@@ -965,7 +966,6 @@ impl Desktop {
             self.server.hover(None);
             self.over = Over::Nothing;
         }
-        self.develop_picture();
         self.route_keys();
         self.poll_repeat();
         if self.server.stale_layout {
@@ -1005,6 +1005,8 @@ impl Desktop {
 
         let keyboard = self.poll_keyboard();
 
+        self.share(showing);
+        self.renderer.develop_shots(wake_for);
         self.renderer.give_back_read(wake_for);
         if let Err(error) = self.display.flush_clients() {
             log::warn!("Failed to flush Wayland clients: {error}");
@@ -1076,6 +1078,12 @@ impl Desktop {
             if shown.is_none_or(|it| it.is_shown(&self.server)) || self.shell.shows_all_windows() {
                 self.server.mark_stale(window);
             }
+            if self.shell.picker.is_some() {
+                // It shows those of all screens.
+                self.server.mark_stale(None);
+            }
+            self.server
+                .changed(|it| window.map(View::Window) == Some(it));
         }
         self.draw_changes();
         if self.shell.has_mouse() && !self.trackpad {
@@ -1110,8 +1118,15 @@ impl Desktop {
             return;
         }
         if due {
-            let picture = self.asked_picture();
+            let picture = self.shell.asked_picture(&self.server);
+            // Or an app closed a menu.
+            let moves = self.server.stale_layout;
             self.shell.draw(&mut self.server, &mut self.renderer);
+            let ours = &self.shell.pictures;
+            self.server.changed(|it| match it {
+                View::Window(id) => moves || ours.contains_key(&id),
+                View::Screen(_) => false,
+            });
             self.run_commands();
             if let Some(view) = picture {
                 self.take_picture(view);
@@ -1142,6 +1157,8 @@ impl Desktop {
                 self.renderer
                     .paint(&self.server.screens[index], shapes, cursor);
                 self.server.screens[index].is_stale = false;
+                let shown = View::Screen(self.server.screens[index].id);
+                self.server.changed(|it| it == shown);
             }
         });
         self.drawn = None;
@@ -1178,7 +1195,8 @@ impl Desktop {
         self.server
             .frame_done(|server: &Server, surface: &WlSurface| {
                 let window = server.window_of_surface(surface);
-                all || window.is_none_or(|it| shown.contains(&it))
+                all || window
+                    .is_none_or(|it| shown.contains(&it) || server.is_watched(View::Window(it)))
             });
     }
 

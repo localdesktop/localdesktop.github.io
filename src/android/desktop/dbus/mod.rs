@@ -3,6 +3,7 @@
 
 pub mod menus;
 pub mod players;
+pub mod portal;
 pub mod tray;
 mod wire;
 
@@ -22,6 +23,7 @@ use egui::{Color32, ColorImage, Context, TextureFilter, TextureHandle, TextureOp
 use self::{
     menus::{Menus, Remote, Source},
     players::Players,
+    portal::{Ask, Portal},
     tray::Tray,
     wire::{Args, Connection, Field, Kind, Message, Value},
 };
@@ -60,6 +62,10 @@ pub enum Request {
     Link(String),
     /// The app with this id ended with this code: see `session::start_app`.
     Stopped(String, i64),
+    /// An app wants something of the screen.
+    Ask(Ask),
+    /// It no longer does: see `Ask::has_path`.
+    Withdrawn(String),
 }
 
 /// A notification.
@@ -104,6 +110,7 @@ impl Bus {
             menus: menus.clone(),
             players: players.clone(),
             tray: tray.clone(),
+            portal: Arc::new(Portal::new(connection.clone())),
             requests: sender,
             ctx: ctx.clone(),
             last_id: 0,
@@ -218,6 +225,7 @@ struct Service {
     menus: Arc<Menus>,
     players: Arc<Players>,
     tray: Arc<Tray>,
+    portal: Arc<Portal>,
     requests: Sender<Request>,
     ctx: Context,
     last_id: u32,
@@ -232,8 +240,10 @@ impl Service {
         }
         // Those of the last bus.
         self.tray.retain(|_| false);
+        self.portal = Arc::new(Portal::new(self.connection.clone()));
         let bus = "org.freedesktop.DBus',member='NameOwnerChanged',arg2='";
-        for interface in menus::INTERFACES.iter().chain(&[tray::ITEM, bus]) {
+        let others = [tray::ITEM, portal::SESSION, bus];
+        for interface in menus::INTERFACES.iter().chain(&others) {
             let rule = format!("type='signal',interface='{interface}'");
             self.connection
                 .call_bus("AddMatch", Args::default().text(&rule));
@@ -243,6 +253,11 @@ impl Service {
         loop {
             let message = wire::read(&mut reader)?;
             match message.kind {
+                Kind::Call if message.path.starts_with(portal::PATH) => {
+                    if let Some(request) = self.portal.called(message) {
+                        self.ask(request);
+                    }
+                }
                 Kind::Call => {
                     let answer = self.answer(&message);
                     self.connection.answer(&message, answer);
@@ -251,6 +266,7 @@ impl Service {
                     self.menus.changed(&message);
                     self.players.changed(&message);
                     self.tray.changed(&message);
+                    self.portal.changed(&message);
                 }
                 Kind::Reply | Kind::Error => self.connection.take(message),
             }
@@ -459,6 +475,7 @@ fn plain(text: &str) -> String {
 
 /// Tell Linux about us, before the bus starts.
 fn install() {
+    portal::install();
     // The bus knows nobody with the user id Android gave us. Only this app gets to its socket.
     write_file(
         "etc/dbus-1/session.d/localdesktop.conf",

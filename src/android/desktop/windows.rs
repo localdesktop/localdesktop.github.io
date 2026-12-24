@@ -742,6 +742,7 @@ impl Server {
             }
         }
         self.raise(id);
+        self.list(id);
         self.keeps_at = Some(Instant::now() + SETTLED);
     }
 
@@ -752,6 +753,7 @@ impl Server {
         if let Some(window) = self.window(id) {
             window.mapped = false;
         }
+        self.unlist(id);
         self.pass_focus(id);
     }
 
@@ -764,6 +766,7 @@ impl Server {
                 self.closed.push(window);
             }
         }
+        self.unlist(id);
         self.pass_focus(id);
     }
 
