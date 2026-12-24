@@ -5,7 +5,7 @@ description: Which phones get GPU acceleration in Local Desktop, how to check th
 
 On devices with a Qualcomm Snapdragon chip (most Adreno 6xx and newer GPUs), Linux apps draw with the GPU. Firefox renders pages and WebGL on it, and games and 3D apps run many times faster than on the CPU.
 
-Other devices (Mali, PowerVR, Xclipse and older Adreno GPUs) draw with the CPU instead. Everything still works, just slower for 3D. [KDE Plasma and GNOME](/docs/user/choosing-a-desktop) use the CPU on every phone.
+Other devices (Mali, PowerVR, Xclipse and older Adreno GPUs) draw with the CPU instead. Everything still works, just slower for 3D.
 
 Local Desktop finds out by itself which one your phone needs, so there's nothing to set up.
 
