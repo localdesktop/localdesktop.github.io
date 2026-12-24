@@ -17,70 +17,131 @@ use std::{
 
 #[derive(Serialize)]
 pub struct App {
+    /// The name of its package, which is how pacman knows it once it is installed.
     pub id: &'static str,
     pub name: &'static str,
     /// What it is.
     pub about: &'static str,
-    /// The megabytes to download.
+    /// The megabytes to download, with all it needs that a new installation doesn't have.
     pub download: u32,
-    /// Installs it, with the functions of [`TOOLS`].
+    /// Installs it or updates it, with the functions of [`TOOLS`].
     #[serde(skip)]
     install: &'static str,
 }
 
-pub const APPS: &[App] = &[
+/// An app from the repositories of Arch Linux ARM.
+const fn get(id: &'static str, name: &'static str, about: &'static str, download: u32) -> App {
     App {
-        id: "paru",
-        name: "paru",
-        about: "AUR",
-        download: 109,
-        install: "aur paru-bin; get base-devel",
-    },
+        id,
+        name,
+        about,
+        download,
+        install: "get $id",
+    }
+}
+
+const fn aur(id: &'static str, name: &'static str, about: &'static str, download: u32) -> App {
     App {
-        id: "rscode",
-        name: "RS Code",
-        about: "Code editor",
-        download: 226,
-        install: r#"
+        install: "aur $id",
+        ..get(id, name, about, download)
+    }
+}
+
+/// In groups. All of them run without a sandbox, FUSE and systemd.
+pub const APPS: &[(&str, &[App])] = &[
+    (
+        "Terminal",
+        &[
+            App {
+                install: "aur $id; get base-devel",
+                ..aur("paru-bin", "paru", "AUR", 109)
+            },
+            get("neovim", "Neovim", "Editor", 9),
+            get("tmux", "tmux", "Split screen", 1),
+        ],
+    ),
+    (
+        "Internet",
+        &[
+            get("chromium", "Chromium", "Browser", 135),
+            get("thunderbird", "Thunderbird", "Mail", 80),
+            get("signal-desktop", "Signal", "Chat", 106),
+            get("syncthing", "Syncthing", "File sync", 10),
+            get("filezilla", "FileZilla", "FTP", 16),
+        ],
+    ),
+    (
+        "Office",
+        &[
+            get("libreoffice-fresh", "LibreOffice", "Documents", 186),
+            App {
+                // It doesn't start without these, which its package doesn't mention.
+                install: "get $id kdeclarative qqc2-desktop-style",
+                ..get("marknote", "Marknote", "Notes", 7)
+            },
+            get("xournalpp", "Xournal++", "Handwriting", 4),
+            get("pdfarranger", "PDF Arranger", "PDF pages", 12),
+            get("keepassxc", "KeePassXC", "Passwords", 14),
+        ],
+    ),
+    (
+        "Graphics",
+        &[
+            get("gimp", "GIMP", "Photos", 61),
+            get("krita", "Krita", "Painting", 94),
+            get("inkscape", "Inkscape", "Drawings", 78),
+            get("freecad", "FreeCAD", "3D", 248),
+        ],
+    ),
+    (
+        "Sound and video",
+        &[
+            get("mpv", "mpv", "Player", 4),
+            get("audacity", "Audacity", "Sound editor", 40),
+            get("kdenlive", "Kdenlive", "Video editor", 63),
+        ],
+    ),
+    (
+        "Development",
+        &[
+            App {
+                install: r#"
 latest=https://github.com/rokartur/rscode/releases/latest/download/linux-arm64.json
 url=$(curl -fsSL $latest | sed -n 's/.*"url": "\(.*\)\.tar\.gz".*/\1.pacman/p')
 curl -fsSL -o rscode.pacman "$url"
 get git
 pacman -U rscode.pacman"#,
-    },
-    App {
-        id: "claude",
-        name: "Claude Desktop",
-        about: "AI",
-        download: 179,
-        install: "aur claude-desktop",
-    },
-    App {
-        id: "codex",
-        name: "Codex",
-        about: "AI",
-        download: 570,
-        install: r#"
+                ..get("rscode", "RS Code", "Code editor", 223)
+            },
+            aur("visual-studio-code-bin", "VS Code", "Code editor", 237),
+            get("npm", "Node.js", "JavaScript", 21),
+            get("uv", "uv", "Python", 12),
+            App {
+                // Any Java would do, but pacman would take the one for developers.
+                install: "get --asdeps jre-openjdk; aur $id",
+                ..aur("dbeaver-ce-bin", "DBeaver", "Databases", 166)
+            },
+            get("yaak", "Yaak", "APIs", 104),
+        ],
+    ),
+    (
+        "AI",
+        &[
+            aur("claude-desktop", "Claude Desktop", "Chat", 179),
+            aur("claude-code", "Claude Code", "Terminal", 351),
+            App {
+                install: r#"
 curl -fsSL -o install.sh https://persistent.oaistatic.com/codex-app-prod/linux/install-arch.sh
 bash install.sh"#,
-    },
-    App {
-        id: "antigravity",
-        name: "Antigravity",
-        about: "AI",
-        download: 226,
-        install: "aur antigravity",
-    },
-    App {
-        id: "opencode",
-        name: "OpenCode",
-        about: "AI",
-        download: 148,
-        install: "aur opencode-desktop-bin",
-    },
+                ..get("chatgpt-bin", "Codex", "ChatGPT", 570)
+            },
+            aur("antigravity", "Antigravity", "Google", 226),
+            aur("opencode-desktop-bin", "OpenCode", "Open source", 148),
+        ],
+    ),
 ];
 
-/// What the commands above build on, as root and with `$user`. Building a package needs no
+/// What the commands above build on, as root and with `$user` and `$id`. Building a package needs no
 /// password this way.
 const TOOLS: &str = r#"
 exec 2>&1
@@ -88,7 +149,8 @@ set -e
 until curl -fsSIo /dev/null http://mirror.archlinuxarm.org; do sleep 20; done
 while [ -e /var/lib/pacman/db.lck ]; do sleep 2; done
 dir=/var/cache/localdesktop
-trap 'rm -rf $dir' EXIT
+# Its packages take as much room as the apps. While someone else installs, they stay.
+trap 'rm -rf $dir; [ -e /var/lib/pacman/db.lck ] || rm -rf /var/cache/pacman/pkg/*' EXIT
 rm -rf $dir
 install -d -o $user $dir
 cd $dir
@@ -101,8 +163,10 @@ pacman() {
 }
 export -f pacman
 
+# In two steps, or --asdeps would also count for the apps that are upgraded.
 get() {
-    pacman -Syu --needed "$@"
+    pacman -Syu
+    pacman -S --needed "$@"
 }
 
 # The packages are only for this device, so packing them well would be a waste of time.
@@ -136,11 +200,15 @@ pub fn install_picks() {
     let ids = fs::read_to_string(queue()).unwrap_or_default();
     let mut ids: Vec<_> = ids.lines().map(String::from).collect();
     while let Some(id) = ids.first() {
-        if let Some(app) = APPS.iter().find(|it| it.id == id) {
+        if let Some(app) = APPS.iter().flat_map(|it| it.1).find(|it| it.id == id) {
             let notice = notify(&format!("Installing {}", app.name), 0);
-            let script = format!("user={}\n{TOOLS}\n{}", account.name, app.install);
-            let ended = run_logged(arch(&script, None), |line| log::info!("{line}"));
-            let result = if ended.is_ok_and(|it| it.success()) {
+            let script = format!("user={}\nid={id}\n{TOOLS}\n{}", account.name, app.install);
+            // Twice, because the connection may only be gone for a moment.
+            let is_ready = (0..2).any(|_| {
+                let ended = run_logged(arch(&script, None), |line| log::info!("{line}"));
+                ended.is_ok_and(|it| it.success())
+            });
+            let result = if is_ready {
                 format!("{} is ready", app.name)
             } else {
                 format!("Couldn't install {}", app.name)

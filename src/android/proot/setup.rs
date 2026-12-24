@@ -86,8 +86,9 @@ const REMOVABLE: &[&str] = &[
     "mousepad",
 ];
 
-/// What takes minutes to unpack for nothing: 33000 icons that are in a library too.
-const NO_EXTRACT: &str = "usr/share/icons/breeze/* usr/share/icons/breeze-dark/*";
+/// What takes minutes to unpack for nothing: 33000 icons that are in a library too. And the program
+/// that has a stand-in in its place.
+const NO_EXTRACT: &str = "usr/share/icons/breeze/* usr/share/icons/breeze-dark/* usr/bin/bwrap";
 
 /// A copy of pacman and its libraries, there as long as an install isn't finished. pacman upgrades
 /// itself and its libraries too, and if it is killed half way, the real one may not start again.
@@ -688,10 +689,12 @@ try {
 
 /// Stand-ins for programs that want a sandbox. It needs user namespaces, which Android blocks.
 fn setup_sandbox_stand_ins() {
-    // For the image loaders of GTK (glycin), which start in one.
-    write_file(
-        "usr/local/bin/bwrap",
-        r#"#!/bin/bash -e
+    // For the image loaders of GTK (glycin), which start in one. The second place is for programs that
+    // look there first, like Inkscape.
+    for path in ["usr/local/bin/bwrap", "usr/bin/bwrap"] {
+        write_file(
+            path,
+            r#"#!/bin/bash -e
 # bwrap without the sandbox: only the options about the program itself have a meaning.
 while [ $# -gt 0 ]; do
     case $1 in
@@ -714,8 +717,9 @@ done
 export PATH
 exec "$@"
 "#,
-        0o755,
-    );
+            0o755,
+        );
+    }
     for program in ["chromium", "chatgpt"] {
         write_file(
             &format!("usr/local/bin/{program}"),

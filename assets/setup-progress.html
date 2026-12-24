@@ -38,6 +38,8 @@
         display: none;
         flex-direction: column;
         overflow: auto;
+        /* Not behind the button */
+        scroll-padding-bottom: 92px;
         background: var(--ground);
       }
       [data-question="desktop"] #desktop-panel,
@@ -69,13 +71,30 @@
         display: grid;
         gap: 10px;
       }
+      #apps {
+        grid-template-columns: minmax(0, 1080px);
+      }
+      #apps .choices {
+        grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+      }
+      .choices h2 {
+        grid-column: 1 / -1;
+        margin: 12px 0 0;
+        color: var(--muted);
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .choices h2:first-child {
+        margin-top: 0;
+      }
       .choices + .button {
         position: sticky;
-        bottom: 14px;
+        bottom: 12px;
+        box-shadow: 0 0 0 12px var(--paper);
       }
       .choice {
         display: grid;
-        grid-template-columns: auto auto 1fr auto;
+        grid-template-columns: auto 1fr;
         align-items: center;
         gap: 12px;
         min-height: 50px;
@@ -108,15 +127,20 @@
         border: 6px solid var(--ink);
         background: var(--accent);
       }
-      .choice strong {
-        white-space: nowrap;
+      .choice div {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        column-gap: inherit;
       }
       .choice small {
         color: var(--muted);
         font-size: 15px;
       }
       .choice span {
+        margin-left: auto;
         font-size: 15px;
+        white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
       .field {
@@ -275,8 +299,7 @@
           grid-template-columns: 1fr 1fr auto;
           align-items: end;
         }
-        #desktop,
-        #apps {
+        #desktop {
           grid-template-columns: minmax(0, 720px);
         }
         .choices {
@@ -427,21 +450,23 @@
         if (question) dataset.question = question;
         else delete dataset.question;
         if (question === "account") $("username").focus();
-        if (question === "desktop") offer(question, "radio", state.desktops, state.desktop || state.desktops[0].id);
+        if (question === "desktop") offer(question, "radio", [["", state.desktops]], state.desktop || state.desktops[0].id);
         if (question === "apps") {
-          offer(question, "checkbox", state.apps, "paru");
+          offer(question, "checkbox", state.apps, "paru-bin");
           showPicks();
         }
       }
 
-      function offer(question, type, choices, chosen) {
-        document.querySelector(`#${question} .choices`).innerHTML = choices
-          .map(
-            ({ id, name, about, download }) => `<label class="choice">
-              <input type="${type}" name="choice" value="${id}" ${id === chosen ? "checked" : ""} />
-              <strong>${name}</strong><small>${about}</small><span>+${download} MB</span>
-            </label>`
-          )
+      function offer(question, type, groups, chosen) {
+        const show = ({ id, name, about, download }) => `<label class="choice">
+          <input type="${type}" name="choice" value="${id}" data-download="${download}" ${id === chosen ? "checked" : ""} />
+          <div><strong>${name}</strong><small>${about}</small><span>+${download} MB</span></div>
+        </label>`;
+        const box = document.querySelector(`#${question} .choices`);
+        // The ticks stay when it comes back.
+        if (box.childElementCount) return;
+        box.innerHTML = groups
+          .map(([title, choices]) => (title && `<h2>${title}</h2>`) + choices.map(show).join(""))
           .join("");
       }
 
@@ -475,7 +500,10 @@
         send({ desktop: event.target.elements.choice.value });
       });
       const picks = () => new FormData($("apps")).getAll("choice");
-      const showPicks = () => ($("apps").lastElementChild.textContent = picks().length ? "Continue" : "Skip");
+      const showPicks = () => {
+        const total = [...$("apps").querySelectorAll(":checked")].reduce((sum, it) => sum + +it.dataset.download, 0);
+        $("apps").lastElementChild.textContent = total ? `Continue, +${total} MB` : "Skip";
+      };
       $("apps").addEventListener("change", showPicks);
       $("apps").addEventListener("submit", (event) => {
         event.preventDefault();
