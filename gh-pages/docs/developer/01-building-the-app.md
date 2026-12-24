@@ -52,7 +52,7 @@ The APKs are in `target/apk/debug/localdesktop.apk` and `target/apk/release/loca
 
 Building also takes `--debuggable` or `--no-debuggable` (by default only non-release builds are debuggable, which `run-as` and LLDB need) and `-o <path>`. `cargo apk --help` lists every option.
 
-`cargo apk` also builds our PRoot (the `proot/` workspace) in release, even for a debug APK, and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`. That's the `bins` entry of `[package.metadata.android]` in `Cargo.toml`, next to the assets it packages. The Android manifest is `src/android/AndroidManifest.xml` and the resources are in `src/android/res/`.
+`cargo apk` also builds our PRoot (the `proot/` package) in release, even for a debug APK, and packages it as `libproot_rs.so` and `libproot_rs_loader.so`. That's the `bins` entry of `[package.metadata.android]` in `Cargo.toml`, next to the assets it packages. The Android manifest is `src/android/AndroidManifest.xml` and the resources are in `src/android/res/`.
 
 For a debug build, the unstripped app library (with symbols, for a debugger or a crash report) is `target/aarch64-linux-android/debug/liblocaldesktop.so`.
 

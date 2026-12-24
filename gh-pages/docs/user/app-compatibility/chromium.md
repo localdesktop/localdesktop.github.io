@@ -3,7 +3,7 @@ title: Chromium
 description: Install Chromium in Local Desktop, and why it shows a --no-sandbox warning.
 ---
 
-Chromium is the open-source browser that Google Chrome is built on. It's a good second browser next to Firefox, for sites that only test with Chrome, or for Chrome's developer tools. Google Chrome itself is not in pacman, but it is in the [AUR](/docs/user/installing-apps#the-aur): `yay -S google-chrome` installs Google's own ARM64 build.
+Chromium is the open-source browser that Google Chrome is built on. It's a good second browser next to Firefox, for sites that only test with Chrome, or for Chrome's developer tools. Google Chrome itself is not in pacman, but it is in the [AUR](/docs/user/installing-apps#the-aur): `paru -S google-chrome` installs Google's own ARM64 build.
 
 ![Chromium on Local Desktop, showing the --no-sandbox warning](/img/chromium.webp#boxed)
 

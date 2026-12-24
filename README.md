@@ -11,8 +11,8 @@ Local Desktop helps you run a desktop Linux environment on your Android device.
 3. A minimal built-in Wayland compositor runs in Android NDK.
 4. The desktop is part of the app. Linux apps run in Proot and show up in it as Wayland or X11 windows.
 
-![RS Code on the desktop of Local Desktop](./gh-pages/static/img/blog/own-desktop.webp)
-_The source code of Local Desktop in RS Code, on Android. No configuration is required; just install and go._
+![Three windows on the desktop of Local Desktop](./gh-pages/static/img/blog/own-desktop.webp)
+_RS Code with the source code of Local Desktop, Settings, and the Android folders in Files. No configuration is required; just install and go._
 
 ## Getting Started
 

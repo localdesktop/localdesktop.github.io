@@ -133,18 +133,27 @@ The compositor has no code for X11. The session starts [xwayland-satellite](http
 If the user chose another desktop in place of our own shell, all of it is a single window that fills the screen (`Server::is_guest`). `desktops.rs` has the script that opens this window:
 
 - **Xfce, MATE and LXQt** know only X11. Xwayland runs without the helper then, and shows its whole screen in one window.
-- **KDE Plasma** can run in a window by itself. Its compositor, KWin, draws only with OpenGL, and passes on its picture only as a [dmabuf](/docs/developer/wayland/showing-a-window#pictures-from-the-graphics-chip). So `server/dmabuf.rs` offers that extension, but only to other desktops. There is no graphics chip behind it: Mesa draws with the CPU, into [shared memory that looks like a dmabuf](/docs/developer/inside/running-linux-programs#things-androids-kernel-lacks), and we read it like any other.
+- **KDE Plasma** can run in a window by itself. Its compositor, KWin, draws only with OpenGL, and passes on its picture only as a [dmabuf](/docs/developer/wayland/showing-a-window#pictures-from-the-graphics-chip). On phones whose [GPU Linux can't use](#apps-that-use-the-gpu), Mesa draws with the CPU, into [shared memory that looks like a dmabuf](/docs/developer/inside/running-linux-programs#things-androids-kernel-lacks), and we read it like any other.
 - **GNOME** has a window only for its developers. A small program, `mutter-devkit`, shows what GNOME sends it through PipeWire, as if it recorded the screen.
 
-Mesa draws on several threads, and KWin passes on a picture before they are finished. With a real chip, the kernel makes the reader wait. Here Mesa itself waits, but only if the buffer can tell when it is done, so PRoot answers that request too. Without it, white stripes stay on the screen.
+Without a GPU, Mesa draws on several threads, and KWin passes on a picture before they are finished. Mesa itself waits then, but only if the buffer can tell when it is done, so PRoot answers that request too. Without it, white stripes stay on the screen.
 
 ## Apps that use the GPU
 
-Our compositor uses Android's OpenGL. Linux programs can't: Android's drivers are built for Android's C library. On phones with a Qualcomm chip, we bring our own build of Mesa (`patches/build-mesa`), with two drivers. **Turnip** speaks Vulkan and uses `/dev/kgsl-3d0`, Qualcomm's own GPU device, which Android lets apps open. **Zink** translates OpenGL to Vulkan. On other phones, or if Turnip doesn't know the chip, Mesa from Arch Linux draws with the CPU.
+Our compositor uses Android's OpenGL. Linux programs can't: Android's drivers are built for Android's C library. But Android lets apps open `/dev/kgsl-3d0`, the GPU of phones with a Qualcomm chip, and PRoot [translates for it](/docs/developer/inside/running-linux-programs#the-gpu). So Mesa from Arch Linux draws with the GPU, without a change. `has_gpu` in `gpu.rs` decides whether this phone can do it. On all others, Mesa draws with the CPU.
 
-Normally a GPU app hands its picture to the compositor [without copying it](/docs/developer/wayland/showing-a-window#pictures-from-the-graphics-chip). We don't offer the protocol for that, so `MESA_VK_WSI_DEBUG=sw` makes Mesa copy the finished picture to shared memory. The app still draws with the GPU, but the copy costs time, and more of it for a larger window.
+An app hands over its picture as a [dmabuf](/docs/developer/wayland/showing-a-window#pictures-from-the-graphics-chip), often before the GPU has finished it. Waiting on `android_main` would stop the whole desktop. So `unfinished` in `server/surface.rs` asks the buffer, the last picture stays on the screen until it's done, and `wake_for` lets the buffer wake the loop.
 
-[Setting up Linux](/docs/developer/inside/setting-up-linux#the-graphics-drivers) shows how the drivers get to the phone, and why a new build of them may not arrive there.
+Then our GPU reads it where it is, without a copy. Android's driver only takes buffers that Android made, so `share` in `gpu.rs` lets Android make one of the same size, and copies its description with the app's memory in the place of its own. The app gets its buffer back once the GPU has read it (`give_back` in `render.rs`). If Android would arrange the rows differently, as it does for windows between 961 and 1024 pixels wide, the picture is copied to a texture, like one in shared memory.
+
+To see who draws, run this in the terminal of the desktop:
+
+```sh
+sudo pacman -S --needed mesa-utils
+eglinfo -B -p wayland | grep renderer
+```
+
+`FD740` is an Adreno 740, `llvmpipe` is the CPU. `LIBGL_ALWAYS_SOFTWARE=1` in front of a command starts an app without the GPU. Emulators have none that works here, so test on a phone.
 
 ## Measuring it
 
@@ -176,6 +185,7 @@ If the desktop never comes to rest, print `ctx.repaint_causes()` in `Shell::draw
 | `mod.rs` | `idle`, `draw`, `frame_done`, `resize`, `held_until` |
 | `frame_clock.rs` | The pace of the screen |
 | `render.rs` | OpenGL: windows, uploads, painting |
+| `gpu.rs` | What GPU the phone has, and how ours reads what Linux drew |
 | `server/surface.rs`, `server/output.rs` | Buffers, damage and commits, scale and rounding |
 | `server/toplevel.rs` | Which size a window was asked for, and whether it has drawn at it |
 | `shell/mod.rs`, `shell/frame.rs`, `shell/ground.rs` | The egui pass, the windows, the background |

@@ -11,18 +11,11 @@ This is an advanced topic, and nobody has done it end to end recently. Prepare t
 
 ## What is arm64-only
 
-Local Desktop's own code is Rust and Java, so it builds for any target Rust supports. The problem is everything else in the APK, which is prebuilt for arm64:
-
-| What | Where | How it's built |
-|---|---|---|
-| The guest's GPU drivers | `assets/guest-mesa.tar.xz` | `patches/build-mesa/` (Docker, `--platform linux/arm64`) |
-| The program that tests whether PRoot works on a phone | `assets/ld-linux-aarch64.so.1` | From Arch Linux ARM |
-
-On top of that, the Arch Linux root filesystem that the app downloads (`src/core/config.rs`) is the aarch64 one, which needs to change for another architecture. The GPU drivers (Turnip) only make sense on Qualcomm Adreno GPUs anyway, so you can skip them on other platforms: Local Desktop falls back to software rendering.
+Local Desktop's own code is Rust and Java, so it builds for any target Rust supports. Two things from Arch Linux ARM don't: the program that tests whether PRoot works on a phone (`assets/ld-linux-aarch64.so.1`), and the root filesystem that the app downloads (`src/core/config.rs`).
 
 ## Port the code
 
-PRoot (`proot/`) is Rust, and `cargo apk` builds it for the same target as the app. It only implements arm64 today (see `proot/tracer/src/arch.rs`, and the assembly in `proot/loader/src/main.rs`), so it needs porting first. On Android, executables inside an APK have to be named `lib*.so`, or the system won't extract them, which is why PRoot is called `liblocaldesktop_proot.so`.
+PRoot (`proot/`) is Rust, and `cargo apk` builds it for the same target as the app. It only implements arm64 today (see `proot/src/arch.rs`, and the assembly in `proot/src/bin/proot-rs-loader.rs`), so it needs porting first. On Android, executables inside an APK have to be named `lib*.so`, or the system won't extract them, which is why PRoot is called `libproot_rs.so`.
 
 ## Build Local Desktop
 

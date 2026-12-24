@@ -1,54 +1,50 @@
 ---
 title: Local Desktop has a desktop of its own 🐻‍❄️
-description: Xfce is no longer the default. Local Desktop now comes with its own desktop, written in Rust, that is made for touch and draws everything itself.
+description: Choose the desktop environment you want, or take the built-in one, a new compositor made for Local Desktop and written in Rust.
 authors: teddy
 tags: [for-user, desktop-environment, rust, wayland, touch]
 image: /img/blog/own-desktop.webp
 ---
 
-![RS Code on the new desktop, with the source code of Local Desktop open](/img/blog/own-desktop.webp#boxed)
+![Three windows on the new desktop: RS Code with the source code of Local Desktop, Settings, and the Android folders in Files](/img/blog/own-desktop.webp#boxed)
 
-That's Local Desktop on Android, with its own source code open in [RS Code](/docs/user/app-compatibility/vs-code-in-rust), a rewrite of VS Code in Rust. The bar at the top, the dock, the window frame and the wallpaper aren't Xfce any more. We wrote them ourselves, also in Rust.
+If you followed our development, you will have noticed that we have been indecisive about which desktop environment to use: once it was Xfce, then LXQt, then KDE Plasma... Now you choose the one you want. And we offer one that is built in: a new compositor made for Local Desktop, so that everything between Android and Linux feels more natural and performs better: files, copy and paste, the keyboard, the volume, dark mode, the network, the battery percentage and wireless display.
 
 <!-- truncate -->
 
-## Why another desktop?
+Setup asks for the desktop, your username and password, and the apps to start with. The apps are installed while you already use the desktop, and a notification tells you when each one is ready. This is how it looks on a phone:
 
-Xfce is a good desktop, for a PC. On Android, we kept working around it:
+| | | | |
+|---|---|---|---|
+| ![Choose a desktop](/img/blog/own-desktop-setup-desktop.webp) Choose a desktop | ![Create your account](/img/blog/own-desktop-setup-account.webp) Create your account | ![Choose apps](/img/blog/own-desktop-setup-apps.webp) Choose apps | ![Get told when they are ready](/img/blog/own-desktop-apps-ready.webp) Get told when they are ready |
+| ![All apps](/img/blog/own-desktop-phone.webp) All apps | ![Terminal, with extra keys](/img/phone-terminal.webp) Terminal, with extra keys | ![All open windows](/img/phone-windows.webp) All open windows | ![Status menu](/img/phone-status.webp) Status menu |
+| ![Claude Desktop](/img/blog/own-desktop-app-claude.webp) Claude Desktop | ![OpenCode](/img/blog/own-desktop-app-opencode.webp) OpenCode | ![Wireless display](/img/wireless-display.webp) Wireless display | ![KDE Plasma instead](/img/blog/own-desktop-plasma.webp) KDE Plasma instead |
 
-- It was made for a mouse. Small buttons, thin window edges, and menus that expect a right click.
-- To notice that you tapped a text field, it needed a second on-screen keyboard inside Linux.
-- It draws its own picture of the desktop, and then our app drew that picture again.
-- Each panel, daemon and tray icon is another process, and Android 12 and newer kills apps that start too many.
+And on a tablet or a big screen:
 
-Our app already had a Wayland compositor, the part that puts windows on the screen. So instead of running a desktop inside it, we made it the desktop.
-
-## What you get
-
-**A menu bar and a dock.** The menus of the app you use are at the top of the screen, and your open apps are in the dock. That leaves more of a small screen to the app itself.
-
-**Touch that makes sense.** Tap to click, hold for a right click, two fingers to scroll, pinch to zoom. Tap a text field and Android's own keyboard slides up, with your language, your autocorrect and your emoji. The window moves up only as far as it has to, so you see what you type.
-
-**A normal user from the start.** Setup asks for a username and a password while Linux downloads in the background. No more working as `root`, and no guide to follow before `yay`, VS Code or Chromium work.
-
-**Apps to start with.** Files, Terminal and Settings are part of Local Desktop and open at once. For the rest there are KDE's apps: Kate for text, Okular for documents, Gwenview for pictures, Ark for archives and KCalc.
-
-**Drag and drop with Android.** Put Local Desktop next to another app in split screen, and drag a photo from your gallery into a folder, or a file from Files into a chat. Copy and paste works for text and images too.
-
-**Your colors.** Pick an accent color, dark or light mode, and whether the window buttons are on the right like in Windows or on the left like on a Mac. Linux apps follow.
-
-![All apps on a phone](/img/blog/own-desktop-phone.webp#step) ![The Terminal with extra keys](/img/phone-terminal.webp#step)
+| | |
+|---|---|
+| ![RS Code](/img/blog/own-desktop-rs-code.webp) RS Code | ![Your Android folders in Files](/img/storage-usage.webp) Your Android folders in Files |
+| ![Files and Kate](/img/desktop.webp) Files and Kate | ![Settings](/img/settings-desktop.webp) Settings |
 
 ## Less running, less memory
 
 Right after starting, with no apps open:
 
-| | Xfce | The new desktop |
+| Desktop | Memory | Processes |
 |---|---|---|
-| Processes | 28 | 12 |
-| Memory | 632 MB | 151 MB |
+| **Local Desktop** | 115 MB | 11 |
+| LXQt | 391 MB | 21 |
+| MATE | 534 MB | 25 |
+| Xfce | 541 MB | 24 |
+| KDE Plasma | 973 MB | 27 |
+| GNOME | 1,085 MB | 30 |
 
-We measured both on the same Android tablet emulator, with everything counted that belongs to the app. Your numbers will be different, but the gap should stay.
+We started each one at least three times on the same Android tablet emulator, counted everything that belongs to the app, and took the middle value. Your numbers will be different, but the gap should stay. The processes matter too: Android 12 and newer close apps that start more than 32, unless you [turn that limit off](/docs/user/getting-started#read-this-if-you-use-android-12-or-newer).
+
+![Local Desktop, KDE Plasma and GNOME, then MATE, LXQt and Xfce](/img/blog/own-desktop-all-six.webp)
+
+You can [switch to another one](/docs/user/choosing-a-desktop#switch-to-another-one) at any time, and your files and apps stay.
 
 ## How it works
 
@@ -60,12 +56,9 @@ On the way there, we replaced most of the big libraries we used before with smal
 
 - Old X11 apps can't receive files you drag onto them.
 - There is no calendar in the bar, and you can't choose a wallpaper.
-- So far we tested it on emulators. Your device may do something we haven't seen.
 
-## Updating
+## What's more
 
-Your Linux system, your apps and your files stay. After the update, Local Desktop asks you for an account if you never made one, and installs what the new desktop needs.
-
-And if you prefer another desktop, there are five more: KDE Plasma, GNOME, MATE, LXQt and Xfce. You can [switch in the settings](/docs/user/choosing-a-desktop#switch-to-another-one).
+We replaced all the components we used to patch with our own code, released our PRoot as a Rust crate, [proot-rs](https://crates.io/crates/proot-rs), and things are way faster now.
 
 Tell us what you think on [GitHub](https://github.com/localdesktop/localdesktop.github.io/issues). Happy hacking! 👋

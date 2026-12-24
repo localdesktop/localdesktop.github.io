@@ -35,7 +35,7 @@ const FEATURES = [
     title: "GPU acceleration",
     icon: "chip" as PixelIconName,
     color: "purple",
-    body: "On Snapdragon devices, Vulkan runs on Mesa's Turnip driver and OpenGL runs on Zink, so Firefox, WebGL, games and 3D tools use the real GPU instead of software rendering.",
+    body: "On Snapdragon devices, Vulkan and OpenGL run on Mesa's own drivers for the chip, so Firefox, WebGL, games and 3D tools use the real GPU instead of software rendering.",
   },
   {
     title: "External display and trackpad",

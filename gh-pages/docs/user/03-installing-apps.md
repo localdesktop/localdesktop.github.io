@@ -1,6 +1,6 @@
 ---
 title: Installing apps
-description: Install, update and remove Linux apps in Local Desktop with pacman, find packages for ARM, and build community packages from the AUR with yay.
+description: Install, update and remove Linux apps in Local Desktop with pacman, find packages for ARM, and build community packages from the AUR with paru.
 ---
 
 Local Desktop runs Arch Linux ARM, so you install software the Arch way: you type one command in the Terminal, and `pacman`, the package manager, downloads the app with everything it needs.
@@ -99,9 +99,9 @@ The **AUR** (Arch User Repository) is a collection of build scripts written by t
 
 AUR packages are not checked by anyone. Before you install one, look at its page on [aur.archlinux.org](https://aur.archlinux.org): who maintains it, when it was updated, and what other people say in the comments.
 
-### Set up yay
+### Set up paru
 
-The usual way to use the AUR is a helper like `yay`:
+The easiest way to use the AUR is a helper like `paru`. If you unticked it during setup:
 
 1. Install the build tools:
 
@@ -109,23 +109,43 @@ The usual way to use the AUR is a helper like `yay`:
    sudo pacman -Syu --needed git base-devel
    ```
 
-2. Build yay itself, which is in the AUR too:
+2. Install paru itself, which is in the AUR too:
 
    ```bash
-   git clone https://aur.archlinux.org/yay-bin.git
-   cd yay-bin
+   git clone https://aur.archlinux.org/paru-bin.git
+   cd paru-bin
    makepkg -si
    ```
 
 ### Install from the AUR
 
 ```bash
-yay -S visual-studio-code-bin
+paru -S visual-studio-code-bin
 ```
 
-Don't put `sudo` in front of it. yay shows you the build script, and asks for your password when it needs it. When it's done, the app is in **Applications** like any other. `yay -Syu` updates both your official packages and your AUR packages.
+Don't put `sudo` in front of it. paru shows you the build script (press `q` to close it), and asks for your password when it needs it. When it's done, the app is in **Applications** like any other. `paru` alone updates both your official packages and your AUR packages.
 
 Many AUR packages are only made for x86_64. On the package page, check that **Architecture** lists `aarch64` (or `any`) before you try.
+
+## The apps that setup offers
+
+If you skipped them, or want another one later:
+
+| App | Install | Update |
+|---|---|---|
+| paru | [Set up paru](#set-up-paru) | `paru` |
+| RS Code | [See its page](/docs/user/app-compatibility/vs-code-in-rust) | The same way |
+| Claude Desktop | `paru -S claude-desktop` | `paru` |
+| Codex | See below | `sudo pacman -Syu` |
+| Antigravity | `paru -S antigravity` | `paru` |
+| OpenCode | `paru -S opencode-desktop-bin` | `paru` |
+
+Codex is part of the ChatGPT app, so look for **ChatGPT** in Applications. OpenAI's installer adds their own package repository, so pacman keeps the app up to date:
+
+```bash
+curl -fLO https://persistent.oaistatic.com/codex-app-prod/linux/install-arch.sh
+sudo bash install-arch.sh
+```
 
 ## If something goes wrong
 

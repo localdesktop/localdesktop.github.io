@@ -23,7 +23,7 @@ Before the first download, `is_supported()` starts a small Linux program from th
 
 A worker thread goes through the steps. Meanwhile the page asks its questions, and then shows the online user manual, so nobody has to watch a progress bar:
 
-![On the page, the user chooses a desktop, creates an account and then reads the manual. At the same time a worker thread downloads and unpacks Arch Linux, installs the packages and the account, and starts the desktop. The answers are taken between two runs of pacman.](/img/inside/setting-up-linux.svg)
+![On the page, the user chooses a desktop, creates an account, picks apps and then reads the manual. At the same time a worker thread downloads and unpacks Arch Linux, installs the packages and the account, and starts the desktop. The answers are taken between two runs of pacman.](/img/inside/setting-up-linux.svg)
 
 The third step is where both sides meet, and it's a loop:
 
@@ -45,6 +45,8 @@ Step::Packages => loop {
 
 Packages bring users of their own, so pacman and we both write `/etc/passwd`. That's why the answers have to wait until pacman is done. If there is no answer yet when the installation starts, it takes the packages of our own desktop. Whoever chooses another one after that gets another round, with only what is missing.
 
+The apps that the user picks don't install here, or the desktop would have to wait for them. `take_answers` only writes their names into `etc/localdesktop/apps`, right before it makes the account: once there is an account, nothing is asked anymore. [More about them below](#the-apps-that-setup-offers).
+
 The last step writes our settings into Linux. It also starts the download of the user manual as a PDF, into the user's `Documents`, once and without a second try.
 
 The bar at the bottom counts in expected seconds: `weight()` in `setup.rs` has one number per step, and for the packages it's replaced as soon as pacman says how much there is. If you add a step, measure it on a phone and give it an honest number.
@@ -55,7 +57,7 @@ The page is `assets/setup-progress.html`, a plain file without a framework, show
 
 | Direction | Message |
 |---|---|
-| Page to app | `"open"`, `"retry"`, a `desktop`, or an `account` with name and password |
+| Page to app | `"open"`, `"retry"`, a `desktop`, an `account` with name and password, or the `apps` |
 | App to page | New lines of the log, or the whole state: steps, progress, choices, error |
 
 The app always sends the **whole** state, never "step 2 is done now". The page can be opened again at any time and only has to draw what it gets. On our side, all of it goes through the `Reporter` in `setup/progress.rs`: a step calls `update`, `log` or `error`, and doesn't know that there is a page. While only the progress changes, the state is sent at most once every 120 ms.
@@ -107,7 +109,7 @@ pacman prints no progress when it doesn't write to a terminal. `setup/pacman.rs`
 
 ## Which packages
 
-- `PACKAGES` in `setup.rs` is for every desktop: Firefox, `sudo`, PulseAudio, Xwayland with `xwayland-satellite` (for X11 apps), the portal (for file dialogs) and a few small ones.
+- `PACKAGES` in `setup.rs` is for every desktop: Firefox, `sudo`, PulseAudio, Xwayland with `xwayland-satellite` (for X11 apps), the portal (for file dialogs) and a few small ones. Phones whose GPU Linux can use get `GPU_PACKAGE` as well.
 - `DESKTOPS` in `desktops.rs` has the rest. Our own desktop needs no packages, since it is part of the app. It gets some of KDE's apps: Kate, Okular, Gwenview, Ark and KCalc. The others get their panel, their window manager and their apps, and [run in a window of their own](/docs/developer/inside/drawing-the-desktop#other-desktops).
 - `REMOVABLE` lists the apps that a user may uninstall. `missing_packages` leaves out those that were there before, which it reads in pacman's log, `/var/log/pacman.log`. So they come with the first choice of a desktop, but not again. **A removed app that isn't in this list comes back**: the next start finds a package missing, and shows the setup page.
 
@@ -135,6 +137,26 @@ Then test what usually goes wrong:
 - **Search the log for what it misses.** There is no systemd, no system bus and no `logind`. The session bus takes the place of the system bus, since many programs only need an answer.
 - **Switch to our desktop and back.** Both share the home folder. Icons on one desktop, or colors for one toolkit, must not show up in the other.
 
+## The apps that setup offers
+
+`APPS` in `apps.rs` has a name, the size of the download and a short script for each. `install_picks` runs the scripts in a thread that starts with the session, one after the other, and shows notifications over D-Bus, so it works the same on every desktop. The app sends those itself (`notify` in `desktop/dbus/mod.rs`): the bus refuses programs from [another PRoot](/docs/developer/inside/running-linux-programs#several-proots-at-once). An app leaves `etc/localdesktop/apps` once its script has ended, so if Android ends us in the middle, the next start tries that app again. One that fails also leaves the list, or it would fail again at every start.
+
+The scripts run as root, after `TOOLS` in the same file:
+
+| Function | What it does |
+|---|---|
+| `get` | Installs packages from Arch's repositories |
+| `aur` | Builds a package from the AUR and installs it |
+| `pacman` | Asks no questions, and overwrites files that nobody owns. An installation that was cut short leaves such files, and pacman would refuse to continue. Scripts of others that run in here get this one too |
+
+`makepkg` refuses to run as root, and `sudo` would ask for a password that we don't have. So `aur` does what `paru` would, in three parts: root installs what the package needs, the user builds it, and root installs the result.
+
+To try a script, write its `id` into that file and restart the app:
+
+```sh
+adb shell "run-as io.github.localdesktop sh -c 'echo opencode > files/arch/etc/localdesktop/apps'"
+```
+
 ## The user and the password
 
 `account.rs` finds the user the same way as everything else, by looking: the first normal user in `/etc/passwd` who can log in. The archive comes with a user called `alarm`, whose password is known to everyone, so that one doesn't count and is deleted.
@@ -152,7 +174,7 @@ Rust code writes into `files/arch` past PRoot, so it has to [record owners](/doc
 | What | Why |
 |---|---|
 | `/etc/profile.d/localdesktop.sh` | The variables every program needs to find the desktop, the sound and D-Bus |
-| `/usr/local/bin/bwrap` and `chromium` | Stand-ins for two programs whose sandbox [can't work here](/docs/developer/inside/running-linux-programs#what-doesnt-work). `bwrap` only starts the program, and `chromium` adds `--no-sandbox` |
+| `/usr/local/bin/bwrap`, `chromium` and `chatgpt` | Stand-ins for programs whose sandbox [can't work here](/docs/developer/inside/running-linux-programs#what-doesnt-work). `bwrap` only starts the program, the other two add `--no-sandbox` and choose Wayland |
 | Firefox's settings | Its sandbox off for the same reason, and its menu in our bar |
 | `/etc/localtime` | Android's time zone. After a trip it's right at the next start |
 | `/etc/fonts/conf.d/10-localdesktop.conf` | Linux apps use Android's fonts, which cover nearly every script |
@@ -163,19 +185,13 @@ Rust code writes into `files/arch` past PRoot, so it has to [record owners](/doc
 
 The language is `C.UTF-8`, set in `arch()` in `process.rs`. It needs no generated files, and handles all characters. For translated apps, generate a locale with `locale-gen` as on any Arch Linux, but then put `export LANG=de_DE.UTF-8` (or yours) into a file in `/etc/profile.d/` whose name ends in `.sh`. Arch's usual place, `/etc/locale.conf`, is only read if `LANG` isn't set yet.
 
-**On a normal start, `apply_fixes` runs on the `android_main` thread, before the desktop appears. Keep it to small files.** Anything slow goes to a thread in `session.rs`: that is where the graphics drivers are unpacked and pacman's key is replaced.
-
-## The graphics drivers
-
-On phones with a Qualcomm chip, Linux apps can use the GPU through [our own build of Mesa](/docs/developer/inside/drawing-the-desktop#apps-that-use-the-gpu). It travels in the APK as `guest-mesa.tar.xz`. `setup_guest_mesa` unpacks it to `/opt/localdesktop-mesa`, just before the login shell starts, and does nothing on other phones.
-
-Looking for a GPU takes too long for every new shell. It's done once, and the variables that came out are kept in `session.sh`. The last line of that file is the app's version and the size of the archive. If it's the same at the next start, there's nothing to do. So delete `session.sh` before you start the app with a new build of the drivers, or the old ones may stay. To test without these drivers, put `export LOCALDESKTOP_GPU=0` into `/etc/profile.d/gpu.sh` and restart the app. Shells read that folder in the order of the names, so it comes before our own file, which asks for the variable.
+**On a normal start, `apply_fixes` runs on the `android_main` thread, before the desktop appears. Keep it to small files.** Anything slow goes to a thread in `session.rs`: that is where pacman's key is replaced.
 
 ## When the app is updated
 
 There is no version number of the installation, and no list of migrations. Each part notices by itself:
 
-- Files from `apply_fixes` are compared and replaced, and so are the graphics drivers and the [key that everyone has](#pacman-under-proot).
+- Files from `apply_fixes` are compared and replaced, and so is the [key that everyone has](#pacman-under-proot).
 - A new name in `PACKAGES` makes the installation incomplete. **Every user then sees the setup page at the next start, and gets a full upgrade of Arch**, because Arch doesn't support upgrading only some of the packages. That is the right thing for a package the desktop can't do without, and too much for a nice app.
 - If a file is no longer wanted, stop writing it *and* add it to `remove_leftovers`. Otherwise it stays forever on old installations.
 - Older versions ran the desktop as root. `move_in` turns root's home folder into the user's, and renames it last, so it can be repeated.
@@ -235,6 +251,7 @@ To see how setup resumes, call `am force-stop` in the middle of a step and open 
 | `src/android/proot/setup/progress.rs` | `Reporter`: the state, the log, and the messages from the page |
 | `src/android/proot/setup/pacman.rs` | Understands pacman's output |
 | `src/android/proot/desktops.rs` | The desktops to choose from |
+| `src/android/proot/apps.rs` | The apps that setup offers, and how they install |
 | `src/android/proot/account.rs` | The user, the passwords, and the owners of files |
 | `src/android/proot/process.rs` | `arch()`, the language, and the test if a phone can run PRoot |
 | `src/android/desktop/session.rs` | The login shell that comes after setup |

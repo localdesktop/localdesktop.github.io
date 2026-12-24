@@ -19,7 +19,7 @@ Both formats are zip archives with fixed names inside:
 | Resources | The icon, strings and a few XML files, with a table to find them by number |
 | `classes.dex` | Our Java classes, compiled for Android |
 | `lib/arm64-v8a/` | The Rust code: the app, PRoot (which runs the Linux programs) and PRoot's loader |
-| `assets/` | Plain files that the app opens itself, such as the setup page and the GPU drivers |
+| `assets/` | Plain files that the app opens itself, such as the setup page |
 | Signature | Proves that an update comes from the same people as the installed app |
 
 An APK is for the phone. A phone can't install an AAB: Google Play takes it apart and builds APKs from it. So an AAB has the manifest and the resource table as protobuf (Google's format for structured data), and two more small files for Google's tools: `native.pb` lists the processor types, and `BundleConfig.pb` says how to build the APKs.
@@ -54,7 +54,7 @@ Android only installs an update that is signed with the same key as the installe
 
 `apk/src/native.rs` runs cargo for `aarch64-linux-android`, with the NDK's clang as the linker.
 
-PRoot is a program, not a library, and still it is packaged as `lib/arm64-v8a/liblocaldesktop_proot.so`. **Android doesn't let an app run programs from its data folder**, unless it was made for Android 9 or older. It does run what came with the package, from the folder of the native libraries, and only files called `lib*.so` get there. Two things belong together:
+PRoot is a program, not a library, and still it is packaged as `lib/arm64-v8a/libproot_rs.so`. **Android doesn't let an app run programs from its data folder**, unless it was made for Android 9 or older. It does run what came with the package, from the folder of the native libraries, and only files called `lib*.so` get there. Two things belong together:
 
 - `bins` in `Cargo.toml` names PRoot and its loader. The builder compiles and renames them, always in release: PRoot handles system calls of every Linux program, and a debug build would slow all of them down.
 - `android:extractNativeLibs="true"` in the manifest makes Android unpack them. Without it, Android leaves the libraries inside the APK, and there is no file to run. For an AAB, `BundleConfig.pb` has to say the same.
@@ -63,7 +63,7 @@ How the Linux programs run in spite of that rule is in [Running Linux programs](
 
 ### 16 KB pages
 
-Memory is handed out in pages. They were always 4 KB on Android, but newer devices can have 16 KB, and there a library only loads if its parts are aligned to 16 KB. Google Play asks for this too. It is one flag for the linker, `-z max-page-size=16384`, which `native.rs` passes for everything. PRoot's loader is built for 64 KB (`proot/loader/build.rs`), which fits both.
+Memory is handed out in pages. They were always 4 KB on Android, but newer devices can have 16 KB, and there a library only loads if its parts are aligned to 16 KB. Google Play asks for this too. It is one flag for the linker, `-z max-page-size=16384`, which `native.rs` passes for everything. PRoot's loader is built for 64 KB (`proot/build.rs`), which fits both.
 
 The flag travels in `CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS`. If you need flags of your own, add them to that variable: cargo ignores it when the plain `RUSTFLAGS` is set.
 

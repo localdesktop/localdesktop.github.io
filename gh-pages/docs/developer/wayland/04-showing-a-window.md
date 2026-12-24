@@ -265,4 +265,4 @@ One question remains. The chip works on its own, so it may still be drawing when
 - **Implicit**: the driver attaches the information to the memory, and everybody who uses it waits without knowing.
 - **Explicit**: with each commit the app names two marks on a counter. The graphics chip reaches the first when the picture is finished. The compositor sets the second when it no longer needs the memory. This is the extension `linux-drm-syncobj`.
 
-Local Desktop offers no dmabuf to apps yet, so they show their pictures through `wl_shm`. Only [other desktops](/docs/developer/inside/drawing-the-desktop#other-desktops) get it.
+Local Desktop does it the first way, on phones [whose GPU Linux can use](/docs/developer/inside/drawing-the-desktop#apps-that-use-the-gpu).

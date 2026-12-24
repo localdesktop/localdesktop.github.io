@@ -11,10 +11,9 @@ This page is for your first hour with the code. It helps you to get from somethi
 |---|---|
 | `src/android/` | The app |
 | `src/core/` | What doesn't need Android: a few constants, and the server of the wireless display |
-| `proot/` | PRoot, a workspace of its own: `tracer/` watches the Linux programs, `loader/` starts them |
+| `proot/` | PRoot, a package of its own, published as [`proot-rs`](https://github.com/localdesktop/proot-rs): the tracer watches the Linux programs, `src/bin/proot-rs-loader.rs` starts them |
 | `apk/` | `cargo apk`, which builds the package |
-| `assets/` | What the app brings along: the setup page, fonts, icons, the GPU drivers for Linux |
-| `patches/` | How [those GPU drivers](/docs/developer/patching-dependencies) are built |
+| `assets/` | What the app brings along: the setup page, fonts, icons |
 | `src/bin/` | `build_docs`, which makes the [PDF manuals](/docs/developer/building-the-offline-manuals) |
 | `gh-pages/` | This website |
 | `vscode-extension/` | The [editor extension](/docs/developer/using-the-maintainer-tools) and the command-line tools for the phone |
@@ -41,7 +40,7 @@ To the compiler, `src/android/` only exists when it builds for Android: it is be
 The first line of most files, the one that starts with `//!`, says what the file is for. This prints a table of contents:
 
 ```sh
-grep -rm1 '^//!' src/android proot/tracer/src
+grep -rm1 '^//!' src/android proot/src
 ```
 
 ## Where to start reading
@@ -54,7 +53,7 @@ You don't need all of it. Pick what you want to change, but take the first two i
 4. **A window.** An app asks for one in `desktop/server/toplevel.rs`, it gets a place in `desktop/windows.rs`, a title bar in `desktop/shell/frame.rs`, and reaches the GPU in `desktop/render.rs`.
 5. **An app of ours.** The `App` trait in `desktop/apps/mod.rs`, then `desktop/apps/settings.rs`, the simplest one.
 6. **The installation.** `setup` and `run_steps` in `proot/setup.rs`.
-7. **PRoot.** `tracer/src/supervisor.rs` in the `proot/` folder of the repository. Read [Running Linux programs](/docs/developer/inside/running-linux-programs) before, or it will look like magic.
+7. **PRoot.** `src/supervisor.rs` in the `proot/` folder of the repository. Read [Running Linux programs](/docs/developer/inside/running-linux-programs) before, or it will look like magic.
 
 ## Habits of the code
 
@@ -79,7 +78,7 @@ Rust code is easy to follow with your editor. It loses the trail where the call 
 | An event such as `AppUserEvent::Typed` | The same words. They lead to the `send_event` that sends it, and to `PolarBearApp::user_event`, which handles it |
 | A Wayland request, such as `set_title` | `Request::SetTitle` in `desktop/server/`. The `Dispatch` trait calls that code when the message arrives |
 | A text or a button on the screen | The text itself. It is in the code, in English |
-| A system call, such as `openat` | Its name in capitals, in `proot/tracer/src/syscall/translate.rs` |
+| A system call, such as `openat` | Its name in capitals, in `proot/src/syscall/translate.rs` |
 
 ## When it crashes or hangs
 

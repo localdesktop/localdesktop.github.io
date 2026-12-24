@@ -24,10 +24,10 @@ agy
 
 ## Install the desktop app
 
-The desktop app is in the [AUR](/docs/user/installing-apps#the-aur). [Set up yay](/docs/user/installing-apps#set-up-yay) first, then:
+Setup can install it for you. To install it later, [set up paru](/docs/user/installing-apps#set-up-paru) for the AUR, then:
 
 ```bash
-yay -S antigravity
+paru -S antigravity
 ```
 
 This downloads Google's own ARM64 build, about 220 MB, and puts it in **Applications**. You need about 2 GB of free storage while it installs, and 1 GB afterwards.
@@ -41,7 +41,7 @@ Choose **Continue with Google**. Firefox opens with Google's sign-in page.
 ## Update
 
 - The CLI updates itself.
-- The desktop app comes with `yay -Syu`, like your other apps. It can be a few days behind Google's website.
+- The desktop app comes with `paru`, like your other apps. It can be a few days behind Google's website.
 
 ## Compatibility note
 

@@ -9,6 +9,8 @@ description: Install RS Code, Visual Studio Code rebuilt in Rust, in Local Deskt
 
 ## Install
 
+Setup can install RS Code for you. To install it later:
+
 1. In Firefox, open the [latest release](https://github.com/rokartur/rscode/releases/latest) and download the file that ends in `linux-arm64.pacman`. It's about 140 MB.
 2. In the Terminal, update the system and install the file:
 

@@ -16,14 +16,14 @@ sudo pacman -Syu --needed mesa-utils
 eglinfo -B -p wayland | grep renderer
 ```
 
-With the GPU, this prints a renderer like `zink Vulkan 1.4(Turnip Adreno (TM) 740 (MESA_TURNIP))`. `llvmpipe` means the CPU. In Firefox, `about:support` shows the same under **Graphics**.
+With the GPU, this prints a renderer like `FD740`, for an Adreno 740. `llvmpipe` means the CPU. In Firefox, `about:support` shows the same under **Graphics**.
 
 ## Turn it off
 
 If apps draw wrongly or crash, try them without the GPU:
 
 ```bash
-echo 'export LOCALDESKTOP_GPU=0' | sudo tee /etc/profile.d/gpu.sh
+echo 'export LIBGL_ALWAYS_SOFTWARE=1' | sudo tee /etc/profile.d/gpu.sh
 ```
 
 Then choose **Restart desktop** in the menu of the bear. This closes all your Linux apps, so save your work first.
@@ -37,12 +37,12 @@ sudo rm /etc/profile.d/gpu.sh
 To turn it off for one app only, start that app like this:
 
 ```bash
-env -u MESA_LOADER_DRIVER_OVERRIDE -u __EGL_VENDOR_LIBRARY_FILENAMES -u __GLX_VENDOR_LIBRARY_NAME firefox
+LIBGL_ALWAYS_SOFTWARE=1 firefox
 ```
 
 ## How it works
 
 - **Vulkan** runs on [Turnip](https://docs.mesa3d.org/drivers/freedreno.html), Mesa's open-source driver for Adreno GPUs.
-- **OpenGL and OpenGL ES** run on [Zink](https://docs.mesa3d.org/drivers/zink.html), which translates them to Vulkan.
+- **OpenGL and OpenGL ES** run on Freedreno, from the same project.
 
-Both are in `/opt/localdesktop-mesa`, next to Arch's own `mesa` package, so `sudo pacman -Syu` never overwrites them.
+Both are Arch's own packages, `vulkan-freedreno` and `mesa`, so `sudo pacman -Syu` updates them.

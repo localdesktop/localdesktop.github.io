@@ -45,7 +45,7 @@ Our code starts in `android_main`, on a thread of its own. What follows has two 
 |---|---|
 | `io.github.localdesktop` | The desktop: `android_main`, Android's main thread with our few Java classes, and workers for everything slow |
 | `io.github.localdesktop:settings` | The settings in Android's App info. They still open when the desktop is stuck, and can restart it |
-| `liblocaldesktop_proot.so` | PRoot. One for everything the user starts, one for PulseAudio, and more for a while, such as for `pacman` during setup |
+| `libproot_rs.so` | PRoot. One for everything the user starts, one for PulseAudio, and more for a while, such as for `pacman` during setup |
 | Firefox, `bash`, `pacman` and all others | Linux programs. Each is an ordinary process, started and watched by its PRoot |
 
 `node vscode-extension/bin/localdesktop.cjs app_status` lists them on a connected phone.
@@ -76,7 +76,7 @@ If a piece of code looks more complicated than it should be, the reason is often
 - **Android may end us at any time**, without a word. There is no clean exit to rely on. What matters is on disk before we go on, the setup continues where it stopped, and leftovers are cleaned up at the next start.
 - **One thread draws, so it must not wait.** One slow call on `android_main` freezes the whole desktop. Reading a small file such as the settings is fine. Waiting for a Linux program, the network or Android's main thread isn't: that belongs on another thread, which reports back when it is done.
 - **It runs on a battery.** If nothing changes, nothing is drawn and no sound is played, and the main loop sleeps. The clock wakes it once a minute. Don't add a timer that looks for changes, let the change wake the loop.
-- **The kernel is Android's.** It blocks what sandboxes need, hides some files in `/proc`, and has GPU devices that the drivers of Arch Linux don't know. So there are a stand-in for the sandbox tool `bwrap`, made-up files, and our own [build of Mesa](/docs/developer/patching-dependencies).
+- **The kernel is Android's.** It blocks what sandboxes need, hides some files in `/proc`, and has GPU devices that the drivers of Arch Linux don't know. So there are a stand-in for the sandbox tool `bwrap`, made-up files, and a [translator for the GPU](/docs/developer/inside/running-linux-programs#the-gpu).
 - **Linux belongs to the user.** Updates of the app meet installations of any age, with other packages and changed files. So `apply_fixes` in `src/android/proot/setup.rs` brings our own files in Linux up to date at every start, and what PRoot stores on disk keeps its format.
 - **Everybody can build it.** `cargo apk` needs Rust and the Android NDK, and in Termux on a phone only Rust. That is why the builder is ours, and why the compiled Java code is in the repository.
 

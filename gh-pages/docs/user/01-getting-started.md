@@ -19,10 +19,11 @@ Download the latest APK from the [GitHub Releases page](https://github.com/local
 
 ## The first start
 
-Open Local Desktop. It starts to download Arch Linux right away, and meanwhile asks you two things:
+Open Local Desktop. It starts to download Arch Linux right away, and meanwhile asks you three things:
 
 1. **Choose your desktop.** Take **Local Desktop** if you are not sure: it's made for phones and tablets, and this manual describes it. The others, from **KDE Plasma** and **GNOME** to **Xfce**, are made for PCs. [Compare them](/docs/user/choosing-a-desktop), or switch later.
 2. **Create your account.** Choose a **Username** (small letters, digits, `_` and `-`, with a letter first) and a **Password**. You need the password to install apps.
+3. **Add apps.** Pick any of **paru** (for the [AUR](/docs/user/installing-apps#the-aur)), **RS Code**, **Claude Desktop**, **Codex**, **Antigravity** and **OpenCode**, or none. paru is ticked already. They install after the desktop has opened, so you don't wait for them. A notification tells you when each one is ready.
 
 ![Choose your desktop, with the download running at the bottom](/img/setup-desktop.webp#boxed)
 

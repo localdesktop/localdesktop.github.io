@@ -9,10 +9,10 @@ The real Visual Studio Code runs on Local Desktop, with extensions, the integrat
 
 ## Install
 
-VS Code is in the [AUR](/docs/user/installing-apps#the-aur). [Set up yay](/docs/user/installing-apps#set-up-yay) first, then:
+VS Code is in the [AUR](/docs/user/installing-apps#the-aur). [Set up paru](/docs/user/installing-apps#set-up-paru) first, then:
 
 ```bash
-yay -S visual-studio-code-bin
+paru -S visual-studio-code-bin
 ```
 
 Use the `-bin` package. It installs Microsoft's ready-made ARM64 build, instead of building VS Code from source, which takes hours on a phone and may run out of memory. It still takes a while, because your phone packs and unpacks it. You need about 2.5 GB of free storage while it installs, and 1 GB afterwards.
