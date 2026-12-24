@@ -147,6 +147,9 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            ClipboardProvider.look(activity);
+        }
         // Capture ends whenever the window loses focus, e.g. to the notification shade.
         if (hasFocus && mouseAttached && Build.VERSION.SDK_INT >= 26) {
             View focused = getWindow().getDecorView().findFocus();

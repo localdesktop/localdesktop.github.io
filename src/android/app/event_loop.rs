@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use android_activity::{
@@ -19,7 +19,7 @@ use crate::android::{
     accessibility::is_new_key,
     bridges,
     clipboard::AndroidDrag,
-    desktop::{scancode, system, Selection},
+    desktop::{scancode, system, Content, Selection},
     external_display::PointerEvent,
     utils::ndk::call_java,
 };
@@ -92,8 +92,11 @@ pub enum AppUserEvent {
         removed: String,
         text: String,
     },
-    /// Something was copied in Android.
-    Copied(Selection),
+    /// Something was copied in Android: its types, unless nothing is there anymore, and whether it
+    /// is a password.
+    Copied(Option<String>, bool),
+    /// This is what was copied, here or there.
+    Known(Selection, Arc<Content>),
     Dragged(AndroidDrag),
     /// Text for our own app that has the keys, or for what is at a point.
     Paste {

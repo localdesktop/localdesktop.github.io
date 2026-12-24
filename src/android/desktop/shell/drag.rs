@@ -63,7 +63,7 @@ impl Desktop {
                 let Some((to, at)) = self.server.drop_from_android(files.as_ref()) else {
                     return;
                 };
-                let job = files.and_then(|it| files::receive(&self.shell.ctx, it));
+                let job = files.and_then(|it| files::receive(&self.shell.ctx, it, "Downloads"));
                 let mut arrival = Arrival::new(job, To::App(to, at), place);
                 arrival.done = (!text.is_empty()).then(|| Ok(text.into()));
                 self.shell.arrivals.push(arrival);

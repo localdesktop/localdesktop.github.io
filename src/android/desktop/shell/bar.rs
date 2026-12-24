@@ -102,12 +102,13 @@ impl Shell {
         let center = bear.rect.center() + vec2(EDGE / 2.0, 0.0);
         let rect = Rect::from_center_size(center, size);
         Image::new(&picture).paint_at(ui, rect);
-        let mut overview = false;
+        let (mut overview, mut clipboard) = (false, false);
         self.bar.menu(&bear, |ui| {
             if widgets::menu_item(ui, "Applications") {
                 self.launcher.open = true;
             }
             overview = widgets::menu_item(ui, "All windows");
+            clipboard = widgets::menu_item(ui, "Clipboard");
             if widgets::menu_item(ui, "Settings") {
                 self.shared.actions.push(Action::Open(OurApp::Settings));
             }
@@ -121,6 +122,9 @@ impl Shell {
         });
         if overview {
             self.overview(server);
+        }
+        if clipboard {
+            self.toggle_clipboard(server, false);
         }
     }
 

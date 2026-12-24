@@ -31,7 +31,7 @@ impl PolarBearApp {
                 desktop.returned();
                 accessibility::set_runtime_active(true);
                 external_display::start(&self.android_app);
-                clipboard::paste(&self.android_app);
+                clipboard::look(&self.android_app);
                 call_java(
                     &self.android_app,
                     "ClipboardProvider",
@@ -74,7 +74,8 @@ impl PolarBearApp {
                 desktop.set_keyboard_inset(covered, end)
             }
             AppUserEvent::Typed { removed, text } => desktop.type_text(&removed, &text),
-            AppUserEvent::Copied(selection) => desktop.copied(selection),
+            AppUserEvent::Copied(types, secret) => desktop.copied(types, secret),
+            AppUserEvent::Known(selection, content) => desktop.known(&selection, content),
             AppUserEvent::Dragged(drag) => desktop.android_drag(drag),
             AppUserEvent::Paste { text, at } => desktop.pasted(text, at),
             AppUserEvent::AndroidChanged => {
@@ -103,7 +104,7 @@ impl PolarBearApp {
         }
         if let PolarBearBackend::Desktop(desktop) = &mut self.backend {
             if let WindowEvent::Focused(true) = event {
-                clipboard::paste(&self.android_app);
+                clipboard::look(&self.android_app);
                 bridges::refresh(&self.android_app, true);
             }
             desktop.handle(event);

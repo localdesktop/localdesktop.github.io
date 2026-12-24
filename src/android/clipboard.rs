@@ -1,33 +1,41 @@
-//! Shares what is copied, text and pictures, with Android's own clipboard, and what is dragged.
+//! Shares what is copied with Android's own clipboard, and what is dragged.
 
 use std::{
     fs::{self, File},
-    hash::{DefaultHasher, Hasher},
     os::fd::{FromRawFd, OwnedFd},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        mpsc::channel,
+        Arc, Mutex, PoisonError,
     },
     thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use android_activity::AndroidApp;
-use egui::{pos2, Pos2};
+use egui::{pos2, Context, Pos2};
 use jni::{
-    objects::{JByteArray, JClass, JIntArray, JString},
+    objects::{JClass, JIntArray, JObjectArray, JString},
     sys::{jboolean, jfloat, jint, jlong},
     JNIEnv,
 };
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
-    desktop::{for_android, paths, Received, Selection, URI_LIST},
-    utils::{application_context::get_application_context, ndk::call_java},
+    desktop::{
+        for_android, mime_types, paths, receive, Content, CopiedPicture, Received, Selection, HTML,
+        URI_LIST,
+    },
+    utils::{
+        application_context::get_application_context,
+        ndk::{call_java, java_class, string, with_activity},
+    },
 };
 
 /// Android doesn't take much more than this between apps.
 pub const MAX_TEXT: usize = 512 * 1024;
-const MAX_PICTURE: usize = 32 * 1024 * 1024;
+/// Of what is copied in Linux, in each of its forms.
+pub const MAX_CONTENT: usize = 32 * 1024 * 1024;
 pub const PICTURES: [&str; 5] = [
     "image/png",
     "image/jpeg",
@@ -35,92 +43,189 @@ pub const PICTURES: [&str; 5] = [
     "image/gif",
     "image/bmp",
 ];
+/// Where files from Android are, for as long as they may be pasted, in the user's home.
+pub const FILES: &str = ".cache/clipboard";
+/// How long an Android app may take to hand over what was copied, or the next part of a file.
+const PATIENCE: Duration = Duration::from_secs(10);
 
-/// The hash of what both sides have, so that it doesn't bounce back.
-static SHARED: AtomicU64 = AtomicU64::new(0);
+/// How often something was copied here, so that the last one stays on Android's clipboard.
+static COPIED: AtomicU64 = AtomicU64::new(0);
+static SHARING: Mutex<()> = Mutex::new(());
 
-/// Returns whether that is new.
-fn share(content: &[u8]) -> bool {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(content);
-    let hash = hasher.finish();
-    SHARED.swap(hash, Ordering::Relaxed) != hash
-}
-
-/// Put what was copied in Linux on Android's clipboard.
-pub fn copy(android_app: &AndroidApp, selection: &Selection) {
-    if selection.has("x-kde-passwordManagerHint") {
+/// Find out what was copied here, and put it on Android's clipboard.
+pub fn copy(android_app: &AndroidApp, selection: Option<&Selection>) {
+    let android_app = android_app.clone();
+    let number = COPIED.fetch_add(1, Ordering::Relaxed) + 1;
+    let share = move |content: &Content| {
+        let _turn = SHARING.lock();
+        if COPIED.load(Ordering::Relaxed) == number {
+            share(&android_app, content);
+        }
+    };
+    let Some(selection) = selection.cloned() else {
+        thread::spawn(move || share(&Content::default()));
         return;
-    }
-    let android_app = android_app.clone();
-    let source = selection.clone();
-    if let Some(text) = selection.text_type() {
-        selection.read(text, MAX_TEXT, move |content| {
-            let text = String::from_utf8(content).unwrap_or_default();
-            if text.is_empty() {
-                return;
-            }
-            source.keep(text.clone().into());
-            if share(text.as_bytes()) {
-                call_java(&android_app, "ClipboardProvider", "copyText", |env| {
-                    Ok(vec![env.new_string(&text)?.into()])
-                });
-            }
-        });
-    } else if let Some(picture) = PICTURES.iter().find(|it| selection.has(it)) {
-        selection.read(picture.to_string(), MAX_PICTURE, move |content| {
-            if content.is_empty() {
-                return;
-            }
-            source.keep(Selection::Ours(
-                vec![picture.to_string()],
-                content.clone().into(),
-            ));
-            if !share(&content) {
-                return;
-            }
-            // `ClipboardProvider` hands it to other apps from there.
-            let name = picture.replace("image/", "clipboard.");
-            let file = get_application_context().data_dir.join(name);
-            if let Err(error) = fs::write(&file, &content) {
-                return log::error!("Failed to copy a picture: {error}");
-            }
-            call_java(&android_app, "ClipboardProvider", "copyPicture", |env| {
-                Ok(vec![env.new_string(file.to_string_lossy())?.into()])
-            });
-        });
-    }
-}
-
-/// Fetch what was copied in Android, which only lets the app with the focus do that.
-pub fn paste(android_app: &AndroidApp) {
-    let android_app = android_app.clone();
-    thread::spawn(move || {
-        call_java(&android_app, "ClipboardProvider", "paste", |_| {
-            Ok(vec![(MAX_PICTURE as i32).into()])
-        });
+    };
+    selection.clone().content(move |content| {
+        send_event(AppUserEvent::Known(selection, content.clone()));
+        if !content.is_empty() {
+            share(&content);
+        }
     });
 }
 
-/// `mime_type` is null for text.
+/// Empty content takes away what we shared before.
+fn share(android_app: &AndroidApp, content: &Content) {
+    let mut files = for_android(&content.files);
+    let is_short = |text: &&String| text.len() <= MAX_TEXT;
+    let text = Some(&content.text).filter(is_short);
+    let room = MAX_TEXT - text.map_or(0, String::len);
+    let html = Some(&content.html).filter(|it| it.len() <= room);
+    if let (Some(picture), true) = (&content.picture, files.is_empty()) {
+        // `ClipboardProvider` hands it to other apps from there.
+        let name = picture.mime_type.replace("image/", "clipboard.");
+        let file = get_application_context().data_dir.join(name);
+        if let Err(error) = fs::write(&file, &picture.data) {
+            return log::error!("Failed to copy a picture: {error}");
+        }
+        files = file.to_string_lossy().into_owned();
+    }
+    let nothing = files.is_empty() && text.is_none_or(String::is_empty);
+    if nothing && !content.is_empty() {
+        return log::warn!("Android can't take what was copied");
+    }
+    call_java(android_app, "ClipboardProvider", "copy", |env| {
+        Ok(vec![
+            env.new_string(files)?.into(),
+            env.new_string(text.map_or("", String::as_str))?.into(),
+            env.new_string(html.map_or("", String::as_str))?.into(),
+            content.secret.into(),
+        ])
+    });
+}
+
+/// Find out if there is something new on Android's clipboard. Only the app with the focus may.
+pub fn look(android_app: &AndroidApp) {
+    let android_app = android_app.clone();
+    thread::spawn(move || call_java(&android_app, "ClipboardProvider", "look", |_| Ok(vec![])));
+}
+
+/// `types` is null if nothing is there.
 #[no_mangle]
-pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnPaste(
+pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnLook(
     mut env: JNIEnv,
     _class: JClass,
-    mime_type: JString,
-    content: JByteArray,
+    types: JString,
+    secret: jboolean,
 ) {
-    let Ok(content) = env.convert_byte_array(content) else {
-        return;
-    };
-    if content.is_empty() || !share(&content) {
-        return;
+    let types = env.get_string(&types).map(String::from).ok();
+    send_event(AppUserEvent::Copied(types, secret != 0));
+}
+
+/// What was copied in Android. It tells the user when we read that, so this waits until it is
+/// pasted.
+#[derive(Debug)]
+pub struct AndroidClip {
+    android_app: AndroidApp,
+    ctx: Context,
+    /// As Linux calls them.
+    pub mime_types: Vec<String>,
+    /// If it has one that Linux apps know.
+    picture: Option<&'static str>,
+    pub secret: bool,
+    content: Mutex<Option<Arc<Content>>>,
+}
+
+impl AndroidClip {
+    /// `types` are Android's, with null characters in between.
+    pub fn new(android_app: AndroidApp, ctx: Context, types: &str, secret: bool) -> Self {
+        let types: Vec<_> = types.split('\0').collect();
+        let picture = PICTURES.into_iter().find(|it| types.contains(it));
+        let html = types.contains(&HTML);
+        let text = picture.is_none() || html || types.contains(&"text/plain");
+        // Everything else is a link.
+        let files = types.iter().any(|it| !matches!(*it, HTML | "text/plain"));
+        Self {
+            android_app,
+            ctx,
+            mime_types: mime_types(files, picture, html, text, secret),
+            picture,
+            secret,
+            content: Mutex::default(),
+        }
     }
-    let selection = match env.get_string(&mime_type) {
-        Ok(mime_type) => Selection::Ours(vec![mime_type.into()], content.into()),
-        Err(_) => String::from_utf8_lossy(&content).into_owned().into(),
-    };
-    send_event(AppUserEvent::Copied(selection));
+
+    /// Ask Android, the first time. Empty if that takes too long or isn't allowed.
+    pub fn read(self: &Arc<Self>) -> Arc<Content> {
+        let mut known = self.content.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(content) = &*known {
+            return content.clone();
+        }
+        let content = Arc::new(self.ask().unwrap_or_default());
+        if !content.is_empty() {
+            *known = Some(content.clone());
+            let selection = Selection::Android(self.clone());
+            send_event(AppUserEvent::Known(selection, content.clone()));
+        }
+        content
+    }
+
+    fn ask(&self) -> Option<Content> {
+        let (sender, answer) = channel();
+        let android_app = self.android_app.clone();
+        thread::spawn(move || sender.send(read(&android_app)));
+        let (text, html, files) = answer.recv_timeout(PATIENCE).ok()??;
+        let mut content = Content::from(text);
+        if !html.is_empty() {
+            // Some apps would take it for Latin-1.
+            let charset = "<meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\">";
+            content.html = format!("{charset}{html}");
+        }
+        if !files.is_empty() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default();
+            let folder = format!("{FILES}/{}", now.as_millis());
+            let files = Received::new(files.into());
+            let files = receive(&self.ctx, files, &folder)?.finish(PATIENCE);
+            let picture = self.picture.filter(|_| files.len() == 1);
+            let picture = picture.and_then(|mime_type| {
+                let file = for_android(&files);
+                let size = fs::metadata(&file).ok()?.len();
+                let data = (size <= MAX_CONTENT as u64).then(|| fs::read(file).ok())??;
+                Some(CopiedPicture {
+                    mime_type: mime_type.into(),
+                    data: data.into(),
+                })
+            });
+            content = Content {
+                html: content.html,
+                picture,
+                ..files[..].into()
+            };
+        }
+        content.secret = self.secret;
+        Some(content)
+    }
+}
+
+/// Text, HTML and files.
+type Clip = (String, String, Vec<(String, File)>);
+
+fn read(android_app: &AndroidApp) -> Option<Clip> {
+    with_activity(android_app, |env, activity| {
+        let class = java_class(env, activity, "ClipboardProvider")?;
+        let signature = "(Landroid/app/Activity;)[Ljava/lang/Object;";
+        let clip = env.call_static_method(class, "read", signature, &[activity.into()])?;
+        let clip = JObjectArray::from(clip.l()?);
+        let mut part = |index| env.get_object_array_element(&clip, index);
+        let [text, html, names, files] = [part(0)?, part(1)?, part(2)?, part(3)?];
+        Ok((
+            string(env, text)?,
+            string(env, html)?,
+            opened(env, names.into(), files.into()),
+        ))
+    })
 }
 
 /// What Android drags over our window, or away from it.
@@ -193,7 +298,7 @@ pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnDro
     Arc::into_raw(files) as jlong
 }
 
-/// The files have their names in the same order. Without names nobody will bring any.
+/// The files have their names in the same order.
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnOpened(
     mut env: JNIEnv,
@@ -206,13 +311,20 @@ pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnOpe
         return;
     }
     let received = unsafe { Received::from_raw(received as *const _) };
-    let Ok(names) = env.get_string(&names).map(String::from) else {
-        return;
-    };
+    // Without names nobody will bring any.
+    if !names.is_null() {
+        let _ = received.set(opened(&mut env, names, files));
+    }
+}
+
+/// Descriptors of files that Java opened.
+fn opened(env: &mut JNIEnv, names: JString, files: JIntArray) -> Vec<(String, File)> {
     let mut descriptors = vec![0; env.get_array_length(&files).unwrap_or(0) as usize];
     let _ = env.get_int_array_region(&files, 0, &mut descriptors);
-    let files = descriptors
-        .into_iter()
-        .map(|it| File::from(unsafe { OwnedFd::from_raw_fd(it) }));
-    let _ = received.set(names.split('\0').map(Into::into).zip(files).collect());
+    let names = env.get_string(&names).map_or(String::new(), String::from);
+    let files = names.split('\0').zip(descriptors);
+    files
+        .filter(|(_, file)| *file >= 0)
+        .map(|(name, it)| (name.into(), unsafe { OwnedFd::from_raw_fd(it) }.into()))
+        .collect()
 }

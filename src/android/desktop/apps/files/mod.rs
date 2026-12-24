@@ -16,7 +16,10 @@ use std::{
     collections::VecDeque,
     iter,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        mpsc::{channel, Receiver, Sender},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -33,7 +36,7 @@ use self::{
 };
 pub use self::{
     dialogs::{confirm, QUESTION},
-    jobs::{Job, News},
+    jobs::{name, Job, News},
 };
 use super::{App, OurApp};
 use crate::android::{
@@ -41,7 +44,7 @@ use crate::android::{
     desktop::{
         entries::Entry,
         menus::{menu, Item, Menu},
-        server::{Dragged, Received},
+        server::{Content, Dragged, Received, Selection},
         session::quote,
         shell::{
             layout::Chrome,
@@ -179,12 +182,7 @@ impl Command {
     }
 }
 
-/// Files that were cut or copied, in any window.
-#[derive(Clone)]
-struct Clip {
-    files: Vec<PathBuf>,
-    cut: bool,
-}
+type Pasted = (Arc<Content>, PathBuf);
 
 /// What happened to files, in any window, the last change at the end.
 #[derive(Clone, Default)]
@@ -215,6 +213,10 @@ pub struct Browser {
     tasks: VecDeque<Task>,
     /// `Undo` or `Redo`, if that is what happens now.
     turn: Option<Command>,
+    /// See `Shared`.
+    copied: Option<Selection>,
+    /// To paste into these folders, once whoever has it handed it over.
+    pasted: (Sender<Pasted>, Receiver<Pasted>),
     /// A message, and until when it stays.
     notice: Option<(String, f64)>,
     thumbnails: Thumbnails,
@@ -245,6 +247,8 @@ impl Browser {
             job: None,
             tasks: VecDeque::new(),
             turn: None,
+            copied: None,
+            pasted: channel(),
             notice: None,
             thumbnails: Thumbnails::default(),
             asked: Vec::new(),
@@ -307,7 +311,24 @@ impl Browser {
     }
 
     /// Take in what threads found out.
-    fn update(&mut self, ui: &Ui, shared: &Shared) {
+    fn update(&mut self, ui: &Ui, shared: &mut Shared) {
+        self.copied = shared.copied.clone();
+        let pasted: Vec<_> = self.pasted.1.try_iter().collect();
+        for (content, folder) in pasted {
+            if !content.files.is_empty() {
+                self.bring(content.files.clone(), content.cut, folder);
+                if content.cut {
+                    shared.actions.push(Action::Copy(None));
+                }
+            } else if let Some(picture) = &content.picture {
+                let mime_type = picture.mime_type.clone();
+                let name = mime_type.replace("image/", "Picture.");
+                let file = Selection::Ours(content).open(mime_type);
+                let files: Vec<_> = file.into_iter().map(|it| (name.clone(), it)).collect();
+                let files = Received::new(files.into());
+                self.tasks.push_back(Task::Receive(files, folder));
+            }
+        }
         for tab in &mut self.tabs {
             tab.update(&self.tools);
         }
@@ -392,11 +413,11 @@ impl Browser {
     }
 
     /// Paste and drop.
-    fn bring(&mut self, clip: Clip, folder: PathBuf) {
-        self.tasks.push_back(match clip.cut {
-            true if folder == self.linux().trash() => Task::Trash(clip.files),
-            true => Task::Move(clip.files, folder),
-            false => Task::Copy(clip.files, folder),
+    fn bring(&mut self, files: Vec<PathBuf>, cut: bool, folder: PathBuf) {
+        self.tasks.push_back(match cut {
+            true if folder == self.linux().trash() => Task::Trash(files),
+            true => Task::Move(files, folder),
+            false => Task::Copy(files, folder),
         });
     }
 
@@ -406,7 +427,6 @@ impl Browser {
         let paths: Vec<_> = files.iter().map(|it| it.path.clone()).collect();
         let changeable = !files.is_empty() && self.may_change(&files);
         let (in_trash, busy) = (self.in_trash(), self.is_busy());
-        let clip = Id::unique("files to paste");
         if matches!(command, Command::Open | Command::OpenWith) {
             // Perhaps an app for it was installed just now.
             shared.entries.refresh(ui.ctx());
@@ -451,17 +471,21 @@ impl Browser {
             Command::Cut | Command::Copy => {
                 let cut = command == Command::Cut;
                 if !files.is_empty() && (changeable || !cut) {
-                    ui.data_mut(|it| it.insert_temp(clip, Clip { files: paths, cut }));
+                    let files = Content {
+                        cut,
+                        ..paths[..].into()
+                    };
+                    shared.actions.push(Action::Copy(Some(files.into())));
                 }
             }
             Command::Paste => {
-                let files: Option<Clip> = ui.data(|it| it.get_temp(clip));
-                if let Some(files) = files.filter(|_| tab.writable) {
-                    if files.cut {
-                        ui.data_mut(|it| it.remove::<Clip>(clip));
-                    }
-                    let folder = tab.place.clone();
-                    self.bring(files, folder);
+                if let Some(copied) = self.copied.as_ref().filter(|_| tab.writable) {
+                    let (sender, folder) = (self.pasted.0.clone(), tab.place.clone());
+                    let ctx = ui.ctx().clone();
+                    copied.content(move |it| {
+                        let _ = sender.send((it, folder));
+                        ctx.request_repaint();
+                    });
                 }
             }
             Command::CopyPath => {
@@ -908,10 +932,10 @@ fn part(ui: &mut Ui, name: &str, rect: Rect) -> Ui {
     part
 }
 
-/// Copy files from Android to where people look for new ones.
-pub fn receive(ctx: &Context, files: Received) -> Option<Job> {
+/// Copy files from Android into a folder in the user's home.
+pub fn receive(ctx: &Context, files: Received, folder: &str) -> Option<Job> {
     let tools = Tools::new(ctx)?;
-    let folder = tools.linux.home.join("Downloads");
+    let folder = tools.linux.home.join(folder);
     let _ = tools.linux.create_folders(&tools.linux.content(&folder));
     let job = Job::start(Task::Receive(files, folder), &tools);
     // It needn't ask.

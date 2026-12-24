@@ -1,17 +1,20 @@
 //! Text: what Android's keyboard writes, when it shows up, and what our own apps copy and paste.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use egui::{CursorIcon, Event, IMEPurpose, Key, OutputCommand, Pos2};
 
 use super::{
     keys::{BACKSPACE, LEFT_ALT, LEFT_CTRL, LEFT_SHIFT},
-    server::{input_type, Cursor, Field, Selection},
+    server::{input_type, Content, Cursor, Field, Selection},
     Desktop, Over,
 };
 use crate::android::{
     app::event_loop::{send_event, AppUserEvent},
-    clipboard::{self, MAX_TEXT},
+    clipboard::{AndroidClip, MAX_TEXT},
     external_display,
 };
 
@@ -190,9 +193,32 @@ impl Desktop {
         keys.iter().rev().for_each(|it| self.key(*it, false));
     }
 
-    /// Something was copied in Android.
-    pub fn copied(&mut self, selection: Selection) {
-        self.server.select(Some(selection));
+    /// See `AppUserEvent::Copied`.
+    pub fn copied(&mut self, types: Option<String>, secret: bool) {
+        let old = self.server.data.selection.as_ref();
+        // Android forgets it after an hour, but what we have can still be pasted.
+        let is_theirs = match old {
+            Some(Selection::Android(_)) => true,
+            Some(Selection::Ours(content)) => content.secret,
+            _ => false,
+        };
+        if types.is_none() && !is_theirs {
+            return;
+        }
+        let selection = types.map(|types| {
+            let (app, ctx) = (self.android_app.clone(), self.shell.ctx.clone());
+            Selection::Android(Arc::new(AndroidClip::new(app, ctx, &types, secret)))
+        });
+        self.server.put(selection);
+    }
+
+    /// See `AppUserEvent::Known`.
+    pub fn known(&mut self, selection: &Selection, content: Arc<Content>) {
+        self.server.keep(selection, content.clone());
+        if !self.server.is_guest {
+            self.shell.shared.history.add(content);
+            self.shell.repaint();
+        }
     }
 
     /// What our own apps want to copy, paste or open.
@@ -203,9 +229,7 @@ impl Desktop {
         for command in std::mem::take(&mut self.shell.output.commands) {
             match command {
                 OutputCommand::CopyText(text) => {
-                    let selection = text.into();
-                    clipboard::copy(&self.android_app, &selection);
-                    self.server.select(Some(selection));
+                    self.server.select(Some(text.into()));
                 }
                 OutputCommand::TextSelectionSettled(text) => {
                     self.server.select_primary(Some(text.into()));

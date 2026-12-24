@@ -21,7 +21,7 @@ use crate::android::{
     desktop::{
         server::Files,
         shell::{
-            icons, theme,
+            clipboard, icons, theme,
             widgets::{
                 self, icon_button, menu_line, search_field, section, segments, sidebar_item,
                 sidebar_offer, TabWish,
@@ -291,7 +291,7 @@ impl Browser {
                 return;
             }
             self.tell(ui, "This folder doesn't exist");
-        } else if !response.lost_focus() {
+        } else if !response.lost_focus() || clipboard::is_open(ui.ctx()) {
             tab.typed_path = Some(path);
         }
     }

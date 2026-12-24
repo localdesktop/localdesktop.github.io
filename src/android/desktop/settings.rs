@@ -3,7 +3,7 @@
 use std::{fs, io, path::PathBuf};
 
 use egui::Color32;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::{
     apps::files::View,
@@ -21,6 +21,8 @@ use crate::{
     },
     core::config::arch_fs_root,
 };
+
+const NAME: &str = "localdesktop";
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,12 +77,32 @@ impl Default for Settings {
 }
 
 /// In the user's home, so it moves along with it.
-fn path() -> Option<PathBuf> {
+fn path(name: &str) -> Option<PathBuf> {
     let home = account::current()?.home;
     Some(PathBuf::from(format!(
-        "{}{home}/.config/localdesktop.json",
+        "{}{home}/.config/{name}.json",
         arch_fs_root()
     )))
+}
+
+pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
+    let text = path(name).and_then(|path| fs::read(path).ok());
+    text.and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(name: &str, what: &impl Serialize) {
+    let Some(path) = path(name) else { return };
+    let write = || {
+        fs::create_dir_all(path.with_file_name(""))?;
+        // On a full disk the old ones stay.
+        let new = path.with_extension("new");
+        fs::write(&new, serde_json::to_vec_pretty(what)?)?;
+        fs::rename(new, &path)
+    };
+    if let Err(error) = write() {
+        log::warn!("Failed to save {name}: {error}");
+    }
 }
 
 /// The buttons of windows that apps draw on their own, with symbols from the icon theme: the names
@@ -106,7 +128,7 @@ const WINDOW_BUTTONS: [(&str, &str, &str); 4] = [
 
 /// GTK 3 has no accents, only themes. The apps of GTK 4 know the name of ours, but not its shade.
 fn write_gtk_themes(accent: Color32, gtk3: &str, variant: &str, mac: bool) -> io::Result<()> {
-    let Some(settings) = path() else {
+    let Some(settings) = path(NAME) else {
         return Ok(());
     };
     let config = settings.with_file_name("");
@@ -193,23 +215,11 @@ DecorationHover={accent}
 
 impl Settings {
     pub fn load() -> Self {
-        let text = path().and_then(|path| fs::read(path).ok());
-        text.and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
+        load(NAME)
     }
 
     pub fn save(&self) {
-        let Some(path) = path() else { return };
-        let write = || {
-            fs::create_dir_all(path.with_file_name(""))?;
-            // On a full disk the old ones stay.
-            let new = path.with_extension("new");
-            fs::write(&new, serde_json::to_vec_pretty(self)?)?;
-            fs::rename(new, &path)
-        };
-        if let Err(error) = write() {
-            log::warn!("Failed to save the settings: {error}");
-        }
+        save(NAME, self);
     }
 
     pub fn is_dark(&self) -> bool {

@@ -1,6 +1,7 @@
 //! Everything on the desktop that we draw: windows, the bar, the dock, menus and our own apps.
 
 pub mod bar;
+pub mod clipboard;
 mod dock;
 mod drag;
 pub mod file_icons;
@@ -35,15 +36,16 @@ use egui::{
 };
 
 use self::{
-    bar::Bar, dock::Dock, drag::Arrival, frame::Looks, launcher::Launcher, notices::Notices,
-    pan::Pan, shortcuts::Shortcuts, switcher::Switcher,
+    bar::Bar, clipboard::Panel, dock::Dock, drag::Arrival, frame::Looks, launcher::Launcher,
+    notices::Notices, pan::Pan, shortcuts::Shortcuts, switcher::Switcher,
 };
 use super::{
     android_apps,
     apps::OurApp,
     entries::Entries,
+    history::History,
     render::Renderer,
-    server::{Dragged, Icon, Server},
+    server::{Dragged, Icon, Selection, Server},
     session,
     settings::Settings,
     system,
@@ -80,6 +82,8 @@ pub enum Action {
     Connect(Bridge, Option<Box<Action>>),
     /// Press keys such as "Ctrl+C" in the window with the focus.
     Press(String),
+    /// Put this on the clipboard, or empty it.
+    Copy(Option<Selection>),
 }
 
 /// What the parts of the shell and our apps have in common.
@@ -91,6 +95,9 @@ pub struct Shared {
     pub actions: Vec<Action>,
     /// What an app can take if it is over its window: see `Chrome`.
     pub drag: Option<Dragged>,
+    /// What can be pasted now, and what was copied before.
+    pub copied: Option<Selection>,
+    pub history: History,
 }
 
 pub struct Shell {
@@ -108,6 +115,7 @@ pub struct Shell {
     notices: Notices,
     shortcuts: Shortcuts,
     arrivals: Vec<Arrival>,
+    clipboard: Option<Panel>,
     /// For the next pass.
     pub events: Vec<Event>,
     /// See `Action::Press`.
@@ -153,6 +161,8 @@ impl Shell {
                 settings,
                 actions: Vec::new(),
                 drag: None,
+                copied: None,
+                history: History::load(),
             },
             focus: None,
             look: None,
@@ -164,6 +174,7 @@ impl Shell {
             notices,
             shortcuts: Shortcuts::default(),
             arrivals: Vec::new(),
+            clipboard: None,
             events: Vec::new(),
             presses: Vec::new(),
             shapes: Vec::new(),
@@ -314,6 +325,7 @@ impl Shell {
         ground::show(ctx, server);
         self.switcher.arrange(ctx, server);
         self.shared.drag = server.dragged(ctx);
+        self.shared.copied = server.data.selection.clone();
         self.windows(ctx, server);
         self.switcher.show(ctx, server, &mut self.shared);
         self.dock(ctx, server);
@@ -322,6 +334,7 @@ impl Shell {
         self.switcher.open &= !self.launcher.open;
         self.launcher.show(ctx, server, shared);
         self.notices.show(ctx, server, shared);
+        self.show_clipboard(ctx, server);
         self.drag(ctx, server);
         self.order(ctx, server);
         for window in &server.windows {
@@ -422,6 +435,7 @@ impl Shell {
                 bridges::connect(&self.shared.android_app, bridge, then.map(|it| *it));
             }
             Action::Press(keys) => self.presses.push(keys),
+            Action::Copy(what) => server.select(what),
         }
         server.stale_layout = true;
     }

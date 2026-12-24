@@ -8,6 +8,7 @@ mod entries;
 mod frame_clock;
 mod gestures;
 pub mod gpu;
+mod history;
 mod keys;
 mod menus;
 mod pictures;
@@ -20,9 +21,11 @@ pub mod system;
 mod typing;
 mod windows;
 
-pub use apps::files::for_android;
+pub use apps::files::{for_android, receive};
 pub use keys::scancode;
-pub use server::{paths, Received, Selection, UDMABUF, URI_LIST};
+pub use server::{
+    mime_types, paths, Content, CopiedPicture, Received, Selection, HTML, UDMABUF, URI_LIST,
+};
 
 use std::{
     os::fd::{AsFd, AsRawFd, BorrowedFd},
@@ -121,6 +124,8 @@ pub struct Desktop {
     toolbar: i32,
     /// The key that is held over something of ours, and when it repeats.
     repeat: Option<(u32, Instant)>,
+    /// Something of ours has the keys.
+    takes_keys: bool,
     typing: Typing,
 }
 
@@ -165,6 +170,7 @@ impl Desktop {
             mouse_buttons: 0,
             toolbar: 0,
             repeat: None,
+            takes_keys: false,
             typing: Typing::default(),
             android_app,
         }
@@ -714,11 +720,16 @@ impl Desktop {
         }
     }
 
-    /// Take the keys away from Linux apps while something of ours needs them.
+    /// Linux apps hear of no keys while something of ours needs them. They aren't told, because
+    /// Qt misses a shortcut that comes right after an app got the keys back.
     fn route_keys(&mut self) {
         let ours = self.shell.takes_keys(&self.server);
-        if std::mem::replace(&mut self.server.seat.takes_keys, !ours) == ours {
-            self.server.focus_keyboard();
+        if std::mem::replace(&mut self.takes_keys, ours) != ours {
+            if ours {
+                let held: Vec<_> = self.server.seat.held().collect();
+                held.into_iter()
+                    .for_each(|it| self.server.send_key(it, false));
+            }
             self.shell.events.push(Event::WindowFocused(ours));
             self.repeat = None;
         }
@@ -800,9 +811,7 @@ impl Desktop {
             log::error!("Failed to dispatch Wayland clients: {error}");
         }
         if std::mem::take(&mut self.server.data.is_new) {
-            if let Some(selection) = &self.server.data.selection {
-                clipboard::copy(&self.android_app, selection);
-            }
+            clipboard::copy(&self.android_app, self.server.data.selection.as_ref());
         }
         self.poll_long_press();
         self.route_keys();

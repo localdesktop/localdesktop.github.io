@@ -68,8 +68,6 @@ pub struct Seat {
     pub keys: Vec<u32>,
     /// Those of them that belong to a shortcut. Apps don't hear of them.
     pub held_back: Vec<u32>,
-    /// Linux apps get the keys, not something of ours.
-    pub takes_keys: bool,
     pub(super) keyboard_focus: Option<WlSurface>,
 }
 
@@ -99,7 +97,6 @@ impl Seat {
             buttons: Vec::new(),
             keys: Vec::new(),
             held_back: Vec::new(),
-            takes_keys: false,
             keyboard_focus: None,
         }
     }
@@ -221,7 +218,6 @@ impl Server {
             (None, Some(Content::Client(client))) => Some(client.surface.clone()),
             _ => None,
         };
-        let surface = surface.filter(|_| self.seat.takes_keys);
         if surface == self.seat.keyboard_focus {
             return;
         }
@@ -302,12 +298,17 @@ impl Seat {
         }
     }
 
+    /// The keys that apps know of.
+    pub fn held(&self) -> impl Iterator<Item = u32> + '_ {
+        let keys = self.keys.iter().copied();
+        keys.filter(|it| !self.held_back.contains(it))
+    }
+
     /// If a surface of the same client has the keys.
     fn enter_keyboard(&self, keyboard: &WlKeyboard, serial: u32) {
         let focus = self.keyboard_focus.as_ref();
         if let Some(focus) = focus.filter(|it| it.id().same_client_as(&keyboard.id())) {
-            let keys = self.keys.iter().filter(|it| !self.held_back.contains(it));
-            let keys = keys.flat_map(|key| key.to_ne_bytes());
+            let keys = self.held().flat_map(u32::to_ne_bytes);
             keyboard.enter(serial, focus, keys.collect());
             self.modifiers(keyboard, serial);
         }

@@ -64,7 +64,7 @@ impl Desktop {
         for share in shares::take() {
             match share {
                 Share::Files(files, opens) => {
-                    let job = files::receive(&shell.ctx, files);
+                    let job = files::receive(&shell.ctx, files, "Downloads");
                     let place = self.server.screen.rect().center();
                     shell
                         .arrivals

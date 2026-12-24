@@ -7,6 +7,7 @@
 //! Positions and sizes are in points: what Wayland calls logical pixels, `Screen::scale` of the
 //! screen's pixels each.
 
+mod content;
 mod data;
 mod dmabuf;
 mod drag;
@@ -19,7 +20,8 @@ mod surface;
 mod text_input;
 mod toplevel;
 
-pub use data::{paths, Data, Selection, URI_LIST};
+pub use content::{mime_types, Content, CopiedPicture, HTML, URI_LIST};
+pub use data::{paths, Data, Selection};
 pub use dmabuf::UDMABUF;
 pub use drag::{Drag, Dragged, Files, Icon, Received};
 pub use menus::Program;

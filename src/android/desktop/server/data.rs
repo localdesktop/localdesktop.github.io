@@ -5,7 +5,7 @@ use std::{
     io::{pipe, Read, Write},
     os::fd::{AsFd, OwnedFd},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
 };
 
@@ -28,22 +28,15 @@ use wayland_server::{
 };
 
 use super::{
+    content::{Content, CopiedPicture, CUT, HTML, SECRET, TEXT, URI_LIST},
     drag::{Drag, Icon},
     seat::of,
     Server,
 };
-use crate::android::{clipboard::PICTURES, desktop::dbus};
-
-/// The names of plain text, the best first.
-pub(super) const TEXT: [&str; 5] = [
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-    "STRING",
-    "TEXT",
-];
-/// The addresses of files, and of other things.
-pub const URI_LIST: &str = "text/uri-list";
+use crate::android::{
+    clipboard::{AndroidClip, MAX_CONTENT, PICTURES},
+    desktop::dbus,
+};
 
 /// A Linux app that hands out what it copied, or what is selected in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,10 +56,23 @@ pub struct Offered {
 /// Something that can be pasted.
 #[derive(Clone, Debug)]
 pub enum Selection {
-    /// By a Linux app. What we know of it can be pasted when the app is gone.
-    Client(Source, Arc<OnceLock<Selection>>),
-    /// By something else: its MIME types and content.
-    Ours(Vec<String>, Arc<[u8]>),
+    /// By a Linux app.
+    Client(Source),
+    /// On Android's clipboard.
+    Android(Arc<AndroidClip>),
+    Ours(Arc<Content>),
+}
+
+/// Whether it was copied by the same app at the same time.
+impl PartialEq for Selection {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Client(one), Self::Client(other)) => one == other,
+            (Self::Android(one), Self::Android(other)) => Arc::ptr_eq(one, other),
+            (Self::Ours(one), Self::Ours(other)) => Arc::ptr_eq(one, other),
+            _ => false,
+        }
+    }
 }
 
 impl Source {
@@ -78,6 +84,13 @@ impl Source {
         offered.map(|it| it.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
+    fn is_alive(&self) -> bool {
+        match self {
+            Self::Copied(source) => source.is_alive(),
+            Self::Selected(source) => source.is_alive(),
+        }
+    }
+
     fn cancelled(&self) {
         match self {
             Self::Copied(source) => source.cancelled(),
@@ -86,25 +99,9 @@ impl Source {
     }
 }
 
-impl From<Source> for Selection {
-    fn from(source: Source) -> Self {
-        Self::Client(source, Arc::default())
-    }
-}
-
-impl From<String> for Selection {
-    fn from(text: String) -> Self {
-        Self::Ours(TEXT.map(Into::into).into(), text.into_bytes().into())
-    }
-}
-
-/// Files, by their addresses.
-impl From<&[PathBuf]> for Selection {
-    fn from(files: &[PathBuf]) -> Self {
-        let addresses = files.iter().flat_map(reqwest::Url::from_file_path);
-        let addresses: Vec<_> = addresses.map(String::from).collect();
-        let types = [URI_LIST].into_iter().chain(TEXT).map(Into::into);
-        Self::Ours(types.collect(), addresses.join("\r\n").into_bytes().into())
+impl<T: Into<Content>> From<T> for Selection {
+    fn from(content: T) -> Self {
+        Self::Ours(Arc::new(content.into()))
     }
 }
 
@@ -117,8 +114,9 @@ pub fn paths(list: &[u8]) -> Vec<PathBuf> {
 impl Selection {
     pub fn mime_types(&self) -> Vec<String> {
         match self {
-            Self::Client(source, _) => source.offered().map_or(Vec::new(), |it| it.types.clone()),
-            Self::Ours(types, _) => types.clone(),
+            Self::Client(source) => source.offered().map_or(Vec::new(), |it| it.types.clone()),
+            Self::Android(clip) => clip.mime_types.clone(),
+            Self::Ours(content) => content.mime_types(),
         }
     }
 
@@ -126,17 +124,22 @@ impl Selection {
         self.mime_types().iter().any(|it| it == mime_type)
     }
 
+    /// The best picture it offers.
+    pub fn picture(&self) -> Option<&'static str> {
+        PICTURES.into_iter().find(|it| self.has(it))
+    }
+
     /// What can be done with it where it is dropped.
     pub(super) fn actions(&self) -> DndAction {
         match self {
-            Self::Client(source, _) => source.offered().and_then(|it| it.actions),
-            Self::Ours(..) => Some(DndAction::Copy | DndAction::Move),
+            Self::Client(source) => source.offered().and_then(|it| it.actions),
+            _ => Some(DndAction::Copy | DndAction::Move),
         }
         .unwrap_or(DndAction::Copy)
     }
 
     /// If this `URI_LIST` is of a picture on a web page: browsers hand it over themselves.
-    pub(super) fn picture(&self, list: &[u8]) -> Option<(String, File)> {
+    pub(super) fn picture_at(&self, list: &[u8]) -> Option<(String, File)> {
         let list = String::from_utf8_lossy(list);
         let address = reqwest::Url::parse(list.lines().next()?).ok()?;
         if address.scheme() == "file" {
@@ -152,9 +155,7 @@ impl Selection {
         let mime_type = wanted.find(|it| self.has(it))?;
         let name = path.with_extension(mime_type.trim_start_matches("image/"));
         let name = name.file_name()?.to_string_lossy().into_owned();
-        let (reader, writer) = pipe().ok()?;
-        self.send(mime_type, writer.into());
-        Some((name, OwnedFd::from(reader).into()))
+        Some((name, self.open(mime_type)?))
     }
 
     /// The MIME type to ask for when all that matters is the text.
@@ -166,22 +167,28 @@ impl Selection {
         best.map(|index| types.swap_remove(index))
     }
 
-    /// Write it to `file`, without waiting for whoever reads that.
+    /// Write it to `file`, without waiting for whoever has it or reads that.
     pub fn send(&self, mime_type: String, file: OwnedFd) {
         match self {
-            Self::Client(Source::Copied(it), _) => it.send(mime_type, file.as_fd()),
-            Self::Client(Source::Selected(it), _) => it.send(mime_type, file.as_fd()),
-            Self::Ours(_, content) => {
-                let content = content.clone();
-                thread::spawn(move || File::from(file).write_all(&content));
-            }
+            Self::Client(Source::Copied(it)) => it.send(mime_type, file.as_fd()),
+            Self::Client(Source::Selected(it)) => it.send(mime_type, file.as_fd()),
+            _ => self.content(move |it| {
+                let _ = File::from(file).write_all(&it.bytes(&mime_type));
+            }),
         }
     }
 
-    /// Once it is known, it can be pasted even when the app is gone.
-    pub fn keep(&self, content: Selection) {
-        if let Self::Client(_, known) = self {
-            let _ = known.set(content);
+    /// Where whoever has it writes it. That ends if they are gone.
+    pub fn open(&self, mime_type: String) -> Option<File> {
+        match pipe() {
+            Ok((reader, writer)) => {
+                self.send(mime_type, writer.into());
+                Some(OwnedFd::from(reader).into())
+            }
+            Err(error) => {
+                log::error!("Failed to read what was copied: {error}");
+                None
+            }
         }
     }
 
@@ -193,20 +200,71 @@ impl Selection {
         limit: usize,
         then: impl FnOnce(Vec<u8>) + Send + 'static,
     ) {
-        let (reader, writer) = match pipe() {
-            Ok(pipe) => pipe,
-            Err(error) => return log::error!("Failed to read what was copied: {error}"),
-        };
-        self.send(mime_type, writer.into());
-        thread::spawn(move || {
-            let mut content = Vec::new();
-            let result = reader.take(limit as u64 + 1).read_to_end(&mut content);
-            if !result.is_ok_and(|length| length <= limit) {
-                content.clear();
+        let file = self.open(mime_type);
+        thread::spawn(move || then(read(file, limit)));
+    }
+
+    /// Hand all of its content to `then` on another thread.
+    pub fn content(&self, then: impl FnOnce(Arc<Content>) + Send + 'static) {
+        match self {
+            Self::Client(_) => {}
+            Self::Android(clip) => {
+                let clip = clip.clone();
+                thread::spawn(move || then(clip.read()));
+                return;
             }
-            then(content);
+            Self::Ours(content) => {
+                let content = content.clone();
+                thread::spawn(move || then(content));
+                return;
+            }
+        }
+        let text = self.text_type();
+        // A spreadsheet also offers a picture of its cells.
+        let picture = self.picture().filter(|_| text.is_none());
+        let cut = CUT.into_iter().find(|it| self.has(it));
+        let open = |it: &str| self.has(it).then(|| self.open(it.into())).flatten();
+        // All at once, as the app may close soon, and read in the same order, as it may write one
+        // after the other.
+        let files = open(URI_LIST);
+        let is_cut = cut.and_then(open);
+        let data = picture.and_then(open);
+        let html = open(HTML);
+        let text = text.and_then(|it| self.open(it));
+        let secret = self.has(SECRET);
+        thread::spawn(move || {
+            let read = |file| read(file, MAX_CONTENT);
+            let string = |file| String::from_utf8_lossy(&read(file)).into_owned();
+            let files = paths(&read(files));
+            let cut = string(is_cut);
+            let data = read(data);
+            let picture = picture
+                .filter(|_| !data.is_empty())
+                .map(|it| CopiedPicture {
+                    mime_type: it.into(),
+                    data: data.into(),
+                });
+            then(Arc::new(Content {
+                files,
+                cut: cut.starts_with("cut") || cut == "1",
+                picture,
+                html: string(html),
+                text: string(text),
+                secret,
+            }));
         });
     }
+}
+
+fn read(file: Option<File>, limit: usize) -> Vec<u8> {
+    let mut content = Vec::new();
+    if let Some(file) = file {
+        let result = file.take(limit as u64 + 1).read_to_end(&mut content);
+        if !result.is_ok_and(|length| length <= limit) {
+            content.clear();
+        }
+    }
+    content
 }
 
 #[derive(Default)]
@@ -214,7 +272,9 @@ pub struct Data {
     pub(super) devices: Vec<WlDataDevice>,
     primary_devices: Vec<ZwpPrimarySelectionDeviceV1>,
     pub selection: Option<Selection>,
-    /// Copied by a Linux app, and not on Android's clipboard yet.
+    /// What the Linux app that copied handed over already. It can be pasted when the app is gone.
+    kept: Option<Arc<Content>>,
+    /// Android doesn't have it yet.
     pub is_new: bool,
     /// The text that is selected right now, which the middle button pastes.
     pub primary: Option<Selection>,
@@ -223,10 +283,52 @@ pub struct Data {
 }
 
 impl Server {
+    /// Something was copied here.
     pub fn select(&mut self, selection: Option<Selection>) {
-        self.data.is_new = matches!(selection, Some(Selection::Client(..)));
+        self.put(selection);
+        self.data.is_new = true;
+    }
+
+    /// This can be pasted now.
+    pub fn put(&mut self, selection: Option<Selection>) {
+        self.data.kept = None;
         let old = std::mem::replace(&mut self.data.selection, selection);
         self.selected(old);
+    }
+
+    /// This is what was copied.
+    pub fn keep(&mut self, selection: &Selection, content: Arc<Content>) {
+        if self.data.selection.as_ref() != Some(selection) {
+            return;
+        }
+        match selection {
+            Selection::Client(source) => {
+                self.data.kept = Some(content);
+                if !source.is_alive() {
+                    self.withdraw();
+                }
+            }
+            // Android needn't be asked again.
+            _ => self.data.selection = Some(Selection::Ours(content)),
+        }
+    }
+
+    /// If it is known already.
+    pub fn copied(&self) -> Option<&Arc<Content>> {
+        match &self.data.selection {
+            Some(Selection::Ours(content)) => Some(content),
+            _ => self.data.kept.as_ref(),
+        }
+    }
+
+    /// The app that copied is gone, or wants it to be forgotten. That is only right for passwords.
+    fn withdraw(&mut self) {
+        match self.data.kept.take() {
+            Some(kept) if kept.secret => self.select(None),
+            Some(kept) => self.put((!kept.is_empty()).then_some(Selection::Ours(kept))),
+            // `keep` comes back to it.
+            None => {}
+        }
     }
 
     pub fn select_primary(&mut self, selection: Option<Selection>) {
@@ -235,11 +337,10 @@ impl Server {
     }
 
     fn selected(&self, old: Option<Selection>) {
-        if let Some(Selection::Client(old, _)) = old {
+        if let Some(Selection::Client(source)) = &old {
             // GTK 3 selects the same twice.
-            let now = [&self.data.selection, &self.data.primary];
-            if now.iter().all(|it| left_over(it, &old).is_none()) {
-                old.cancelled();
+            if self.data.selection != old && self.data.primary != old {
+                source.cancelled();
             }
         }
         if let Some(focus) = &self.seat.keyboard_focus {
@@ -302,14 +403,6 @@ impl Server {
     }
 }
 
-/// If this source is gone, what is left of the selection.
-fn left_over(selection: &Option<Selection>, gone: &Source) -> Option<Option<Selection>> {
-    match selection {
-        Some(Selection::Client(source, known)) if source == gone => Some(known.get().cloned()),
-        _ => None,
-    }
-}
-
 impl Dispatch<WlDataDeviceManager, ()> for Server {
     fn request(
         server: &mut Self,
@@ -358,9 +451,9 @@ impl Dispatch<WlDataSource, Mutex<Offered>> for Server {
 
     fn destroyed(server: &mut Self, _: ClientId, source: &WlDataSource, _: &Mutex<Offered>) {
         server.forget_dragged(source);
-        let source = Source::Copied(source.clone());
-        if let Some(rest) = left_over(&server.data.selection, &source) {
-            server.select(rest);
+        let source = Selection::Client(Source::Copied(source.clone()));
+        if server.data.selection == Some(source) {
+            server.withdraw();
         }
     }
 }
@@ -377,7 +470,10 @@ impl Dispatch<WlDataDevice, ()> for Server {
     ) {
         match request {
             wl_data_device::Request::SetSelection { source, .. } => {
-                server.select(source.map(|it| Source::Copied(it).into()));
+                match source.map(|it| Selection::Client(Source::Copied(it))) {
+                    None if server.data.kept.is_some() => server.withdraw(),
+                    selection => server.select(selection),
+                }
             }
             wl_data_device::Request::StartDrag {
                 source,
@@ -385,7 +481,7 @@ impl Dispatch<WlDataDevice, ()> for Server {
                 icon,
                 ..
             } => {
-                let what = source.map(|it| Source::Copied(it).into());
+                let what = source.map(|it| Selection::Client(Source::Copied(it)));
                 server.start_drag(what, Some(origin), icon.map(Icon::Surface));
             }
             _ => {}
@@ -477,8 +573,8 @@ impl Dispatch<ZwpPrimarySelectionSourceV1, Mutex<Offered>> for Server {
         source: &ZwpPrimarySelectionSourceV1,
         _: &Mutex<Offered>,
     ) {
-        let source = Source::Selected(source.clone());
-        if left_over(&server.data.primary, &source).is_some() {
+        let source = Selection::Client(Source::Selected(source.clone()));
+        if server.data.primary == Some(source) {
             server.select_primary(None);
         }
     }
@@ -496,7 +592,7 @@ impl Dispatch<ZwpPrimarySelectionDeviceV1, ()> for Server {
     ) {
         use zwp_primary_selection_device_v1::Request::SetSelection;
         if let SetSelection { source, .. } = request {
-            server.select_primary(source.map(|it| Source::Selected(it).into()));
+            server.select_primary(source.map(|it| Selection::Client(Source::Selected(it))));
         }
     }
 

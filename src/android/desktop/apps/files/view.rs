@@ -8,12 +8,12 @@ use egui::{
 };
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 
-use super::{part, tab::Gate, words, Browser, Clip, Command, File, Sort, Task};
+use super::{part, tab::Gate, words, Browser, Command, File, Sort, Task};
 use crate::android::{
     bridges::{self, Bridge, State},
     desktop::{
-        server::Files,
-        shell::{file_icons, icons, theme, widgets, Action, Shared},
+        server::{Files, Selection},
+        shell::{clipboard, file_icons, icons, theme, widgets, Action, Shared},
     },
 };
 
@@ -338,8 +338,10 @@ impl Browser {
         };
         ui.painter().rect_filled(cell, theme::SMALL_CORNER, row);
 
-        let clip: Option<Clip> = ui.data(|it| it.get_temp(Id::unique("files to paste")));
-        let is_cut = clip.is_some_and(|it| it.cut && it.files.contains(&path));
+        let is_cut = match &self.copied {
+            Some(Selection::Ours(it)) => it.cut && it.files.contains(&path),
+            _ => false,
+        };
         let strength = if is_cut || file.is_dotfile() {
             0.5
         } else {
@@ -488,6 +490,9 @@ impl Browser {
             .margin(vec2(6.0, 3.0));
         ui.spacing_mut().interact_size.y = rect.height();
         let response = ui.put(rect, field);
+        if clipboard::is_open(ui.ctx()) {
+            return;
+        }
         if ui.input(|it| it.key_pressed(egui::Key::Escape)) {
             tab.renaming = None;
         } else if !response.has_focus() {
@@ -588,7 +593,7 @@ impl Browser {
         };
         let cut = dragged.action == DndAction::Move;
         match dragged.files.get().cloned() {
-            Some(Files::Here(files)) => self.bring(Clip { files, cut }, folder),
+            Some(Files::Here(files)) => self.bring(files, cut, folder),
             Some(Files::Received(files)) => {
                 self.tasks.push_back(Task::Receive(files, folder));
             }

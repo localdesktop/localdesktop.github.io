@@ -18,11 +18,12 @@ use egui::{
 use super::{
     is_app_image,
     jobs::{self, weigh, Answer, Task},
-    part, types, words, Browser, Clip, Command, File,
+    part, types, words, Browser, Command, File,
 };
 use crate::android::desktop::{
     entries::Entry,
     pictures,
+    server::URI_LIST,
     shell::{
         layout::Chrome,
         theme,
@@ -148,7 +149,8 @@ impl Browser {
     }
 
     pub(super) fn menu_of(&mut self, ui: &mut Ui, items: &[Item]) {
-        let clip: Option<Clip> = ui.data(|it| it.get_temp(egui::Id::unique("files to paste")));
+        let copied = self.copied.as_ref();
+        let can_paste = copied.is_some_and(|it| it.has(URI_LIST) || it.picture().is_some());
         for item in items {
             let Some(command) = *item else {
                 menu_gap(ui);
@@ -158,7 +160,7 @@ impl Browser {
             if command == Command::HiddenFiles && self.view.hidden_files {
                 symbol = "check";
             }
-            let enabled = command != Command::Paste || clip.is_some();
+            let enabled = command != Command::Paste || can_paste;
             ui.add_enabled_ui(enabled, |ui| {
                 if menu_line(ui, Some(symbol), name, keys) {
                     self.asked.push(command);

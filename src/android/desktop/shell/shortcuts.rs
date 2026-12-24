@@ -26,6 +26,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Super+E", "Files"),
     ("Super+T", "Terminal"),
     ("Super+I", "Settings"),
+    ("Super+V", "Clipboard"),
 ];
 
 #[derive(Default)]
@@ -111,6 +112,7 @@ impl Shell {
                 .actions
                 .push(Action::Open(OurApp::Terminal(None))),
             (Key::I, _) => self.shared.actions.push(Action::Open(OurApp::Settings)),
+            (Key::V, _) => self.toggle_clipboard(server, true),
             (Key::ArrowDown, Some((id, Placement::Floating, _))) => server.minimize(id),
             (Key::ArrowDown, Some((id, now, _))) => server.unplace(id, now),
             (_, Some((id, _, true))) => {

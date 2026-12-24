@@ -22,6 +22,8 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
+import android.os.PersistableBundle;
+import android.os.Process;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
@@ -29,15 +31,12 @@ import android.view.DragAndDropPermissions;
 import android.view.DragEvent;
 import android.view.View;
 import android.webkit.MimeTypeMap;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -48,12 +47,94 @@ import java.util.Set;
  * other apps get the files themselves from here.
  */
 public final class ClipboardProvider extends ContentProvider {
-    static void copyText(Activity activity, String text) {
-        clipboard(activity).setPrimaryClip(ClipData.newPlainText(null, text));
+    /** Marks what we copied ourselves since we were started. */
+    private static final String OURS = "io.github.localdesktop.copied";
+    /** `ClipDescription.EXTRA_IS_SENSITIVE`, which older versions ignore. */
+    private static final String SECRET = "android.content.extra.IS_SENSITIVE";
+    /** When what we saw last was copied. */
+    private static long seen;
+    private static ClipboardManager.OnPrimaryClipChangedListener listener;
+
+    /** Files or else text, see `uris`. Without either, what we copied before goes away. */
+    static void copy(Activity activity, String files, String text, String html, boolean secret) {
+        ClipboardManager clipboard = clipboard(activity);
+        if (files.isEmpty() && text.isEmpty()) {
+            // Without the focus we can't tell whose it is.
+            ClipDescription now = clipboard.getPrimaryClipDescription();
+            if (now != null && !isOurs(now)) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                clipboard.clearPrimaryClip();
+                return;
+            }
+        }
+        ClipData clip = !files.isEmpty()
+                ? clip(activity, uris(activity, files))
+                : html.isEmpty()
+                        ? ClipData.newPlainText(null, text)
+                        : ClipData.newHtmlText(null, text, html);
+        PersistableBundle extras = new PersistableBundle();
+        extras.putInt(OURS, Process.myPid());
+        extras.putBoolean(SECRET, secret);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
     }
 
-    static void copyPicture(Activity activity, String file) {
-        clipboard(activity).setPrimaryClip(clip(activity, uris(activity, file)));
+    private static boolean isOurs(ClipDescription clip) {
+        PersistableBundle extras = clip.getExtras();
+        return extras != null && extras.getInt(OURS) == Process.myPid();
+    }
+
+    /** Tells what kind of thing was copied in Android. Only `read` shows a message to the user. */
+    static synchronized void look(final Activity activity) {
+        System.loadLibrary("localdesktop");
+        if (listener == null) {
+            // Other apps can also copy something while we are open.
+            listener = new ClipboardManager.OnPrimaryClipChangedListener() {
+                @Override
+                public void onPrimaryClipChanged() {
+                    look(activity);
+                }
+            };
+            clipboard(activity).addPrimaryClipChangedListener(listener);
+        }
+        ClipDescription clip = clipboard(activity).getPrimaryClipDescription();
+        if (clip == null) {
+            // Or it is hidden, because another app has the focus.
+            if (activity.hasWindowFocus()) {
+                nativeOnLook(null, false);
+            }
+            return;
+        }
+        long time = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? clip.getTimestamp()
+                : System.currentTimeMillis();
+        if (isOurs(clip) || time == seen) {
+            return;
+        }
+        seen = time;
+        String[] types = new String[clip.getMimeTypeCount()];
+        for (int i = 0; i < types.length; i++) {
+            types[i] = clip.getMimeType(i);
+        }
+        PersistableBundle extras = clip.getExtras();
+        nativeOnLook(TextUtils.join("\0", types), extras != null && extras.getBoolean(SECRET));
+    }
+
+    /** Text, HTML, and what `open` returns for files. */
+    static Object[] read(Activity activity) {
+        ClipData clip = clipboard(activity).getPrimaryClip();
+        List<CharSequence> texts = new ArrayList<>();
+        List<Uri> uris = sort(activity, clip, texts);
+        String html = "";
+        for (int i = 0; clip != null && i < clip.getItemCount() && html.isEmpty(); i++) {
+            String item = clip.getItemAt(i).getHtmlText();
+            html = item == null ? "" : item;
+        }
+        int[] files = new int[uris.size()];
+        return new Object[]{
+                TextUtils.join("\n", texts), html, open(activity, uris, "r", files), files};
     }
 
     /** `files` are paths with null characters in between. Only who gets a link can read a file. */
@@ -225,20 +306,34 @@ public final class ClipboardProvider extends ContentProvider {
         });
     }
 
-    private static void drop(final Activity activity, DragEvent event) {
-        ClipData clip = event.getClipData();
-        List<CharSequence> texts = new ArrayList<>();
-        final List<Uri> uris = new ArrayList<>();
+    /** Returns the files in there. Everything else goes to `texts`. */
+    private static List<Uri> sort(Activity activity, ClipData clip, List<CharSequence> texts) {
+        List<Uri> uris = new ArrayList<>();
         for (int i = 0; clip != null && i < clip.getItemCount(); i++) {
             Uri uri = clip.getItemAt(i).getUri();
-            if (uri == null) {
+            if (uri == null || !"content".equals(uri.getScheme())) {
                 texts.add(clip.getItemAt(i).coerceToText(activity));
-            } else if (isForeign(activity, uri)) {
-                // A link to a file only we can read may come from an app that wants it.
+            } else if (isForeign(activity, uri) || String.valueOf(uri.getPath())
+                    .startsWith(activity.getFilesDir() + "/clipboard.")) {
+                // A link to a file only we can read may come from an app that wants it. Not that of
+                // a picture we copied, which is all that is left of it after a restart.
                 uris.add(uri);
+            } else {
+                texts.add(clip.getItemAt(i).coerceToText(activity));
             }
         }
-        final long received = nativeOnDrop(uris.isEmpty() ? TextUtils.join("\n", texts) : null);
+        return uris;
+    }
+
+    static boolean isForeign(Context context, Uri uri) {
+        return "content".equals(uri.getScheme())
+                && !String.valueOf(uri.getAuthority()).contains(context.getPackageName() + ".");
+    }
+
+    private static void drop(final Activity activity, DragEvent event) {
+        List<CharSequence> texts = new ArrayList<>();
+        List<Uri> uris = sort(activity, event.getClipData(), texts);
+        long received = nativeOnDrop(uris.isEmpty() ? TextUtils.join("\n", texts) : null);
         final DragAndDropPermissions permissions = activity.requestDragAndDropPermissions(event);
         open(activity, uris, "r", received, new Runnable() {
             @Override
@@ -250,36 +345,38 @@ public final class ClipboardProvider extends ContentProvider {
         });
     }
 
-    static boolean isForeign(Context context, Uri uri) {
-        return "content".equals(uri.getScheme())
-                && !String.valueOf(uri.getAuthority()).contains(context.getPackageName() + ".");
-    }
-
     /** Opens files of other apps for Linux, which finds them at {@code received}. */
     static void open(final Context context, final List<Uri> uris, final String mode,
             final long received, final Runnable then) {
-        // The app that has the files may take its time.
         new Thread() {
             @Override
             public void run() {
-                ContentResolver resolver = context.getContentResolver();
-                List<String> names = new ArrayList<>();
                 int[] files = new int[uris.size()];
-                for (Uri uri : uris) {
-                    try {
-                        String name = name(resolver, uri);
-                        ParcelFileDescriptor file = resolver.openFileDescriptor(uri, mode);
-                        files[names.size()] = (mode.equals("w") ? pour(file) : file).detachFd();
-                        names.add(name);
-                    } catch (IOException | RuntimeException e) {
-                        Log.w("ClipboardProvider", "Failed to open a file", e);
-                    }
-                }
-                files = Arrays.copyOf(files, names.size());
-                nativeOnOpened(received, TextUtils.join("\0", names), files);
+                nativeOnOpened(received, open(context, uris, mode, files), files);
                 then.run();
             }
         }.start();
+    }
+
+    /**
+     * Fills `files` with descriptors, or -1 for those that can't be opened. Returns their names
+     * with null characters in between. The app that has them may take its time.
+     */
+    private static String open(Context context, List<Uri> uris, String mode, int[] files) {
+        ContentResolver resolver = context.getContentResolver();
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) {
+            files[i] = -1;
+            names[i] = "";
+            try {
+                names[i] = name(resolver, uris.get(i));
+                ParcelFileDescriptor file = resolver.openFileDescriptor(uris.get(i), mode);
+                files[i] = (mode.equals("w") ? pour(file) : file).detachFd();
+            } catch (IOException | RuntimeException e) {
+                Log.w("ClipboardProvider", "Failed to open a file", e);
+            }
+        }
+        return TextUtils.join("\0", names);
     }
 
     /**
@@ -315,44 +412,11 @@ public final class ClipboardProvider extends ContentProvider {
         return String.valueOf(uri.getLastPathSegment());
     }
 
-    /** Hands over what is on the clipboard, unless it is a picture with more bytes than that. */
-    static void paste(Activity activity, int limit) {
-        System.loadLibrary("localdesktop");
-        ClipData clip = clipboard(activity).getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) {
-            return;
-        }
-        ClipData.Item item = clip.getItemAt(0);
-        Uri uri = item.getUri();
-        ContentResolver resolver = activity.getContentResolver();
-        String mimeType = uri == null ? null : resolver.getType(uri);
-        if (mimeType == null || !mimeType.startsWith("image/")) {
-            // HTML, links and such as text, the way Android pastes them in a text field.
-            byte[] text = item.coerceToText(activity).toString().getBytes(StandardCharsets.UTF_8);
-            nativeOnPaste(null, text);
-            return;
-        }
-        ByteArrayOutputStream picture = new ByteArrayOutputStream();
-        try (InputStream input = resolver.openInputStream(uri)) {
-            byte[] part = new byte[64 * 1024];
-            for (int length; (length = input.read(part)) >= 0; ) {
-                picture.write(part, 0, length);
-                if (picture.size() > limit) {
-                    return;
-                }
-            }
-        } catch (IOException | SecurityException e) {
-            Log.w("ClipboardProvider", "Failed to read a picture", e);
-            return;
-        }
-        nativeOnPaste(mimeType, picture.toByteArray());
-    }
-
     private static ClipboardManager clipboard(Activity activity) {
         return (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
     }
 
-    private static native void nativeOnPaste(String mimeType, byte[] content);
+    private static native void nativeOnLook(String types, boolean secret);
 
     private static native void nativeOnDrag(int action, float x, float y, boolean flag);
 

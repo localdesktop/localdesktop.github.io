@@ -16,7 +16,8 @@ use wayland_server::{
 };
 
 use super::{
-    data::{paths, Selection, Source, TEXT, URI_LIST},
+    content::{Content, URI_LIST},
+    data::{paths, Selection, Source},
     seat::of,
     Server,
 };
@@ -101,7 +102,7 @@ impl Drag {
 
     fn source(&self) -> Option<&WlDataSource> {
         match &self.what {
-            Some(Selection::Client(Source::Copied(source), _)) => Some(source),
+            Some(Selection::Client(Source::Copied(source))) => Some(source),
             _ => None,
         }
     }
@@ -162,13 +163,15 @@ impl Server {
             return;
         }
         self.end_drag(false);
-        let text = TEXT.iter().filter(|_| may_be_text);
-        let types = [URI_LIST].iter().chain(text).map(|it| it.to_string());
-        let what = Selection::Ours(types.collect(), b"file:///"[..].into());
+        let what = Content {
+            files: vec!["/".into()],
+            text: if may_be_text { "file:///" } else { "" }.into(),
+            ..Content::default()
+        };
         self.hover(None);
         self.data.drag = Some(Drag {
             files: Some(Arc::default()),
-            ..Drag::new(Some(what), Hand::Android)
+            ..Drag::new(Some(what.into()), Hand::Android)
         });
     }
 
@@ -250,7 +253,7 @@ impl Server {
             let (known, ctx, source) = (files.clone(), ctx.clone(), what.clone());
             // Thousands of files fit in there.
             what.read(URI_LIST.into(), 32 * MAX_TEXT, move |list| {
-                let _ = known.set(match source.picture(&list) {
+                let _ = known.set(match source.picture_at(&list) {
                     Some(picture) => Files::Received(Arc::new(vec![picture].into())),
                     None => Files::Here(paths(&list)),
                 });
@@ -431,7 +434,7 @@ impl Server {
         .find(|it| !it.is_empty() && possible.contains(*it))
         .unwrap_or(DndAction::empty());
         offer.action(action);
-        if let Selection::Client(Source::Copied(source), _) = selection {
+        if let Selection::Client(Source::Copied(source)) = selection {
             if source.version() >= 3 {
                 source.action(action);
             }

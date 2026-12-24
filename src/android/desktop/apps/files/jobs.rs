@@ -161,6 +161,23 @@ impl Job {
         let _ = self.answers.send((Answer::Skip, true));
     }
 
+    /// Wait for what it makes, but not if there is no progress for this long.
+    pub fn finish(self, patience: Duration) -> Vec<PathBuf> {
+        let mut last = 0;
+        loop {
+            match self.news.recv_timeout(patience) {
+                Ok(News::Done(made, _)) => return made,
+                Ok(News::Conflict(..) | News::Change(_)) => continue,
+                Err(_) => {}
+            }
+            let done = self.progress.done.load(Relaxed);
+            if std::mem::replace(&mut last, done) == done {
+                self.cancel();
+                return Vec::new();
+            }
+        }
+    }
+
     /// From 0 to 1.
     pub fn progress(&self) -> Option<f32> {
         let total = self.progress.total.load(Relaxed);

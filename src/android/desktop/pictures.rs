@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     fs,
+    io::{BufRead, Seek},
     path::{Path, PathBuf},
     sync::{
         mpsc::{channel, Sender},
@@ -332,6 +333,11 @@ pub fn draw(path: &Path, pixels: u32) -> Option<ColorImage> {
     if reader.format().is_none() {
         return icons::rasterize(&fs::read(path).ok()?, pixels);
     }
+    decode(reader, pixels)
+}
+
+/// The same for one that needn't be in a file.
+pub fn decode(reader: ImageReader<impl BufRead + Seek>, pixels: u32) -> Option<ColorImage> {
     let mut decoder = reader.into_decoder().ok()?;
     let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
