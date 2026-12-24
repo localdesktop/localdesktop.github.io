@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{pipe, PipeReader, PipeWriter, Write},
     os::fd::OwnedFd,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Instant,
@@ -26,7 +27,10 @@ use rustix::{
 };
 
 use super::colors;
-use crate::android::desktop::session::{self, quote};
+use crate::{
+    android::desktop::session::{self, quote},
+    core::config::arch_fs_root,
+};
 
 /// They are only worth a name when they run a script.
 const SHELLS: [&str; 6] = ["bash", "dash", "fish", "nu", "sh", "zsh"];
@@ -108,7 +112,7 @@ impl Pty {
     pub fn start(
         ctx: &Context,
         command: Option<&str>,
-        folder: Option<String>,
+        folder: Option<PathBuf>,
         size: TermSize,
     ) -> std::io::Result<Self> {
         let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
@@ -149,7 +153,7 @@ impl Pty {
             setsid -cw env --default-signal sh -c {}
             printf '\\030\\033]2;{}%d\\a' {code}
             }} <>{device} >&0 2>&1",
-            folder.map_or(String::new(), |it| format!("cd {it} 2>/dev/null")),
+            folder.map_or(String::new(), |it| format!("cd {} 2>/dev/null", quote(it))),
             quote(command),
             ending(&device),
         ));
@@ -219,10 +223,11 @@ impl Pty {
         Some(other.map_or(name, |(_, name)| name).clone())
     }
 
-    /// The folder it is in, as a word of a shell command.
-    pub fn folder(&self) -> Option<String> {
+    pub fn folder(&self) -> Option<PathBuf> {
         let (id, _) = self.processes().into_iter().next()?;
-        Some(format!("\"$(readlink /proc/{id}/cwd)\""))
+        let folder = fs::read_link(format!("/proc/{id}/cwd")).ok()?;
+        let inner = folder.strip_prefix(arch_fs_root());
+        Some(inner.map_or(folder.clone(), |it| Path::new("/").join(it)))
     }
 }
 

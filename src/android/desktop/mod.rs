@@ -10,6 +10,7 @@ mod gestures;
 pub mod gpu;
 mod history;
 mod keys;
+mod language;
 mod menus;
 mod pictures;
 mod places;
@@ -354,7 +355,7 @@ impl Desktop {
     /// The phone's window is about to go away.
     pub fn suspend(&mut self) {
         self.release_input();
-        self.server.keep_places();
+        self.shell.keep_open(&mut self.server, true);
         if !self.trackpad {
             self.renderer.show_on(&[]);
         }

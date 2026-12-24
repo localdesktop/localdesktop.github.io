@@ -1,6 +1,6 @@
 //! Opens, places, moves and closes windows, those of Linux apps and our own alike.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use egui::{emath::TSTransform, pos2, vec2, Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use wayland_server::Resource;
 
 use super::{
     apps::App,
-    places::Place,
+    places::{Place, SETTLED},
     server::{Screen, Server, Toplevel},
 };
 
@@ -737,11 +737,13 @@ impl Server {
             }
         }
         self.raise(id);
+        self.keeps_at = Some(Instant::now() + SETTLED);
     }
 
     /// The client took its content away.
     pub fn unmap(&mut self, id: WindowId) {
         self.keep_place(id);
+        self.keeps_at = Some(Instant::now() + SETTLED);
         if let Some(window) = self.window(id) {
             window.mapped = false;
         }
@@ -750,6 +752,7 @@ impl Server {
 
     pub fn remove(&mut self, id: WindowId) {
         self.keep_place(id);
+        self.keeps_at = Some(Instant::now() + SETTLED);
         if let Some(index) = self.windows.iter().position(|it| it.id == id) {
             let window = self.windows.remove(index);
             if window.is_shown(self) {

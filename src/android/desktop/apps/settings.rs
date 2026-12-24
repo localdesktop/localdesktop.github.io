@@ -494,7 +494,7 @@ impl SettingsPage {
         scrolled
     }
 
-    fn account(&mut self, ui: &mut Ui, shared: &Shared) {
+    fn account(&mut self, ui: &mut Ui, shared: &mut Shared) {
         let Some(account) = account::current() else {
             return;
         };
@@ -507,7 +507,7 @@ impl SettingsPage {
         if *name == chosen && chosen != account.name {
             let state = Some(Ok("Changes after a restart"));
             if submit(ui, "Restart desktop", true, state) {
-                system::restart(&shared.android_app);
+                shared.actions.push(Action::Restart);
             }
         } else {
             let problem = account::check_name(name).err();
@@ -604,6 +604,12 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
                 settings.mac_buttons = chosen == 1;
             }
         });
+        let words = &shared.entries.language.words;
+        if settings.english_apps || !words.starts_with("en_") {
+            widgets::row(ui, "Linux apps in English", |ui| {
+                widgets::switch(ui, &mut settings.english_apps);
+            });
+        }
         if let [screen] = &shared.screens[..] {
             size(ui, settings, screen);
         }

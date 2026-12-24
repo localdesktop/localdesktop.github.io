@@ -10,7 +10,11 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.hardware.usb.UsbManager;
+import android.icu.util.ULocale;
 import android.media.MediaRouter2;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -26,8 +30,10 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 
 import java.io.File;
+import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** What Linux can use of Android once the user agrees: see {@code Bridge} in {@code bridges.rs}. */
 final class Bridges {
@@ -37,6 +43,7 @@ final class Bridges {
             + " " + Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
 
     private static boolean watches;
+    private static boolean watchesNetwork;
     /** When Linux needed something that Android asked the user about. */
     private static long needed;
 
@@ -193,9 +200,54 @@ final class Bridges {
         }
     }
 
+    /**
+     * What Linux may call Android's language: with its script and region, without the script, a
+     * language of that region, and that language where most people speak it.
+     */
+    static String languages(Activity activity) {
+        Locale first = activity.getResources().getConfiguration().getLocales().get(0);
+        ULocale own = ULocale.forLocale(first);
+        String region = "_" + own.getCountry();
+        // Empty if it is the usual one there.
+        String script = ULocale.minimizeSubtags(own).getDisplayScript(ULocale.ENGLISH);
+        ULocale.Builder there = new ULocale.Builder().setRegion(own.getCountry());
+        ULocale.Builder home = new ULocale.Builder().setLocale(own).setRegion("");
+        return own.getLanguage() + region + "@" + script.toLowerCase(Locale.ROOT)
+                + "," + own.getLanguage() + region
+                + "," + ULocale.addLikelySubtags(there.build()).getLanguage() + region
+                + "," + own.getLanguage() + "_" + ULocale.addLikelySubtags(home.build()).getCountry();
+    }
+
+    /** Tells Linux which name servers this network has, and each other one that follows. */
+    static synchronized void watchNetwork(Activity activity) {
+        if (watchesNetwork) {
+            return;
+        }
+        watchesNetwork = true;
+        System.loadLibrary("localdesktop");
+        ConnectivityManager networks = activity.getSystemService(ConnectivityManager.class);
+        networks.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onLinkPropertiesChanged(Network network, LinkProperties link) {
+                StringBuilder lines = new StringBuilder();
+                for (InetAddress server : link.getDnsServers()) {
+                    lines.append("nameserver ").append(server.getHostAddress()).append('\n');
+                }
+                // A VPN without its own uses those of the network below it.
+                if (lines.length() == 0) {
+                    return;
+                }
+                if (link.getDomains() != null) {
+                    lines.append("search ").append(link.getDomains().replace(',', ' ')).append('\n');
+                }
+                nativeOnNetwork(lines.toString());
+            }
+        });
+    }
+
     /** Tells when something changes that nobody clicked on. */
     static void watch(Activity activity) {
-        System.loadLibrary("localdesktop");
+        watchNetwork(activity);
         nativeOnChanged();
         LinuxFiles.changed(activity);
         if (watches) {
@@ -234,4 +286,6 @@ final class Bridges {
     }
 
     private static native void nativeOnChanged();
+
+    private static native void nativeOnNetwork(String servers);
 }

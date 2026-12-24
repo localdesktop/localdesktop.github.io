@@ -15,7 +15,10 @@ use crate::{
             event_loop::{send_event, AppUserEvent},
         },
         desktop::{gpu::has_gpu, settings::Settings, shell::theme::text_on, Desktop},
-        utils::{application_context::get_application_context, ndk::SystemFont},
+        utils::{
+            application_context::get_application_context,
+            ndk::{call_java, SystemFont},
+        },
     },
     core::config::{self, arch_fs_root, ARCH_FS_ARCHIVE},
 };
@@ -347,6 +350,8 @@ pub fn replace_known_key() {
 }
 
 fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
+    // For the name servers.
+    call_java(&r.android_app(), "Bridges", "watchNetwork", |_| Ok(vec![]));
     replace_known_key();
     let cache = Path::new(arch_fs_root()).join("var/cache/pacman/pkg");
     let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
@@ -619,6 +624,7 @@ fn setup_session(account: &Account) {
 if [ \"$USER\" = {name} ]; then
     export XDG_RUNTIME_DIR=/run/user/{uid}
     export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
+    export SSH_AUTH_SOCK=/run/user/{uid}/ssh-agent
     export {}
     export PULSE_SERVER=unix:/tmp/pulse/native
     # Android has no user namespaces for their sandboxes.
@@ -631,6 +637,9 @@ if [ \"$USER\" = {name} ]; then
     export GTK_MODULES=appmenu-gtk-module
     # It tells its menus only by the numbers of X11 windows.
     export ELECTRON_FORCE_WINDOW_MENU_BAR=1
+    # An input method such as for Chinese, once it is installed.
+    [ -x /usr/bin/fcitx5 ] &&
+        export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
 fi
 ",
             desktops::chosen().environment
@@ -663,6 +672,12 @@ fn setup_app_services() {
     write_file(
         "usr/share/xdg-desktop-portal/localdesktop-portals.conf",
         "[preferred]\ndefault=gtk\n",
+        0o644,
+    );
+    // A key is only locked once: see `BUS`.
+    write_file(
+        "etc/ssh/ssh_config.d/localdesktop.conf",
+        "AddKeysToAgent yes\n",
         0o644,
     );
     // KDE's apps would start one, and ask for another password.

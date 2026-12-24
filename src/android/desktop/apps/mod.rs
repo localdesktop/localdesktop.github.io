@@ -4,14 +4,22 @@ pub mod files;
 mod settings;
 mod terminal;
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use egui::{vec2, Color32, Context, Ui, Vec2};
 
 use super::{
     menus::Menu,
+    session::quote,
     shell::{layout::Chrome, Shared},
 };
+
+/// An interactive shell ends with the code of what ran last in it, which would keep the window.
+pub const SHELL: &str = "\"$SHELL\"; true";
 
 pub trait App {
     /// Draw all of the window's content, and react to the user.
@@ -27,6 +35,11 @@ pub trait App {
     /// Its menus at the top of the screen.
     fn menus(&self, _shared: &Shared) -> Vec<Menu> {
         Vec::new()
+    }
+
+    /// The one it shows, to show it again after a restart.
+    fn folder(&self) -> Option<PathBuf> {
+        None
     }
 
     /// Its window can close.
@@ -55,6 +68,11 @@ pub enum OurApp {
 }
 
 impl OurApp {
+    pub fn terminal_in(folder: &Path) -> Self {
+        let command = format!("cd {}; {SHELL}", quote(folder));
+        Self::Terminal(Some(command))
+    }
+
     /// The name of its icon and its `.desktop` file.
     pub fn id(&self) -> &'static str {
         match self {

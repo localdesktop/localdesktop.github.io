@@ -38,7 +38,7 @@ pub use self::{
     dialogs::{confirm, QUESTION},
     jobs::{name, Job, News},
 };
-use super::{App, OurApp};
+use super::{App, OurApp, SHELL};
 use crate::android::{
     bridges::{self, Bridge},
     desktop::{
@@ -51,7 +51,6 @@ use crate::android::{
             widgets::{TabWish, TABS},
             Action, Shared,
         },
-        system,
     },
     printing::print,
     proot::account::hard_link,
@@ -60,8 +59,6 @@ use crate::android::{
 
 /// How long a message stays, in seconds.
 const NOTICE: f64 = 8.0;
-/// An interactive shell ends with the code of what ran last in it, which would keep the window.
-const SHELL: &str = "\"$SHELL\"; true";
 
 /// How the user wants to see folders.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -305,10 +302,10 @@ impl Browser {
         }
     }
 
-    fn open_gate(&self, shared: &Shared) {
+    fn open_gate(&self, shared: &mut Shared) {
         match self.tab().gate {
             Some(Gate::Connect) => bridges::connect(&shared.android_app, Bridge::Files, None),
-            Some(Gate::Restart) => system::restart(&shared.android_app),
+            Some(Gate::Restart) => shared.actions.push(Action::Restart),
             None => {}
         }
     }
@@ -551,10 +548,8 @@ impl Browser {
                     [folder] if folder.is_folder => &folder.path,
                     _ => &tab.place,
                 };
-                let command = format!("cd {}; {SHELL}", quote(folder));
-                shared
-                    .actions
-                    .push(Action::Open(OurApp::Terminal(Some(command))));
+                let terminal = OurApp::terminal_in(folder);
+                shared.actions.push(Action::Open(terminal));
             }
             Command::Print => {
                 for file in &files {
@@ -884,6 +879,10 @@ impl App for Browser {
 
     fn title(&self) -> String {
         self.name_of(&self.tab().place)
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        Some(self.tab().place.clone())
     }
 
     fn menus(&self, shared: &Shared) -> Vec<Menu> {

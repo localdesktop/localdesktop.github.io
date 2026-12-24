@@ -17,7 +17,6 @@ use crate::android::desktop::{
     dbus::{menus::Source, Bus},
     menus::{self, Command, Item, Menu},
     server::{Screen, Server},
-    system,
     windows::{Content, Window},
 };
 
@@ -131,10 +130,10 @@ impl Shell {
             }
             widgets::menu_gap(ui);
             if widgets::menu_item(ui, "Restart desktop") {
-                system::restart(&self.shared.android_app);
+                self.shared.actions.push(Action::Restart);
             }
             if widgets::menu_item(ui, "Quit") {
-                system::quit(&self.shared.android_app);
+                self.shared.actions.push(Action::Quit);
             }
         });
         if overview {

@@ -34,7 +34,7 @@ pub use surface::{Area, Buffer, Picture, Surface};
 pub use text_input::{input_type, Field, TextInputs};
 pub use toplevel::Toplevel;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use egui::{TextureId, Vec2};
 use menus::{GtkShell1, OrgKdeKwinAppmenuManager};
@@ -120,6 +120,8 @@ pub struct Server {
     pub new_callbacks: bool,
     /// Windows were opened, moved, renamed and so on.
     pub stale_layout: bool,
+    /// When to call `Shell::keep_open`.
+    pub keeps_at: Option<Instant>,
     /// Textures of surfaces that are gone.
     pub dropped_pictures: Vec<TextureId>,
 }
@@ -178,6 +180,7 @@ impl Server {
             is_guest,
             new_callbacks: false,
             stale_layout: true,
+            keeps_at: None,
             dropped_pictures: Vec::new(),
         }
     }

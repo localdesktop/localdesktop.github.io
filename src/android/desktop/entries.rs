@@ -13,6 +13,7 @@ use egui::Context;
 use super::{
     android_apps,
     apps::OurApp,
+    language::Language,
     pictures::{self, host_path},
     session::quote,
     shell::Action,
@@ -88,7 +89,10 @@ impl Entry {
             (Some(command), _) => self.run(command, file),
             (None, "files") => Action::Open(OurApp::Files(file.map(Into::into))),
             (None, "settings") => Action::Open(OurApp::Settings),
-            (None, _) => Action::Open(OurApp::Terminal(None)),
+            (None, _) => Action::Open(match file {
+                Some(folder) => OurApp::terminal_in(folder),
+                None => OurApp::Terminal(None),
+            }),
         }
     }
 
@@ -178,22 +182,24 @@ pub struct Entries {
     all: Vec<Arc<Entry>>,
     helpers: Vec<Arc<Entry>>,
     pub android: Vec<Arc<Entry>>,
+    pub language: Language,
     /// Where they are from, and when that changed last.
     sources: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
 impl Entries {
-    pub fn load() -> Self {
+    pub fn load(language: Language) -> Self {
         let home = account::current().map(|it| it.home).unwrap_or_default();
         let mut sources = Vec::new();
         // Files in later folders replace those with the same name in earlier ones.
         let mut entries = BTreeMap::new();
+        let keys = language.keys();
         for folder in [
             "/usr/share/applications".to_string(),
             "/usr/local/share/applications".to_string(),
             format!("{home}/.local/share/applications"),
         ] {
-            read_folder(host_path(&folder), "", &mut sources, &mut entries);
+            read_folder(host_path(&folder), "", &keys, &mut sources, &mut entries);
         }
         for ours in [
             Entry::ours("terminal", "Terminal", "Shell;Console;Command line", ""),
@@ -209,6 +215,7 @@ impl Entries {
             all,
             helpers,
             android: android_apps::all(),
+            language,
             sources,
         }
     }
@@ -220,7 +227,7 @@ impl Entries {
             .iter()
             .any(|(path, time)| modified(path) != *time)
         {
-            *self = Self::load();
+            *self = Self::load(self.language.clone());
             pictures::retry(ctx);
         }
     }
@@ -265,6 +272,20 @@ impl Entries {
     }
 }
 
+/// What starts along with the desktop.
+pub fn autostart() -> Vec<Entry> {
+    let home = account::current().map(|it| it.home).unwrap_or_default();
+    let mut entries = BTreeMap::new();
+    let (keys, sources) = ([String::new()], &mut Vec::new());
+    let folder = host_path("/etc/xdg/autostart");
+    read_folder(folder, "", &keys, sources, &mut entries);
+    // The others are services of other desktops.
+    entries.retain(|id, _| id.contains("Fcitx"));
+    let folder = host_path(&format!("{home}/.config/autostart"));
+    read_folder(folder, "", &keys, sources, &mut entries);
+    entries.into_values().flatten().collect()
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
@@ -273,6 +294,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 fn read_folder(
     path: PathBuf,
     prefix: &str,
+    keys: &[String],
     sources: &mut Vec<(PathBuf, Option<SystemTime>)>,
     entries: &mut BTreeMap<String, Option<Entry>>,
 ) {
@@ -285,7 +307,7 @@ fn read_folder(
             let id = format!("{prefix}{id}");
             let text = host_path(&file.path().to_string_lossy());
             let entry = fs::read(text).ok().and_then(|text| {
-                let entry = read_entry(&String::from_utf8_lossy(&text))?;
+                let entry = read_entry(&String::from_utf8_lossy(&text), keys)?;
                 Some(Entry {
                     id: id.clone(),
                     ..entry
@@ -294,14 +316,15 @@ fn read_folder(
             entries.insert(id, entry);
             sources.push((file.path(), modified(&file.path())));
         } else if file.path().is_dir() {
-            read_folder(file.path(), &format!("{prefix}{name}-"), sources, entries);
+            let prefix = format!("{prefix}{name}-");
+            read_folder(file.path(), &prefix, keys, sources, entries);
         }
     }
     sources.push((path.clone(), modified(&path)));
 }
 
-/// `None` if it isn't an app to show.
-fn read_entry(text: &str) -> Option<Entry> {
+/// `None` if it isn't an app to show. `keys`: see `Language::keys`.
+fn read_entry(text: &str, keys: &[String]) -> Option<Entry> {
     let mut groups: Vec<(&str, HashMap<&str, &str>)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -321,20 +344,31 @@ fn read_entry(text: &str) -> Option<Entry> {
 
     let shown = text("Type") == "Application"
         && !is("Hidden")
+        && text("X-GNOME-Autostart-enabled") != "false"
         && (here("OnlyShowIn") || !main.contains_key("OnlyShowIn"))
         && !here("NotShowIn")
         // Pages of Xfce's settings.
         && !text("Categories").contains("X-XFCE-SettingsDialog")
         && main.get("TryExec").is_none_or(|it| find_program(it).is_some());
-    let mut keywords = list(text("Keywords"));
-    keywords.extend(list(text("GenericName")));
+    // In English too.
+    let mut keywords = Vec::new();
+    for key in ["Keywords", "GenericName", "Name"] {
+        keywords.extend(list(text(key)));
+        keywords.extend(list(translated(main, key, keys).unwrap_or_default()));
+    }
     let actions = list(text("Actions")).into_iter().filter_map(|id| {
         let action = group(&format!("Desktop Action {id}"))?;
-        Some((unescape(action.get("Name")?), unescape(action.get("Exec")?)))
+        let name = *action.get("Name")?;
+        // This one is known by its name.
+        let name = match is_new_window(name) {
+            true => name,
+            false => translated(action, "Name", keys)?,
+        };
+        Some((unescape(name), unescape(action.get("Exec")?)))
     });
     shown.then_some(())?;
     Some(Entry {
-        name: unescape(main.get("Name")?),
+        name: unescape(translated(main, "Name", keys)?),
         icon: unescape(text("Icon")),
         keywords,
         mime_types: list(text("MimeType")),
@@ -347,6 +381,11 @@ fn read_entry(text: &str) -> Option<Entry> {
         is_helper: is("NoDisplay"),
         ..Default::default()
     })
+}
+
+fn translated<'a>(group: &HashMap<&str, &'a str>, key: &str, keys: &[String]) -> Option<&'a str> {
+    let mut keys = keys.iter().map(|it| format!("{key}{it}"));
+    keys.find_map(|it| group.get(&*it).copied())
 }
 
 fn list(value: &str) -> Vec<String> {

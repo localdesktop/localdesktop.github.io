@@ -11,13 +11,16 @@ use std::{
 };
 
 use android_activity::AndroidApp;
-use jni::{objects::JClass, JNIEnv};
+use jni::{
+    objects::{JClass, JString},
+    JNIEnv,
+};
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
     desktop::shell::Action,
     external_display,
-    proot::account,
+    proot::{account, setup::write_file},
     utils::ndk::{ask_java, call_java},
 };
 use crate::core::config::arch_fs_root;
@@ -411,4 +414,21 @@ fn mount(volumes: &[&str], may_read: bool) -> Vec<Volume> {
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_Bridges_nativeOnChanged(_: JNIEnv, _: JClass) {
     send_event(AppUserEvent::AndroidChanged);
+}
+
+/// Look up names where Android does, such as in a VPN: `servers` is for `resolv.conf`.
+#[no_mangle]
+pub extern "system" fn Java_io_github_localdesktop_Bridges_nativeOnNetwork(
+    mut env: JNIEnv,
+    _: JClass,
+    servers: JString,
+) {
+    const PATH: &str = "etc/resolv.conf";
+    const OURS: &str = "# Written by Local Desktop\n";
+    let old = fs::read_to_string(Path::new(arch_fs_root()).join(PATH)).unwrap_or(OURS.into());
+    // The second one is that of Arch Linux ARM, and any other the user's.
+    let is_ours = old.starts_with(OURS) || old == "nameserver 1.1.1.1\n";
+    if let (true, Ok(servers)) = (is_ours, env.get_string(&servers)) {
+        write_file(PATH, format!("{OURS}{}", String::from(servers)), 0o644);
+    }
 }

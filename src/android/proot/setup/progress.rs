@@ -231,6 +231,10 @@ impl Reporter {
         f(&mut self.inner.lock().unwrap())
     }
 
+    pub fn android_app(&self) -> AndroidApp {
+        self.with(|inner| inner.android_app.clone())
+    }
+
     pub fn start(&self, step: usize) {
         self.with(|inner| {
             let s = &mut inner.steps[step];

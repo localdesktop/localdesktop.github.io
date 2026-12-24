@@ -9,7 +9,7 @@ mod search;
 mod split;
 mod view;
 
-use std::{os::fd::RawFd, time::Duration};
+use std::{os::fd::RawFd, path::PathBuf, time::Duration};
 
 use egui::{
     pos2, vec2, Align2, Area, Color32, Context, Event, EventFilter, IMEPurpose, Id, Key, Modifiers,
@@ -141,6 +141,12 @@ impl Terminal {
         self.tabs.iter().flat_map(Split::views)
     }
 
+    /// The one that was used last.
+    fn view(&self) -> Option<&View> {
+        let views = self.tabs.get(self.active)?.views().into_iter();
+        views.max_by(|a, b| a.used.total_cmp(&b.used))
+    }
+
     /// Close these terminals. If programs run in them, ask first.
     fn close(&mut self, ids: Vec<RawFd>) {
         let views = self.views().filter(|it| ids.contains(&it.id()));
@@ -261,10 +267,11 @@ impl App for Terminal {
     }
 
     fn title(&self) -> String {
-        let views = self.tabs.get(self.active).map(Split::views);
-        let views = views.into_iter().flatten();
-        let active = views.max_by(|a, b| a.used.total_cmp(&b.used));
-        active.map_or("Terminal".into(), View::title)
+        self.view().map_or("Terminal".into(), View::title)
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        self.view()?.pty.folder()
     }
 
     fn color(&self) -> Option<Color32> {
@@ -462,7 +469,7 @@ impl Terminal {
             widgets::menu_gap(ui);
             if widgets::menu_item(ui, "Open in Files") {
                 let open = view.pty.folder();
-                let open = open.map(|it| Action::Run(format!("xdg-open {it}")));
+                let open = open.map(|it| Action::Open(OurApp::Files(Some(it))));
                 shared.actions.extend(open);
             }
         });

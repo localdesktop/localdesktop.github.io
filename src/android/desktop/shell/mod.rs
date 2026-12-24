@@ -46,8 +46,10 @@ use self::{
 use super::{
     android_apps,
     apps::OurApp,
-    entries::Entries,
+    entries::{self, Entries},
     history::History,
+    language::Language,
+    places::Open,
     render::Renderer,
     server::{Dragged, Icon, Screen, Selection, Server, PHONE},
     session,
@@ -96,6 +98,10 @@ pub enum Action {
     Press(String),
     /// Put this on the clipboard, or empty it.
     Copy(Option<Selection>),
+    /// End everything, and start again with the same windows.
+    Restart,
+    /// End everything. The next start is with an empty desktop.
+    Quit,
 }
 
 /// What the parts of the shell and our apps have in common.
@@ -116,6 +122,9 @@ pub struct Shared {
     /// Those that were pressed: see `Keyboard::shortcut`.
     pub recorded: Option<String>,
 }
+
+/// Of the apps it opens again: Android ends us if we have more than 32 processes.
+const MOST: usize = 8;
 
 pub struct Shell {
     pub ctx: Context,
@@ -175,11 +184,12 @@ impl Shell {
             }
         });
         let notices = Notices::new(&ctx);
+        let language = Language::of(&android_app, settings.english_apps);
         Self {
             ctx,
             shared: Shared {
                 android_app,
-                entries: Entries::load(),
+                entries: Entries::load(language),
                 settings,
                 actions: Vec::new(),
                 drag: None,
@@ -343,6 +353,7 @@ impl Shell {
             settings.save();
             let sizes = |it: &Settings| (it.extra_scale, it.displays.clone());
             self.resizes |= sizes(settings) != sizes(&before);
+            self.speak();
             self.repaint();
         }
     }
@@ -386,8 +397,17 @@ impl Shell {
                 self.shared.actions.push(Action::Close(window.id));
             }
         }
+        if session::has_started() {
+            self.reopen(server);
+        }
         for action in std::mem::take(&mut self.shared.actions) {
             self.act(action, server);
+        }
+        if let Some(at) = server.keeps_at {
+            match at.checked_duration_since(Instant::now()) {
+                Some(rest) => ctx.request_repaint_after(rest),
+                None => self.keep_open(server, false),
+            }
         }
         if let Some(grab) = &server.grab {
             ctx.set_cursor_icon(match grab {
@@ -395,6 +415,62 @@ impl Shell {
                 Grab::Resize { edges, .. } | Grab::Split { edges, .. } => frame::cursor(*edges),
             });
         }
+    }
+
+    /// Use the language of Android, or the one the user chose.
+    pub fn speak(&mut self) {
+        let shared = &mut self.shared;
+        let language = Language::of(&shared.android_app, shared.settings.english_apps);
+        if language != shared.entries.language {
+            session::speak(language.clone());
+            shared.entries = Entries::load(language);
+        }
+    }
+
+    /// The apps with windows.
+    fn open_apps(&self, server: &Server) -> Vec<Open> {
+        let mut open = Vec::new();
+        for window in server.main_windows() {
+            let (app, Some(_)) = self.shared.entries.app_of(window) else {
+                continue;
+            };
+            let (is_ours, folder) = match &window.content {
+                Content::App(app) => (true, app.borrow().folder()),
+                Content::Client(_) => (false, None),
+            };
+            let app = Open { app, folder };
+            // Other apps know their windows themselves.
+            if is_ours || !open.contains(&app) {
+                open.push(app);
+            }
+        }
+        open
+    }
+
+    /// Remember what is open and where, for when Android ends us. `leaves`: it may from now on.
+    pub fn keep_open(&self, server: &mut Server, leaves: bool) {
+        server.keep_places();
+        if !server.is_guest {
+            let open = self.open_apps(server);
+            server.keeps_at = server.places.keep_open(open, leaves);
+        }
+    }
+
+    /// Open what was open when Android ended us, or only Linux.
+    fn reopen(&mut self, server: &mut Server) {
+        let open = self.open_apps(server);
+        let gone = server.places.reopen(&open);
+        let too_many = gone.len().saturating_sub(MOST);
+        let autostart = entries::autostart();
+        let Shared {
+            entries, actions, ..
+        } = &mut self.shared;
+        for Open { app, folder } in &gone[too_many..] {
+            if autostart.iter().all(|it| it.id != *app) {
+                actions.extend(entries.get(app).map(|it| it.start(folder.as_deref())));
+            }
+        }
+        self.keep_open(server, false);
     }
 
     /// Returns whether the bar and the dock now leave more or less room for the windows.
@@ -494,6 +570,14 @@ impl Shell {
             }
             Action::Press(keys) => self.presses.push(keys),
             Action::Copy(what) => server.select(what),
+            Action::Restart => {
+                self.keep_open(server, true);
+                system::restart(&self.shared.android_app);
+            }
+            Action::Quit => {
+                server.places.quits = true;
+                system::quit(&self.shared.android_app);
+            }
         }
         server.stale_layout = true;
     }

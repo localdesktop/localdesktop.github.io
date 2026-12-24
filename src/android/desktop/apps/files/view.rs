@@ -132,7 +132,7 @@ impl Browser {
     }
 
     /// In place of the files, as long as Android doesn't show them.
-    fn closed(&self, ui: &mut Ui, shared: &Shared, gate: Gate) {
+    fn closed(&self, ui: &mut Ui, shared: &mut Shared, gate: Gate) {
         let waits = Bridge::Files.state() == State::Waiting;
         let (text, button) = match gate {
             Gate::Connect if waits => (bridges::waiting(), "Connect"),

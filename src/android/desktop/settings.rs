@@ -56,6 +56,8 @@ pub struct Settings {
     /// The keys the user gave to what is in `SHORTCUTS`.
     pub shortcuts: BTreeMap<String, String>,
     pub own_shortcuts: Vec<OwnShortcut>,
+    /// Linux apps are in English, whatever Android's language is.
+    pub english_apps: bool,
     /// The names of the apps that are always in the dock.
     pub pinned: Vec<String>,
     /// The dock leaves its place to windows.
@@ -98,6 +100,7 @@ impl Default for Settings {
             natural_touchpad: true,
             shortcuts: BTreeMap::new(),
             own_shortcuts: Vec::new(),
+            english_apps: false,
             pinned: ["files", "firefox", "terminal", "settings"]
                 .map(Into::into)
                 .into(),
