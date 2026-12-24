@@ -33,7 +33,7 @@ If a desktop ends in its first minute, Local Desktop's own comes back.
 - **They are made for a mouse.** On a phone, use a mouse, or [touch gestures](/docs/user/using-the-desktop#touch-gestures) for the right button and for scrolling.
 - **The Android keyboard doesn't open by itself.** Tap the round keyboard button at the side of the screen. Drag it away if it covers something.
 - **Each has its own settings** for its look, so changing one doesn't change the others.
-- **KDE Plasma and GNOME draw everything with the CPU**, also on phones where [apps use the GPU](/docs/user/using-the-gpu). Take them for a fast phone or tablet with at least 6 GB of memory.
+- **KDE Plasma and GNOME need a fast phone or tablet** with at least 6 GB of memory, ideally one where [Linux uses the GPU](/docs/user/using-the-gpu).
 - **Log out** starts the desktop again. GNOME can't log out here. Use **Restart Local Desktop** in the settings instead.
 - **Buttons for hardware**, such as Wi-Fi, Bluetooth, screen brightness and power, do nothing. Android looks after these.
 

@@ -204,6 +204,8 @@ tasks.writeConfig("launchers", ["preferred:\/\/filemanager", "applications:org.k
     write $panel/contents/layout.js
 [ -e ~/.config/ksplashrc ] || printf "[KSplash]\nEngine=none\n" > ~/.config/ksplashrc
 [ -e ~/.config/kdeglobals.plasma ] && mv ~/.config/kdeglobals.plasma ~/.config/kdeglobals
+# It would look for GPUs in /sys, which Android hides.
+export KWIN_RENDER_NODES=/dev/dri/renderD128
 WAYLAND_DISPLAY=localdesktop startplasma-wayland"#;
 
 /// It has no way to run in a window but the one for its developers, which shares its screen with a
