@@ -12,15 +12,6 @@ const SHA256: &str = "2.16.840.1.101.3.4.2.1";
 const RSA: &str = "1.2.840.113549.1.1.1";
 const ECDSA_SHA256: &str = "1.2.840.10045.4.3.2";
 
-pub fn is_signature_file(name: &str) -> bool {
-    let Some(file) = name.strip_prefix("META-INF/") else { return false };
-    let upper = file.to_ascii_uppercase();
-    !file.contains('/')
-        && (upper == "MANIFEST.MF"
-            || upper.starts_with("SIG-")
-            || [".SF", ".RSA", ".DSA", ".EC"].iter().any(|ext| upper.ends_with(ext)))
-}
-
 /// `META-INF/MANIFEST.MF`, `<ALIAS>.SF` and `<ALIAS>.RSA` (or `.EC`) signing `entries`, as jarsigner
 /// writes them.
 pub fn sign(entries: &[Entry], key: &SigningKey) -> Result<Vec<Entry>> {

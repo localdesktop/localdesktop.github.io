@@ -9,7 +9,6 @@ export interface ReleaseAsset {
   /** API URL; with Accept: application/octet-stream it redirects to the file. */
   url: string;
   digest?: string | null;
-  content_type?: string;
 }
 
 export interface Release {
@@ -20,7 +19,6 @@ export interface Release {
   draft: boolean;
   prerelease: boolean;
   published_at: string | null;
-  created_at: string;
   html_url: string;
   assets: ReleaseAsset[];
 }
@@ -39,7 +37,6 @@ export interface WorkflowRun {
   html_url: string;
   created_at: string;
   updated_at: string;
-  run_started_at?: string;
   actor?: { login: string } | null;
 }
 
@@ -50,7 +47,6 @@ export interface Artifact {
   expired: boolean;
   digest?: string | null;
   archive_download_url: string;
-  workflow_run?: { id?: number; head_branch?: string | null; head_sha?: string } | null;
 }
 
 export interface PullRequest {

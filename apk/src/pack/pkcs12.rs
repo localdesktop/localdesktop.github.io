@@ -1,52 +1,40 @@
-use aes::{Aes128, Aes192, Aes256};
+use aes::Aes256;
 use anyhow::{anyhow, bail, Context, Result};
 use cbc::cipher::{block_padding::Pkcs7, BlockCipherDecrypt, BlockModeDecrypt, InnerIvInit, KeyInit};
-use des::{TdesEde2, TdesEde3};
+use des::TdesEde3;
 use hmac::digest::{block_api::BlockSizeUser, Digest};
 use hmac::{Mac, SimpleHmac};
 use rc2::Rc2;
 use sha1::Sha1;
-use sha2::{Sha224, Sha256, Sha384, Sha512};
+use sha2::Sha256;
 
 use super::der::{Reader, CTX0, INT, OCTETS, SET};
 use super::keys::{Loaded, WRONG_STORE_PASSWORD};
 
 const DATA: &str = "1.2.840.113549.1.7.1";
 const ENCRYPTED_DATA: &str = "1.2.840.113549.1.7.6";
-const KEY_BAG: &str = "1.2.840.113549.1.12.10.1.1";
 const SHROUDED_KEY_BAG: &str = "1.2.840.113549.1.12.10.1.2";
 const CERT_BAG: &str = "1.2.840.113549.1.12.10.1.3";
-const SAFE_CONTENTS_BAG: &str = "1.2.840.113549.1.12.10.1.6";
 const X509_CERT: &str = "1.2.840.113549.1.9.22.1";
 const FRIENDLY_NAME: &str = "1.2.840.113549.1.9.20";
 const LOCAL_KEY_ID: &str = "1.2.840.113549.1.9.21";
 
+// The algorithms that keytool and openssl use by default, now and in older versions.
 const PBES2: &str = "1.2.840.113549.1.5.13";
 const PBKDF2: &str = "1.2.840.113549.1.5.12";
-const PBE_SHA_RC2_128: &str = "1.2.840.113549.1.12.1.5";
 const PBE_SHA_RC2_40: &str = "1.2.840.113549.1.12.1.6";
 const PBE_SHA_3DES: &str = "1.2.840.113549.1.12.1.3";
-const PBE_SHA_2DES: &str = "1.2.840.113549.1.12.1.4";
-const AES128_CBC: &str = "2.16.840.1.101.3.4.1.2";
-const AES192_CBC: &str = "2.16.840.1.101.3.4.1.22";
 const AES256_CBC: &str = "2.16.840.1.101.3.4.1.42";
-const DES3_CBC: &str = "1.2.840.113549.3.7";
 const HMAC_SHA1: &str = "1.2.840.113549.2.7";
-const HMAC_SHA224: &str = "1.2.840.113549.2.8";
 const HMAC_SHA256: &str = "1.2.840.113549.2.9";
-const HMAC_SHA384: &str = "1.2.840.113549.2.10";
-const HMAC_SHA512: &str = "1.2.840.113549.2.11";
 const SHA1: &str = "1.3.14.3.2.26";
-const SHA224: &str = "2.16.840.1.101.3.4.2.4";
 const SHA256: &str = "2.16.840.1.101.3.4.2.1";
-const SHA384: &str = "2.16.840.1.101.3.4.2.2";
-const SHA512: &str = "2.16.840.1.101.3.4.2.3";
 
 struct KeyBag {
     name: Option<String>,
     id: Option<Vec<u8>>,
+    /// `EncryptedPrivateKeyInfo`.
     der: Vec<u8>,
-    encrypted: bool,
 }
 
 #[derive(Default)]
@@ -98,16 +86,12 @@ pub fn load(data: &[u8], store_pw: &str, alias: Option<&str>, key_pw: Option<&st
         None => bags.keys.first().context("the keystore holds no private key")?,
     };
     let alias = k.name.clone().unwrap_or_else(|| "key".into());
-    let key = if k.encrypted {
-        let mut epki = Reader(&k.der).seq()?;
-        let (alg, data) = (epki.seq()?, epki.take(OCTETS)?);
-        key_pw
-            .into_iter()
-            .chain([store_pw])
-            .find_map(|pw| decrypt(alg, data, pw).ok().filter(|k| Reader(k).seq().is_ok()))
-            .with_context(|| format!("wrong key password for alias `{alias}`"))?
-    } else {
-        k.der.clone()
+    let mut epki = Reader(&k.der).seq()?;
+    let (alg, data) = (epki.seq()?, epki.take(OCTETS)?);
+    let open = |pw| decrypt(alg, data, pw).and_then(|key| Reader(&key).seq().map(|_| key.clone()));
+    let key = match key_pw.map(open) {
+        Some(Ok(key)) => key,
+        _ => open(store_pw).with_context(|| format!("wrong key password for alias `{alias}`"))?,
     };
     let (mut certs, rest): (Vec<_>, Vec<_>) = bags.certs.into_iter().partition(|c| c.0.is_some() && c.0 == k.id);
     certs.extend(rest);
@@ -138,16 +122,13 @@ fn read_bags(data: &[u8], out: &mut Bags) -> Result<()> {
             }
         }
         match kind.as_str() {
-            KEY_BAG | SHROUDED_KEY_BAG => {
-                out.keys.push(KeyBag { name, id, der: value.any()?.raw.to_vec(), encrypted: kind == SHROUDED_KEY_BAG })
-            }
+            SHROUDED_KEY_BAG => out.keys.push(KeyBag { name, id, der: value.any()?.raw.to_vec() }),
             CERT_BAG => {
                 let mut cert = value.seq()?;
                 if cert.oid()? == X509_CERT {
                     out.certs.push((id, Reader(cert.take(CTX0)?).take(OCTETS)?.to_vec()));
                 }
             }
-            SAFE_CONTENTS_BAG => read_bags(value.any()?.raw, out)?,
             _ => {}
         }
     }
@@ -163,10 +144,7 @@ fn verify_mac(mut mac: Reader, content: &[u8], password: &str) -> Result<()> {
     let pw = bmp(password);
     let ok = match alg.as_str() {
         SHA1 => hmac_ok::<Sha1>(&pw, salt, iterations, content, expected),
-        SHA224 => hmac_ok::<Sha224>(&pw, salt, iterations, content, expected),
         SHA256 => hmac_ok::<Sha256>(&pw, salt, iterations, content, expected),
-        SHA384 => hmac_ok::<Sha384>(&pw, salt, iterations, content, expected),
-        SHA512 => hmac_ok::<Sha512>(&pw, salt, iterations, content, expected),
         _ => bail!("unsupported PKCS#12 MAC algorithm {alg}"),
     };
     if !ok {
@@ -225,38 +203,26 @@ fn decrypt(mut alg: Reader, data: &[u8], pw: &str) -> Result<Vec<u8>> {
         let mut p = kdf_params.seq()?;
         let salt = p.take(OCTETS)?;
         let iterations = p.uint()? as u32;
-        let key_len = if p.peek() == Some(INT) { Some(p.uint()? as usize) } else { None };
+        if p.peek() == Some(INT) {
+            p.uint()?; // The key length, which the cipher tells too.
+        }
         let prf = if p.is_empty() { HMAC_SHA1.to_string() } else { p.alg()?.0 };
         let (cipher, mut cipher_params) = params.alg()?;
+        if cipher != AES256_CBC {
+            bail!("unsupported cipher {cipher}");
+        }
         let iv = cipher_params.take(OCTETS)?;
-        let len = match cipher.as_str() {
-            AES128_CBC => 16,
-            AES192_CBC | DES3_CBC => 24,
-            AES256_CBC => 32,
-            _ => bail!("unsupported cipher {cipher}"),
-        };
-        let mut key = vec![0; key_len.unwrap_or(len)];
-        let pw = pw.as_bytes();
+        let mut key = [0; 32];
         match prf.as_str() {
-            HMAC_SHA1 => pbkdf2::pbkdf2_hmac::<Sha1>(pw, salt, iterations, &mut key),
-            HMAC_SHA224 => pbkdf2::pbkdf2_hmac::<Sha224>(pw, salt, iterations, &mut key),
-            HMAC_SHA256 => pbkdf2::pbkdf2_hmac::<Sha256>(pw, salt, iterations, &mut key),
-            HMAC_SHA384 => pbkdf2::pbkdf2_hmac::<Sha384>(pw, salt, iterations, &mut key),
-            HMAC_SHA512 => pbkdf2::pbkdf2_hmac::<Sha512>(pw, salt, iterations, &mut key),
+            HMAC_SHA1 => pbkdf2::pbkdf2_hmac::<Sha1>(pw.as_bytes(), salt, iterations, &mut key),
+            HMAC_SHA256 => pbkdf2::pbkdf2_hmac::<Sha256>(pw.as_bytes(), salt, iterations, &mut key),
             _ => bail!("unsupported PBKDF2 PRF {prf}"),
         }
-        return match cipher.as_str() {
-            AES128_CBC => cbc_decrypt(Aes128::new_from_slice(&key)?, iv, data),
-            AES192_CBC => cbc_decrypt(Aes192::new_from_slice(&key)?, iv, data),
-            AES256_CBC => cbc_decrypt(Aes256::new_from_slice(&key)?, iv, data),
-            _ => cbc_decrypt(TdesEde3::new_from_slice(&key)?, iv, data),
-        };
+        return cbc_decrypt(Aes256::new(&key.into()), iv, data);
     }
-    let (key_len, rc2_bits) = match oid.as_str() {
-        PBE_SHA_3DES => (24, 0),
-        PBE_SHA_2DES => (16, 0),
-        PBE_SHA_RC2_128 => (16, 128),
-        PBE_SHA_RC2_40 => (5, 40),
+    let key_len = match oid.as_str() {
+        PBE_SHA_3DES => 24,
+        PBE_SHA_RC2_40 => 5,
         _ => bail!("unsupported PKCS#12 encryption {oid}"),
     };
     let salt = params.take(OCTETS)?;
@@ -264,10 +230,10 @@ fn decrypt(mut alg: Reader, data: &[u8], pw: &str) -> Result<Vec<u8>> {
     let pw = bmp(pw);
     let key = kdf::<Sha1>(&pw, salt, 1, iterations, key_len);
     let iv = kdf::<Sha1>(&pw, salt, 2, iterations, 8);
-    match oid.as_str() {
-        PBE_SHA_3DES => cbc_decrypt(TdesEde3::new_from_slice(&key)?, &iv, data),
-        PBE_SHA_2DES => cbc_decrypt(TdesEde2::new_from_slice(&key)?, &iv, data),
-        _ => cbc_decrypt(Rc2::new_with_eff_key_len(&key, rc2_bits), &iv, data),
+    if oid == PBE_SHA_3DES {
+        cbc_decrypt(TdesEde3::new_from_slice(&key)?, &iv, data)
+    } else {
+        cbc_decrypt(Rc2::new_with_eff_key_len(&key, 40), &iv, data)
     }
 }
 

@@ -36,12 +36,11 @@ Options:
       --keystore <PATH>    Sign with this PKCS#12 or JKS keystore (passwords from
                            ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, alias from
                            ANDROID_KEY_ALIAS)
-      --pem <PATH>         Sign with a PEM private key and certificate
   -o, --out <PATH>         Where to write the package
   -h, --help               Print this help
 
-Without --keystore or --pem the package is signed with ~/.android/debug.keystore, or with the
-public debug key when there is none.";
+Without --keystore the package is signed with ~/.android/debug.keystore, or with the public debug
+key when there is none.";
 
 #[derive(Default)]
 struct Args {
@@ -50,7 +49,6 @@ struct Args {
     debuggable: Option<bool>,
     aab: bool,
     keystore: Option<PathBuf>,
-    pem: Option<PathBuf>,
     out: Option<PathBuf>,
     positional: Vec<String>,
 }
@@ -62,18 +60,13 @@ fn parse_args() -> Result<Args> {
         a.command = c;
     }
     while let Some(arg) = it.next() {
-        let (flag, inline) = match arg.split_once('=') {
-            Some((f, v)) if f.starts_with("--") => (f.to_string(), Some(v.to_string())),
-            _ => (arg.clone(), None),
-        };
-        let mut value = || inline.clone().or_else(|| it.next()).with_context(|| format!("{flag} needs a value"));
-        match flag.as_str() {
+        let mut value = || it.next().with_context(|| format!("{arg} needs a value"));
+        match arg.as_str() {
             "-r" | "--release" => a.release = true,
             "--aab" => a.aab = true,
             "--debuggable" => a.debuggable = Some(true),
             "--no-debuggable" => a.debuggable = Some(false),
             "--keystore" => a.keystore = Some(value()?.into()),
-            "--pem" => a.pem = Some(value()?.into()),
             "-o" | "--out" => a.out = Some(value()?.into()),
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -97,17 +90,14 @@ fn run() -> Result<()> {
     let args = parse_args()?;
     match args.command.as_str() {
         "build" => {
-            build(&args)?;
+            build(&Project::load()?, &args)?;
         }
         "run" => {
             let project = Project::load()?;
-            let out = build(&args)?;
+            let out = build(&project, &args)?;
             install_and_start(&project, &out)?;
         }
-        "dex" => {
-            let project = Project::load()?;
-            dex::compile(&project)?;
-        }
+        "dex" => dex::compile(&Project::load()?)?,
         "gen-framework" => {
             let [dump] = args.positional.as_slice() else { bail!("usage: cargo apk gen-framework <aapt2-dump.txt>") };
             let text = std::fs::read_to_string(dump).with_context(|| format!("reading {dump}"))?;
@@ -124,18 +114,16 @@ fn step(what: &str) {
     eprintln!("\x1b[1;32m{what:>12}\x1b[0m");
 }
 
-fn build(args: &Args) -> Result<PathBuf> {
-    let project = Project::load()?;
+fn build(project: &Project, args: &Args) -> Result<PathBuf> {
     let profile = if args.release { "release" } else { "debug" };
-    let abi = native::Abi::ARM64;
 
-    dex::ensure_fresh(&project)?;
+    dex::ensure_fresh(project)?;
 
     step("Compiling");
-    let toolchain = native::Toolchain::find(&project)?;
-    let app_lib = toolchain.build_app(&project, abi, args.release)?;
+    let toolchain = native::Toolchain::find(project)?;
+    let app_lib = toolchain.build_app(project, args.release)?;
     let mut libs = vec![(format!("lib{}.so", project.lib_name), app_lib)];
-    libs.extend(toolchain.build_bins(&project, abi)?);
+    libs.extend(toolchain.build_bins(project)?);
 
     step("Packaging");
     let compiled = res::compile(
@@ -178,12 +166,12 @@ fn build(args: &Args) -> Result<PathBuf> {
         add(format!("assets/{name}"), Data::File(path), compress, if compress { 0 } else { 4 });
     }
     for (name, path) in libs {
-        add(format!("lib/{}/{name}", abi.name), Data::File(path), true, 0);
+        add(format!("lib/arm64-v8a/{name}"), Data::File(path), true, 0);
     }
     if args.aab {
-        add("native.pb".into(), Data::Bytes(res::native_pb(&[abi.name])), true, 0);
-        entries.push(Entry { name: "BundleConfig.pb".into(), data: Data::Bytes(res::bundle_config_pb()), compress: true, align: 0 });
-        pack::write_aab(&out, entries, Some(&key))?;
+        add("native.pb".into(), Data::Bytes(res::native()), true, 0);
+        entries.push(Entry { name: "BundleConfig.pb".into(), data: Data::Bytes(res::bundle_config()), compress: true, align: 0 });
+        pack::write_aab(&out, entries, &key)?;
     } else {
         pack::write_apk(&out, entries, &key)?;
     }
@@ -201,8 +189,6 @@ fn key_source(args: &Args) -> KeySource {
             alias: env("ANDROID_KEY_ALIAS"),
             key_password: env("ANDROID_KEY_PASSWORD"),
         }
-    } else if let Some(path) = &args.pem {
-        KeySource::Pem(path.clone())
     } else {
         KeySource::Debug
     }
@@ -220,7 +206,7 @@ fn install_and_start(project: &Project, apk: &Path) -> Result<()> {
         if text.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
             bail!(
                 "the installed app is signed with a different key. Uninstalling it would delete its Linux \
-                 system, so sign with the key it was installed with (--keystore or --pem) instead.\n{text}"
+                 system, so sign with the key it was installed with (--keystore) instead.\n{text}"
             );
         }
         bail!("adb install failed:\n{text}");

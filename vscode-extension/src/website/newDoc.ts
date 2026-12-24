@@ -3,7 +3,6 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { LdError } from "../core/errors";
 import { slugify } from "./model";
-import { isInPdf, readPdfFolders } from "./pdfCoverage";
 import { nextDocName, PDF_ORDER_LIMIT, renderCategory, renderDoc } from "./templates";
 
 async function pickFolder(root: string, initial?: string): Promise<string | undefined> {
@@ -59,15 +58,7 @@ export async function newDocCategory(root: string, parentRel?: string): Promise<
   if (fs.existsSync(dir)) throw new LdError("INVALID_ARGUMENT", `${childRel} already exists.`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "_category_.yml"), renderCategory(label.trim()));
-  const inPdf = isInPdf(readPdfFolders(root), childRel);
-  const actions = ["New Page in It"];
-  const message = inPdf
-    ? `Created ${childRel}.`
-    : `Created ${childRel}. Note: the offline PDF manuals only include folders listed in src/bin/build_docs.rs; add it there to include it.`;
-  const choice = await (inPdf ? vscode.window.showInformationMessage : vscode.window.showWarningMessage)(message, ...actions, ...(inPdf ? [] : ["Open build_docs.rs"]));
-  if (choice === "New Page in It") await newDocPage(root, childRel);
-  else if (choice === "Open build_docs.rs") {
-    await vscode.window.showTextDocument(vscode.Uri.file(path.join(root, "src", "bin", "build_docs.rs")));
-  }
+  const choice = await vscode.window.showInformationMessage(`Created ${childRel}.`, "New Page in It");
+  if (choice) await newDocPage(root, childRel);
   return childRel;
 }

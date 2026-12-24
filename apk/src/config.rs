@@ -60,8 +60,7 @@ impl Project {
             .context("the app package has no cdylib target")?
             .replace('-', "_");
         let android = &pkg["metadata"]["android"];
-        let path = |key: &str, default: &str| root.join(android[key].as_str().unwrap_or(default));
-        let manifest = path("manifest", "src/android/AndroidManifest.xml");
+        let manifest = root.join("src/android/AndroidManifest.xml");
         let (package, min_sdk) = read_manifest(&manifest)?;
         let bins = android["bins"]
             .as_array()
@@ -81,9 +80,9 @@ impl Project {
             target_dir: PathBuf::from(meta["target_directory"].as_str().context("target directory")?),
             package,
             min_sdk,
-            res: path("res", "src/android/res"),
-            java: path("java", "src/android/java"),
-            dex: path("dex", "src/android/dex/classes.dex"),
+            res: root.join("src/android/res"),
+            java: root.join("src/android/java"),
+            dex: root.join("src/android/dex/classes.dex"),
             assets: android["assets"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(|a| root.join(a)).collect(),
             bins,
             manifest,
@@ -118,7 +117,11 @@ fn walk(path: &Path, name: &str, out: &mut Vec<(String, PathBuf)>) -> Result<()>
         let mut children: Vec<_> = std::fs::read_dir(path)?.collect::<Result<_, _>>()?;
         children.sort_by_key(|e| e.file_name());
         for c in children {
-            walk(&c.path(), &format!("{name}/{}", c.file_name().to_string_lossy()), out)?;
+            let file = c.file_name().to_string_lossy().into_owned();
+            // Like `.DS_Store`.
+            if !file.starts_with('.') {
+                walk(&c.path(), &format!("{name}/{file}"), out)?;
+            }
         }
     } else if path.is_file() {
         out.push((name.to_owned(), path.to_path_buf()));

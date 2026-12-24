@@ -1,5 +1,6 @@
-//! Android resource compiler: `AndroidManifest.xml` and a standard `res/` directory to the binary
-//! formats an APK holds (AXML, `resources.arsc`) and the protobuf formats an AAB holds.
+//! Android resource compiler: `AndroidManifest.xml` and `src/android/res` to the binary formats an
+//! APK holds (AXML, `resources.arsc`) and the protobuf formats an AAB holds. It knows what this app
+//! uses, strings and files with density and API level qualifiers, and refuses the rest.
 
 mod arsc;
 mod config;
@@ -14,7 +15,10 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 use table::Table;
-use xml::{Node, ANDROID};
+use xml::ANDROID;
+
+pub use framework::gen as gen_framework;
+pub use pb::{bundle_config, native};
 
 /// Values the build injects into the `<manifest>` element.
 pub struct ManifestInfo {
@@ -49,18 +53,11 @@ pub fn compile(manifest_xml: &str, res_dir: &Path, info: &ManifestInfo) -> Resul
     xml::set_attr(&mut manifest, ANDROID, "versionCode", &info.version_code.to_string());
     xml::set_attr(&mut manifest, ANDROID, "versionName", &info.version_name);
     if info.debuggable {
-        let app = manifest.children.iter_mut().find_map(|c| match c {
-            Node::Elem(e) if e.name == "application" => Some(e),
-            _ => None,
-        });
+        let app = manifest.children.iter_mut().find(|e| e.name == "application");
         xml::set_attr(app.context("AndroidManifest.xml has no <application>")?, ANDROID, "debuggable", "true");
     }
 
     let mut table = Table::load(res_dir, &package)?;
-    for id in xml::new_ids(&manifest) {
-        table.add_id(&id, "AndroidManifest.xml");
-    }
-    table.finish()?;
     let xml_files = std::mem::take(&mut table.files);
     let resolve = |r: &mut value::Ref| table.resolve(r);
     xml::link(&mut manifest, &resolve).context("AndroidManifest.xml")?;
@@ -88,20 +85,4 @@ pub fn compile(manifest_xml: &str, res_dir: &Path, info: &ManifestInfo) -> Resul
         resources_pb: table.to_pb(),
         files_pb,
     })
-}
-
-/// Protobuf `BundleConfig` for `BundleConfig.pb`.
-pub fn bundle_config_pb() -> Vec<u8> {
-    pb::bundle_config()
-}
-
-/// Protobuf `NativeLibraries` for `base/native.pb`, one directory per ABI (`arm64-v8a`...).
-pub fn native_pb(abis: &[&str]) -> Vec<u8> {
-    pb::native(abis)
-}
-
-/// Turns the text of `aapt2 dump resources android.jar` into the framework table this module
-/// embeds (`framework.txt`).
-pub fn gen_framework(dump: &str) -> Result<String> {
-    framework::gen(dump)
 }

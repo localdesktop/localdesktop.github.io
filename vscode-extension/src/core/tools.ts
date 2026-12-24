@@ -265,7 +265,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: "logcat",
     title: "Read logs",
     description:
-      "Recent log lines from Local Desktop only (filtered by the app's uid, so it includes proot children). Tags: RustStdoutStderr = stdout/stderr/panics, localdesktop::* = Rust log crate, LocalDesktopA11y = keyboard service.",
+      "Recent log lines from Local Desktop only (filtered by the app's uid, so it includes proot children). Tags: RustStdoutStderr = stdout/stderr/panics, localdesktop::* = Rust log crate.",
     input: {
       serial,
       lines: z.number().int().min(1).max(5000).default(200),

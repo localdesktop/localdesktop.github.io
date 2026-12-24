@@ -15,24 +15,23 @@ fn stamp(project: &Project) -> PathBuf {
     project.dex.with_file_name("sources.sha256")
 }
 
-fn java_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+/// The files below `dir` with this extension, sorted.
+fn files(dir: &Path, ext: &str) -> Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
     for e in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let p = e?.path();
         if p.is_dir() {
-            java_files(&p, out)?;
-        } else if p.extension().is_some_and(|e| e == "java") {
+            out.extend(files(&p, ext)?);
+        } else if p.extension().is_some_and(|e| e == ext) {
             out.push(p);
         }
     }
-    Ok(())
+    out.sort();
+    Ok(out)
 }
 
 fn sources(project: &Project) -> Result<(Vec<PathBuf>, String)> {
-    let mut files = Vec::new();
-    if project.java.is_dir() {
-        java_files(&project.java, &mut files)?;
-    }
-    files.sort();
+    let files = files(&project.java, "java")?;
     let mut h = Sha256::new();
     for f in &files {
         h.update(f.strip_prefix(&project.java)?.to_string_lossy().replace('\\', "/").as_bytes());
@@ -45,23 +44,17 @@ fn sources(project: &Project) -> Result<(Vec<PathBuf>, String)> {
 }
 
 pub fn ensure_fresh(project: &Project) -> Result<()> {
-    let (files, hash) = sources(project)?;
-    if files.is_empty() {
-        return Ok(());
-    }
+    let (_, hash) = sources(project)?;
     let committed = std::fs::read_to_string(stamp(project)).unwrap_or_default();
     if committed.trim() == hash && project.dex.exists() {
         return Ok(());
     }
-    if javac().is_none() || sdk::newest("build-tools", "d8").is_err() {
-        bail!(
-            "the Java sources in {} changed since {} was built, and javac or the SDK's d8 is missing \
-             to rebuild it. Install a JDK and Android SDK build-tools, then run `cargo apk dex`",
-            project.java.display(),
+    compile(project).with_context(|| {
+        format!(
+            "cannot rebuild {} for the changed Java sources (this needs a JDK and the Android SDK's build-tools)",
             project.dex.display()
-        );
-    }
-    compile(project)
+        )
+    })
 }
 
 fn javac() -> Option<PathBuf> {
@@ -74,7 +67,7 @@ fn javac() -> Option<PathBuf> {
 
 /// Compiles the Java sources with javac and d8 into the committed `classes.dex`.
 pub fn compile(project: &Project) -> Result<()> {
-    let (files, hash) = sources(project)?;
+    let (java, hash) = sources(project)?;
     crate::step("Dexing");
     let javac = javac().context("javac not found (install a JDK or set JAVA_HOME)")?;
     let d8 = sdk::newest("build-tools", "d8")?;
@@ -91,19 +84,17 @@ pub fn compile(project: &Project) -> Result<()> {
         .arg(&jar)
         .arg("-d")
         .arg(&classes)
-        .args(&files)
+        .args(&java)
         .status()?;
     if !status.success() {
         bail!("javac failed");
     }
-    let mut class_files = Vec::new();
-    collect(&classes, &mut class_files)?;
     let status = Command::new(d8)
         .args(["--min-api", &project.min_sdk.to_string(), "--lib"])
         .arg(&jar)
         .arg("--output")
         .arg(&out)
-        .args(&class_files)
+        .args(files(&classes, "class")?)
         .status()?;
     if !status.success() {
         bail!("d8 failed");
@@ -111,17 +102,5 @@ pub fn compile(project: &Project) -> Result<()> {
     std::fs::copy(out.join("classes.dex"), &project.dex)?;
     std::fs::write(stamp(project), format!("{hash}\n"))?;
     eprintln!("Updated {} (commit it with the Java change)", project.dex.display());
-    Ok(())
-}
-
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for e in std::fs::read_dir(dir)? {
-        let p = e?.path();
-        if p.is_dir() {
-            collect(&p, out)?;
-        } else if p.extension().is_some_and(|e| e == "class") {
-            out.push(p);
-        }
-    }
     Ok(())
 }

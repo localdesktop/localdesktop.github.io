@@ -4,7 +4,6 @@ import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseNameStatus } from "../../src/website/changes";
 import { blogUrl, docUrl, parseBlogPost, parseFrontMatter, slugify, sortDocItems, stripNumberPrefix } from "../../src/website/model";
-import { isInPdf, parsePdfFolders } from "../../src/website/pdfCoverage";
 import { nextDocName, renderBlogPost, renderCategory, renderDoc, todayIso } from "../../src/website/templates";
 import { branchNameFor, defaultTitle, validateSiteFile } from "../../src/website/validate";
 
@@ -31,18 +30,6 @@ describe("URLs", () => {
   it("orders positioned items first, numerically", () => {
     const items = [{ rel: "b.md" }, { rel: "10-z.md", position: 10 }, { rel: "2-y.md", position: 2 }, { rel: "a.md" }];
     expect(sortDocItems(items).map((i) => i.rel)).toEqual(["2-y.md", "10-z.md", "a.md", "b.md"]);
-  });
-});
-
-describe("PDF coverage", () => {
-  it("parses glob_sorted calls", () => {
-    expect([...parsePdfFolders('glob_sorted("gh-pages/docs/x", "md"); glob_sorted( "a/b/" , "md" ); glob_sorted("c", "png")')]).toEqual(["gh-pages/docs/x", "a/b"]);
-  });
-  it("knows which doc folders are covered", () => {
-    const folders = new Set(["gh-pages/docs/developer"]);
-    expect(isInPdf(folders, "developer")).toBe(true);
-    expect(isInPdf(folders, "developer/new-category")).toBe(false);
-    expect(isInPdf(undefined, "anything")).toBe(true);
   });
 });
 

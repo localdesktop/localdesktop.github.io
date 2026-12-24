@@ -139,7 +139,7 @@ function listDirs(dir: string): string[] {
 
 /**
  * NDK roots, most preferred first, in the order `cargo apk` looks: env vars, then
- * $ANDROID_HOME/ndk/* (newest first) and ndk-bundle, then Homebrew's android-ndk.
+ * $ANDROID_HOME/ndk/* (newest first), then Homebrew's android-ndk.
  */
 export function findNdkRoots(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = process.env): string[] {
   const roots: string[] = [];
@@ -151,8 +151,6 @@ export function findNdkRoots(paths: ToolPaths = {}, env: NodeJS.ProcessEnv = pro
     const ndkDir = path.join(sdk, "ndk");
     const versions = listDirs(ndkDir).sort((a, b) => compareVersions(b, a));
     roots.push(...versions.map((v) => path.join(ndkDir, v)));
-    const bundle = path.join(sdk, "ndk-bundle");
-    if (isDir(bundle)) roots.push(bundle);
   }
   for (const p of ["/opt/homebrew/share/android-ndk", "/usr/local/share/android-ndk", "/opt/android-ndk"]) {
     if (isDir(path.join(p, "toolchains"))) roots.push(p);

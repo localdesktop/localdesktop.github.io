@@ -9,7 +9,6 @@ export type ReleaseNode =
   | { kind: "error"; message: string }
   | { kind: "release"; release: Release; latest: boolean }
   | { kind: "asset"; release: Release; asset: ReleaseAsset }
-  | { kind: "manuals"; release: Release; assets: ReleaseAsset[] }
   | { kind: "play"; release: Release; run?: WorkflowRun }
   | { kind: "pr" }
   | { kind: "prNone"; branch: string }
@@ -73,7 +72,7 @@ export class ReleasesTree implements vscode.TreeDataProvider<ReleaseNode>, vscod
       if (s.error) out.push({ kind: "error", message: s.error });
       if (s.latest) out.push({ kind: "release", release: s.latest, latest: true });
       if (s.pr) out.push({ kind: "pr" });
-      else if (s.branch?.name && s.loadedAt && s.branch.name !== "main") out.push({ kind: "prNone", branch: s.branch.name });
+      else if (s.branch && s.loadedAt && s.branch !== "main") out.push({ kind: "prNone", branch: s.branch });
       if (s.tracked.length) out.push({ kind: "group", id: "tracked", label: "Tracked builds" });
       if (s.recentRuns.length) out.push({ kind: "group", id: "recent", label: "Recent runs" });
       if (s.releases.length > 1) out.push({ kind: "group", id: "releases", label: "All releases" });
@@ -81,15 +80,10 @@ export class ReleasesTree implements vscode.TreeDataProvider<ReleaseNode>, vscod
     }
     switch (node.kind) {
       case "release": {
-        const assets = node.release.assets;
-        const pdfs = assets.filter((a) => assetKind(a.name) === "pdf");
-        const out: ReleaseNode[] = assets.filter((a) => assetKind(a.name) !== "pdf").map((asset) => ({ kind: "asset", release: node.release, asset }));
-        if (pdfs.length) out.push({ kind: "manuals", release: node.release, assets: pdfs });
+        const out: ReleaseNode[] = node.release.assets.map((asset) => ({ kind: "asset", release: node.release, asset }));
         if (s.hasPlayWorkflow !== false) out.push({ kind: "play", release: node.release, run: playRunFor(node.release, s.playRuns) });
         return out;
       }
-      case "manuals":
-        return node.assets.map((asset) => ({ kind: "asset", release: node.release, asset }));
       case "pr": {
         const pr = s.pr;
         if (!pr) return [];
@@ -147,15 +141,9 @@ export class ReleasesTree implements vscode.TreeDataProvider<ReleaseNode>, vscod
         item.id = `asset:${node.release.id}:${a.id}`;
         return item;
       }
-      case "manuals": {
-        const item = new vscode.TreeItem(`Manuals (${node.assets.length})`, Collapsed);
-        item.iconPath = new vscode.ThemeIcon("library");
-        item.id = `manuals:${node.release.id}`;
-        return item;
-      }
       case "play": {
         const run = node.run;
-        const item = new vscode.TreeItem("Google Play (alpha)", None);
+        const item = new vscode.TreeItem("Google Play", None);
         item.description = run ? `${runStatusText(run)} · ${relativeTime(run.updated_at)}` : "not uploaded";
         item.iconPath = run ? runIcon(run) : new vscode.ThemeIcon("circle-outline");
         item.contextValue = "play.run";
@@ -245,9 +233,8 @@ export class ReleasesTree implements vscode.TreeDataProvider<ReleaseNode>, vscod
       case "tracked": {
         const t = node.tracked;
         const run = t.run;
-        const opts = [t.options.debugApk ? "+debug APK" : "", t.options.aab ? "+AAB" : ""].filter(Boolean).join(" ");
         const item = new vscode.TreeItem(`Build APK · ${t.branch}`, run && !isRunActive(run) && t.artifacts?.length ? Expanded : None);
-        item.description = `${run ? runStatusText(run) : "queued"} · ${relativeTime(t.dispatchedAt)}${opts ? ` · ${opts}` : ""}`;
+        item.description = `${run ? runStatusText(run) : "queued"} · ${relativeTime(t.dispatchedAt)}${t.debugApk ? " · +debug APK" : ""}`;
         item.iconPath = run ? runIcon(run) : new vscode.ThemeIcon("sync~spin");
         item.contextValue = run ? runContext(run) : "run.inProgress";
         item.command = run ? { command: "localdesktop.ci.openRun", title: "Open run", arguments: [{ kind: "run", run }] } : undefined;
@@ -263,11 +250,7 @@ export class ReleasesTree implements vscode.TreeDataProvider<ReleaseNode>, vscod
   }
 }
 
-/** Resolves the run a command was invoked on (tree node, tracked run, or nothing). */
-export function runOf(node: unknown): WorkflowRun | undefined {
-  const n = node as ReleaseNode | undefined;
-  if (n?.kind === "run") return n.run;
-  if (n?.kind === "tracked") return n.tracked.run;
-  if (n?.kind === "play") return n.run;
-  return undefined;
+/** The run of a tree node. A tracked build has none until its first refresh. */
+export function runOf(node: Extract<ReleaseNode, { kind: "run" | "tracked" }>): WorkflowRun | undefined {
+  return node.kind === "run" ? node.run : node.tracked.run;
 }
