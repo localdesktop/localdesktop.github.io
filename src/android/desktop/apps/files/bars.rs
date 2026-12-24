@@ -7,7 +7,7 @@ use std::{
 
 use egui::{
     pos2, vec2, Align, Align2, Id, Key, Label, Layout, Popup, ProgressBar, Rect, Response,
-    RichText, ScrollArea, Sense, Spinner, Stroke, TextEdit, Ui,
+    RichText, ScrollArea, Sense, Spinner, Stroke, TextEdit, Ui, UiBuilder,
 };
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 
@@ -16,14 +16,18 @@ use super::{
     view::{is_mouse, ring},
     Browser, Command, Job, Sort, View,
 };
-use crate::android::desktop::{
-    server::Files,
-    shell::{
-        icons, theme,
-        widgets::{
-            self, icon_button, menu_line, search_field, section, segments, sidebar_item, TabWish,
+use crate::android::{
+    bridges::{self, Bridge},
+    desktop::{
+        server::Files,
+        shell::{
+            icons, theme,
+            widgets::{
+                self, icon_button, menu_line, search_field, section, segments, sidebar_item,
+                sidebar_offer, TabWish,
+            },
+            Shared,
         },
-        Shared,
     },
 };
 
@@ -51,7 +55,8 @@ impl Browser {
         })
     }
 
-    pub fn side(&mut self, ui: &mut Ui, view: &mut View) {
+    pub fn side(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        let view = &mut shared.settings.files;
         let linux = self.tools.linux.clone();
         let favorites = view.favorites.iter().filter_map(|it| {
             // Without a slash at its end.
@@ -70,8 +75,9 @@ impl Browser {
             shows.then_some((path, symbol))
         });
         let favorites: Vec<_> = favorites.collect();
-        let android = linux.shared.first().map(|it| (it.clone(), "phone"));
-        let mut locations: Vec<_> = android.into_iter().collect();
+        let volumes = bridges::volumes();
+        let mut locations = vec![(linux.shared[0].clone(), "phone")];
+        locations.extend(volumes.iter().map(|it| (it.path.clone(), "disk")));
         locations.push(("/".into(), "disk"));
         locations.push((linux.trash(), "trash"));
         self.moved
@@ -83,12 +89,25 @@ impl Browser {
                 for (path, symbol) in places {
                     let name = self.name_of(&path);
                     let chosen = self.tab().place == path || self.moved.as_ref() == Some(&path);
-                    let line = sidebar_item(ui, symbol, &name, chosen);
+                    let is_volume = volumes.iter().any(|it| it.path == path);
+                    let is_off = (is_volume || symbol == "phone") && !Bridge::Files.is_on();
+                    let line = match is_off {
+                        true => sidebar_offer(ui, symbol, &name, chosen, "Connect"),
+                        false => sidebar_item(ui, symbol, &name, chosen),
+                    };
                     if kept {
                         self.order(ui, &line, &path, view);
                     }
                     if self.drop_on(ui, line.rect, &path) {
                         ring(ui, line.rect);
+                    }
+                    if is_volume && !is_off {
+                        let end = line.rect.with_min_x(line.rect.right() - 32.0);
+                        let mut end = ui.new_child(UiBuilder::new().max_rect(end));
+                        if icon_button(&mut end, "eject", "Eject").clicked() {
+                            // Apps can't.
+                            bridges::open(&shared.android_app, &bridges::STORAGE);
+                        }
                     }
                     Popup::context_menu(&line).show(|ui| {
                         let (symbol, text, _) = Command::OpenInTab.look();
@@ -102,6 +121,9 @@ impl Browser {
                     if line.middle_clicked() {
                         self.open_tab(path);
                     } else if line.clicked() {
+                        if is_off {
+                            bridges::connect(&shared.android_app, Bridge::Files, None);
+                        }
                         self.next = Some(path);
                     }
                 }
@@ -195,7 +217,8 @@ impl Browser {
                 }
                 let title = RichText::new(self.name_of(&self.tab().place)).heading();
                 ui.add(Label::new(title).truncate());
-                if !self.tab().writable && self.tab().listing.is_ok() {
+                let tab = self.tab();
+                if !tab.writable && tab.listing.is_ok() && tab.gate.is_none() {
                     ui.add_space(4.0);
                     ui.label(RichText::new("Read only").small().weak());
                 }
@@ -277,6 +300,7 @@ impl Browser {
     pub fn folders(&self) -> Vec<PathBuf> {
         let start = [self.linux().trash(), self.linux().home.clone()];
         let start = start.into_iter().chain(self.linux().shared.clone());
+        let start = start.chain(bridges::volumes().into_iter().map(|it| it.path));
         let place = &self.tab().place;
         let start = start.filter(|it| place.starts_with(it));
         let start = start.max_by_key(|it| it.components().count());

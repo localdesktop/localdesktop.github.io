@@ -11,7 +11,7 @@ use wayland_server::{
     Resource,
 };
 
-use super::{frame::paint_surface, theme, Shell};
+use super::{frame::paint_surface, notices::Notices, phone, theme, Shared, Shell};
 use crate::android::{
     clipboard::AndroidDrag,
     desktop::{
@@ -27,14 +27,20 @@ const PICTURE: f32 = 56.0;
 /// How long apps take to forget what they thought was dragged over them.
 const PAUSE: Duration = Duration::from_millis(300);
 
-/// Something from Android for a Linux app.
+/// Who gets something from Android.
+pub enum To {
+    /// An app, and where it was dropped there.
+    App(WlSurface, Vec2),
+    /// The user, and whether he wants to open it.
+    User(bool),
+}
+
+/// Something from Android.
 pub struct Arrival {
     start: Instant,
     /// Copies files, which the app gets once they are here.
     job: Option<Job>,
-    to: WlSurface,
-    /// From the corner of that.
-    at: Vec2,
+    to: To,
     /// On the screen.
     place: Pos2,
     /// What the app gets, or what went wrong.
@@ -57,14 +63,10 @@ impl Desktop {
                 let Some((to, at)) = self.server.drop_from_android(files.as_ref()) else {
                     return;
                 };
-                self.shell.arrivals.push(Arrival {
-                    start: Instant::now(),
-                    job: files.and_then(|it| files::receive(&self.shell.ctx, it)),
-                    to,
-                    at,
-                    place,
-                    done: (!text.is_empty()).then(|| Ok(text.into())),
-                });
+                let job = files.and_then(|it| files::receive(&self.shell.ctx, it));
+                let mut arrival = Arrival::new(job, To::App(to, at), place);
+                arrival.done = (!text.is_empty()).then(|| Ok(text.into()));
+                self.shell.arrivals.push(arrival);
                 self.shell.repaint();
             }
         }
@@ -75,7 +77,9 @@ impl Shell {
     pub(super) fn drag(&mut self, ctx: &Context, server: &mut Server) {
         server.answer_drag(self.shared.drag.take());
         show(ctx, server);
-        self.arrivals.retain_mut(|it| it.goes_on(ctx, server));
+        let (notices, shared) = (&mut self.notices, &mut self.shared);
+        self.arrivals
+            .retain_mut(|it| it.goes_on(ctx, server, notices, shared));
     }
 }
 
@@ -121,21 +125,43 @@ fn show(ctx: &Context, server: &Server) {
 }
 
 impl Arrival {
+    pub fn new(job: Option<Job>, to: To, place: Pos2) -> Self {
+        Self {
+            start: Instant::now(),
+            job,
+            to,
+            place,
+            done: None,
+        }
+    }
+
     /// Returns false once it is over.
-    fn goes_on(&mut self, ctx: &Context, server: &mut Server) -> bool {
+    fn goes_on(
+        &mut self,
+        ctx: &Context,
+        server: &mut Server,
+        notices: &mut Notices,
+        shared: &mut Shared,
+    ) -> bool {
         let news = self.job.as_ref().map(|it| it.news.try_recv());
         if let Some(Ok(News::Done(files, error))) = news {
+            if let To::User(opens) = self.to {
+                phone::received(ctx, &files, opens, notices, shared);
+            }
             self.done = Some(error.map_or_else(|| Ok(files[..].into()), Err));
         }
         ctx.request_repaint_after(Duration::from_millis(100));
         match (&self.done, &self.job) {
             (Some(Ok(what)), _) => {
+                let To::App(to, at) = &self.to else {
+                    return false;
+                };
                 // Also the one before this, until the app took it.
                 if server.data.drag.is_some() || self.start.elapsed() < PAUSE {
                     return true;
                 }
-                if self.to.is_alive() {
-                    server.deliver(what.clone(), self.to.clone(), self.at);
+                if to.is_alive() {
+                    server.deliver(what.clone(), to.clone(), *at);
                 }
                 false
             }

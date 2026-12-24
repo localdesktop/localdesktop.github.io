@@ -128,12 +128,12 @@ pub fn detranslate_link(cfg: &Config, referrer: &[u8], target: &[u8]) -> Option<
     new.filter(|n| n != target)
 }
 
-/// True when `guest` is a strict ancestor of a bind's guest path: it resolves as a directory
-/// even when the rootfs lacks it.
-pub fn is_mount_ancestor(cfg: &Config, guest: &[u8]) -> bool {
+/// True when something is bound at `guest` or below: it resolves as a directory even when the
+/// rootfs lacks it, or Android doesn't let us look at it (see `canonical_host`).
+pub fn leads_to_mount(cfg: &Config, guest: &[u8]) -> bool {
     cfg.binds
         .iter()
-        .any(|b| under(guest, bytes(&b.guest)).is_some_and(|rest| !rest.is_empty()))
+        .any(|b| under(guest, bytes(&b.guest)).is_some())
 }
 
 /// Binds whose host side is `/proc/self/...` (or the tracer's own `/proc/<pid>/...`) mean the

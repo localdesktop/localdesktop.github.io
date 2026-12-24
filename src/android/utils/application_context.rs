@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 pub struct ApplicationContext {
     pub data_dir: PathBuf,
     pub native_library_dir: PathBuf,
-    pub permission_all_files_access: bool,
 }
 
 static APPLICATION_CONTEXT: OnceLock<ApplicationContext> = OnceLock::new();
@@ -25,15 +24,9 @@ impl ApplicationContext {
             let signature = "()Landroid/content/pm/ApplicationInfo;";
             let info = env.call_method(activity, "getApplicationInfo", signature, &[])?;
             let libraries = env.get_field(info.l()?, "nativeLibraryDir", "Ljava/lang/String;")?;
-            // `MANAGE_EXTERNAL_STORAGE`, which there is since Android 11:
-            // https://developer.android.com/training/data-storage/manage-all-files
-            let (class, method) = ("android/os/Environment", "isExternalStorageManager");
-            let permission_all_files_access = AndroidApp::sdk_version() >= 30
-                && env.call_static_method(class, method, "()Z", &[])?.z()?;
             Ok(Self {
                 data_dir,
                 native_library_dir: string(env, libraries.l()?)?.into(),
-                permission_all_files_access,
             })
         })
         .expect("Failed to read what Android knows about the app");

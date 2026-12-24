@@ -287,7 +287,7 @@ impl Canon<'_> {
             },
             Ok(_) if finality == Finality::NotFinal => return Err(Errno::ENOTDIR),
             Ok(_) => Kind::Other,
-            Err(_) if binding::is_mount_ancestor(self.cfg, guest) => Kind::Dir,
+            Err(_) if binding::leads_to_mount(self.cfg, guest) => Kind::Dir,
             Err(e) if finality == Finality::NotFinal => return Err(e),
             Err(_) => Kind::Other,
         };

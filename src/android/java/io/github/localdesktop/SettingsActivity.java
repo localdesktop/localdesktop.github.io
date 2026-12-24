@@ -46,6 +46,7 @@ public final class SettingsActivity extends Activity {
     private Switch display;
     private Switch audio;
     private EditText port;
+    private Switch files;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +71,15 @@ public final class SettingsActivity extends Activity {
             }
             list.addView(desktops);
         }
+
+        addHeading(list, "Android");
+        files = add(list, new Switch(this), "Use Android's files in Linux", 16, 12);
+        files.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Bridges.open(SettingsActivity.this, Bridges.FILES);
+            }
+        });
 
         addHeading(list, "Wireless display");
         display = add(list, new Switch(this), "Show the desktop in web browsers nearby", 16, 12);
@@ -124,6 +134,13 @@ public final class SettingsActivity extends Activity {
         }
         setContentView(scroll);
         load();
+    }
+
+    /** Android's own page has the real switch. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        files.setChecked(Bridges.state(this, "Files") == 1);
     }
 
     @Override

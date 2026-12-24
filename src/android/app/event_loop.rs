@@ -17,6 +17,7 @@ use ndk_sys::{ANativeActivity, ANativeActivity_onCreate, ANativeWindow};
 use super::build::PolarBearApp;
 use crate::android::{
     accessibility::is_new_key,
+    bridges,
     clipboard::AndroidDrag,
     desktop::{scancode, system, Selection},
     external_display::PointerEvent,
@@ -99,6 +100,14 @@ pub enum AppUserEvent {
         text: String,
         at: Option<Pos2>,
     },
+    /// Something changed in Android that `bridges::refresh` finds out.
+    AndroidChanged,
+    /// `bridges::refresh` is done.
+    Bridges,
+    /// The user clicked on this notification of Linux in Android.
+    Notice(u32),
+    /// Another app shares something: see `shares`.
+    Shared,
     /// The wireless video encoder needs a new frame, even if nothing changed.
     WirelessRedraw,
 }
@@ -162,9 +171,12 @@ impl EventLoop {
                     // Android takes the window back right after this returns.
                     MainEvent::TerminateWindow { .. } => app.suspended(),
                     MainEvent::InitWindow { .. } => app.resumed(),
-                    // The density may have changed, even when the size didn't.
-                    MainEvent::WindowResized { .. } | MainEvent::ConfigChanged { .. } => {
-                        app.window_event(WindowEvent::Resized)
+                    MainEvent::WindowResized { .. } => app.window_event(WindowEvent::Resized),
+                    // The density may have changed, even when the size didn't, or there is a
+                    // keyboard now.
+                    MainEvent::ConfigChanged { .. } => {
+                        app.window_event(WindowEvent::Resized);
+                        bridges::refresh(&self.android_app, false);
                     }
                     MainEvent::GainedFocus => app.window_event(WindowEvent::Focused(true)),
                     MainEvent::LostFocus => app.window_event(WindowEvent::Focused(false)),

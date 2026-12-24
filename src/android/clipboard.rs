@@ -193,7 +193,7 @@ pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnDro
     Arc::into_raw(files) as jlong
 }
 
-/// The files have their names in the same order.
+/// The files have their names in the same order. Without names nobody will bring any.
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnOpened(
     mut env: JNIEnv,
@@ -202,10 +202,15 @@ pub extern "system" fn Java_io_github_localdesktop_ClipboardProvider_nativeOnOpe
     names: JString,
     files: JIntArray,
 ) {
+    if received == 0 {
+        return;
+    }
     let received = unsafe { Received::from_raw(received as *const _) };
+    let Ok(names) = env.get_string(&names).map(String::from) else {
+        return;
+    };
     let mut descriptors = vec![0; env.get_array_length(&files).unwrap_or(0) as usize];
     let _ = env.get_int_array_region(&files, 0, &mut descriptors);
-    let names = env.get_string(&names).map_or(String::new(), String::from);
     let files = descriptors
         .into_iter()
         .map(|it| File::from(unsafe { OwnedFd::from_raw_fd(it) }));

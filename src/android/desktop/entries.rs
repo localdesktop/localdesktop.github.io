@@ -11,6 +11,7 @@ use std::{
 use egui::Context;
 
 use super::{
+    android_apps,
     apps::OurApp,
     pictures::{self, host_path},
     session::quote,
@@ -69,8 +70,20 @@ impl Entry {
         }
     }
 
+    pub fn android(id: String, name: &str, icon: &str) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            icon: icon.into(),
+            ..Default::default()
+        }
+    }
+
     /// Start it, with a file to open if there is one.
     pub fn start(&self, file: Option<&Path>) -> Action {
+        if let Some(activity) = self.id.strip_prefix(android_apps::PREFIX) {
+            return Action::StartInAndroid(activity.into());
+        }
         match (&self.command, self.id.as_str()) {
             (Some(command), _) => self.run(command, file),
             (None, "files") => Action::Open(OurApp::Files(file.map(Into::into))),
@@ -164,6 +177,7 @@ pub fn is_new_window(action: &str) -> bool {
 pub struct Entries {
     all: Vec<Arc<Entry>>,
     helpers: Vec<Arc<Entry>>,
+    pub android: Vec<Arc<Entry>>,
     /// Where they are from, and when that changed last.
     sources: Vec<(PathBuf, Option<SystemTime>)>,
 }
@@ -194,6 +208,7 @@ impl Entries {
         Self {
             all,
             helpers,
+            android: android_apps::all(),
             sources,
         }
     }
@@ -221,7 +236,7 @@ impl Entries {
     }
 
     pub fn get(&self, id: &str) -> Option<&Arc<Entry>> {
-        self.all.iter().find(|it| it.id == id)
+        self.all.iter().chain(&self.android).find(|it| it.id == id)
     }
 
     /// The app a window belongs to. Windows with the same id are of one app, even if there is no

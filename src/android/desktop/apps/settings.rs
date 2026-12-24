@@ -15,7 +15,9 @@ use egui::{
 use super::App;
 use crate::{
     android::{
+        bridges::{self, Bridge, State, DOORS},
         desktop::{
+            settings::{Settings, ANDROID},
             shell::{
                 icons,
                 layout::Chrome,
@@ -27,7 +29,6 @@ use crate::{
             system,
         },
         proot::account,
-        utils::ndk::call_java,
         wireless_display,
     },
     core::config::{arch_fs_root, VERSION},
@@ -46,13 +47,15 @@ enum Page {
     General,
     Keyboard,
     Layouts,
+    Phone,
     Account,
     About,
 }
 
-const PAGES: [(Page, &str); 4] = [
+const PAGES: [(Page, &str); 5] = [
     (Page::General, "settings"),
     (Page::Keyboard, "keyboard"),
+    (Page::Phone, "phone"),
     (Page::Account, "user"),
     (Page::About, "info"),
 ];
@@ -63,6 +66,7 @@ impl Page {
             Self::General => "General",
             Self::Keyboard => "Keyboard",
             Self::Layouts => "Layout",
+            Self::Phone => "Phone",
             Self::Account => "Account",
             Self::About => "About",
         }
@@ -158,6 +162,7 @@ impl SettingsPage {
                 ui.spacing_mut().item_spacing.y = 12.0;
                 match page {
                     Page::General => general(ui, shared),
+                    Page::Phone => phone(ui, shared),
                     Page::Account => self.account(ui),
                     Page::About => self.about(ui, shared),
                     Page::Keyboard | Page::Layouts => self.keyboard(ui, shared),
@@ -172,9 +177,9 @@ impl SettingsPage {
         if self.layouts.is_empty() {
             self.layouts = layouts();
         }
-        let layout = &shared.settings.layout;
+        let layout = shared.settings.layout();
         let name = self.layouts.iter().find(|(id, _)| id == layout);
-        let name = name.map_or(layout, |(_, name)| name).clone();
+        let name = name.map_or(layout, |(_, name)| name).to_string();
         widgets::card(ui, |ui| {
             widgets::row(ui, "Layout", |ui| {
                 if ui.button("Change").clicked() {
@@ -182,14 +187,7 @@ impl SettingsPage {
                 }
                 value(ui, &name);
             });
-            widgets::row(ui, "Alt+Tab and Super key", |ui| {
-                if ui.button("Set up").clicked() {
-                    let class = "KeyboardShortcutsPrompt";
-                    call_java(&shared.android_app, class, "show", |_| {
-                        Ok(vec![true.into()])
-                    });
-                }
-            });
+            bridge(ui, shared, Bridge::Keyboard);
         });
         title(ui, "Shortcuts");
         widgets::card(ui, |ui| {
@@ -219,10 +217,10 @@ impl SettingsPage {
         let area = ScrollArea::vertical().auto_shrink(false);
         let shown = area.show_rows(ui, 32.0, found.len(), |ui, rows| {
             for (id, name) in &found[rows] {
-                let chosen = shared.settings.layout == *id;
+                let chosen = shared.settings.layout() == id;
                 let symbol = if chosen { "check" } else { "" };
                 if widgets::sidebar_item(ui, symbol, name, chosen).clicked() {
-                    shared.settings.layout = id.clone();
+                    shared.settings.layout = Some(id.clone());
                     // To try it out.
                     self.focus_search = true;
                 }
@@ -324,7 +322,7 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
                 settings.toggle_dark();
             }
         });
-        widgets::row(ui, "Accent color", |ui| accents(ui, &mut settings.accent));
+        widgets::row(ui, "Accent color", |ui| accents(ui, settings));
         widgets::row(ui, "Hide the dock when a window needs its place", |ui| {
             widgets::switch(ui, &mut settings.hide_dock);
         });
@@ -366,30 +364,74 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
     widgets::card(ui, |ui| {
         widgets::row(ui, "More in Android settings", |ui| {
             if ui.button("Open").clicked() {
-                system::open_android_settings(&shared.android_app);
+                bridges::open(&shared.android_app, &bridges::APP);
             }
         });
     });
 }
 
+fn phone(ui: &mut Ui, shared: &Shared) {
+    widgets::card(ui, |ui| {
+        for it in Bridge::ALL {
+            bridge(ui, shared, it);
+        }
+    });
+    title(ui, "In Android");
+    widgets::card(ui, |ui| {
+        ui.add_space(6.0);
+        for door in DOORS {
+            if widgets::sidebar_item(ui, door.symbol, door.name, false).clicked() {
+                bridges::open(&shared.android_app, door);
+            }
+        }
+        ui.add_space(6.0);
+    });
+}
+
+fn bridge(ui: &mut Ui, shared: &Shared, bridge: Bridge) {
+    let state = bridge.state();
+    if state == State::Unavailable {
+        return;
+    }
+    let text = match state {
+        State::On => "Change",
+        _ => "Connect",
+    };
+    widgets::row(ui, bridge.about().name, |ui| {
+        if ui.button(text).clicked() {
+            bridges::connect(&shared.android_app, bridge, None);
+        }
+        match state {
+            State::On => value(ui, "Connected"),
+            State::Waiting => value(ui, bridges::waiting()),
+            _ => {}
+        }
+    });
+}
+
 /// A dot for each, with a white one in what is chosen.
-fn accents(ui: &mut Ui, chosen: &mut String) {
+fn accents(ui: &mut Ui, settings: &mut Settings) {
     ui.spacing_mut().item_spacing.x = 0.0;
+    let android = settings.android_accent.map(|it| (ANDROID, it));
+    let all = theme::ACCENTS.into_iter().rev().chain(android);
     // The row starts at the right, where the last one ends with it.
-    for (index, (name, color)) in theme::ACCENTS.into_iter().rev().enumerate() {
+    for (index, (name, color)) in all.enumerate() {
         let width = if index == 0 { 23.0 } else { 28.0 };
         let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
         let (center, painter) = (rect.left_center() + vec2(14.0, 0.0), ui.painter());
         painter.circle_filled(center, 9.0, color);
-        if chosen == name {
+        if settings.accent == name {
             painter.circle_filled(center, 3.5, theme::LIGHT);
         } else if response.hovered() {
             let line = Stroke::new(2.0, color.gamma_multiply(0.5));
             painter.circle_stroke(center, 11.5, line);
         }
-        let name = name[..1].to_uppercase() + &name[1..];
-        if response.on_hover_text(&name).clicked() {
-            *chosen = name.to_lowercase();
+        let hint = match name {
+            ANDROID => "Same as Android".into(),
+            _ => name[..1].to_uppercase() + &name[1..],
+        };
+        if response.on_hover_text(hint).clicked() {
+            settings.accent = name.into();
         }
     }
 }

@@ -8,7 +8,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-/** Without the bars of Android, and always on. */
+/** Without the bars of Android, always on, and with all keys. */
 final class FullScreen {
     private FullScreen() {}
 
@@ -18,6 +18,7 @@ final class FullScreen {
             public void run() {
                 Window window = activity.getWindow();
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                KeyboardShortcutsPrompt.capture(window);
                 window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);

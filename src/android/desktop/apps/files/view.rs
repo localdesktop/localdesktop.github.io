@@ -8,10 +8,13 @@ use egui::{
 };
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 
-use super::{part, words, Browser, Clip, Command, File, Sort, Task};
-use crate::android::desktop::{
-    server::Files,
-    shell::{file_icons, icons, theme, widgets, Action, Shared},
+use super::{part, tab::Gate, words, Browser, Clip, Command, File, Sort, Task};
+use crate::android::{
+    bridges::{self, Bridge, State},
+    desktop::{
+        server::Files,
+        shell::{file_icons, icons, theme, widgets, Action, Shared},
+    },
 };
 
 const MARGIN: f32 = 10.0;
@@ -71,6 +74,10 @@ impl Browser {
     /// Returns whether they are scrolled.
     pub fn files(&mut self, ui: &mut Ui, shared: &mut Shared, narrow: bool) -> bool {
         let mut all = ui.max_rect();
+        if let Some(gate) = self.tab().gate {
+            self.closed(ui, shared, gate);
+            return false;
+        }
         let list = narrow || self.view.list;
         if list && !narrow {
             let (header, below) = all.split_top_bottom_at_y(all.top() + HEADER);
@@ -122,6 +129,29 @@ impl Browser {
         });
         self.empty(ui, all);
         shown.state.clamped_offset().y > 0.0
+    }
+
+    /// In place of the files, as long as Android doesn't show them.
+    fn closed(&self, ui: &mut Ui, shared: &Shared, gate: Gate) {
+        let waits = Bridge::Files.state() == State::Waiting;
+        let (text, button) = match gate {
+            Gate::Connect if waits => (bridges::waiting(), "Connect"),
+            Gate::Connect => (Bridge::Files.about().text, "Connect"),
+            Gate::Restart => ("Android shows it after a restart", "Restart"),
+        };
+        let palette = theme::palette(ui.visuals());
+        let top = (ui.available_height() / 2.0 - 90.0).max(8.0);
+        ui.add_space(top);
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 12.0;
+            let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+            icons::paint(ui, "phone", rect.center(), 48.0, palette.muted);
+            ui.colored_label(palette.muted, text);
+            ui.spacing_mut().interact_size.y = 40.0;
+            if widgets::primary_button(ui, button).clicked() {
+                self.open_gate(shared);
+            }
+        });
     }
 
     fn empty(&self, ui: &Ui, all: Rect) {

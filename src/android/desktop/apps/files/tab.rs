@@ -10,8 +10,17 @@ use egui::{Key, Ui};
 
 use super::{
     folder::{File, Folder, Listing, Search, Tools},
+    linux::Linux,
     Sort, View,
 };
+use crate::android::bridges::{self, Bridge};
+
+/// What Android wants before it shows a folder.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Gate {
+    Connect,
+    Restart,
+}
 
 pub struct Renaming {
     pub path: PathBuf,
@@ -30,6 +39,7 @@ pub struct Tab {
     pub listing: Listing,
     /// The folder can be changed.
     pub writable: bool,
+    pub gate: Option<Gate>,
     pub search: Option<String>,
     deeper: Option<Search>,
     pub typed_path: Option<String>,
@@ -53,7 +63,9 @@ pub struct Tab {
 impl Tab {
     /// In a folder, or in that of a file, which gets selected.
     pub fn open(start: PathBuf, tools: &Tools) -> Self {
-        let is_folder = tools.linux.content(&start).is_dir();
+        // Android may not let us look at a stick yet.
+        let is_volume = bridges::volumes().iter().any(|it| it.path == start);
+        let is_folder = is_volume || tools.linux.content(&start).is_dir();
         let place = start
             .parent()
             .filter(|_| !is_folder)
@@ -64,6 +76,7 @@ impl Tab {
             folder: Folder::open(&place, tools),
             listing: Ok(Vec::new()),
             writable: tools.linux.may_change(&place),
+            gate: None,
             back: Vec::new(),
             ahead: Vec::new(),
             search: None,
@@ -82,8 +95,25 @@ impl Tab {
         }
     }
 
+    fn gate(&self, linux: &Linux) -> Option<Gate> {
+        let volumes = bridges::volumes();
+        let volume = volumes.iter().find(|it| self.place.starts_with(&it.path));
+        if !Bridge::Files.is_on() && linux.is_shared(&linux.real(&self.place)) {
+            Some(Gate::Connect)
+        } else {
+            volume.filter(|it| it.needs_restart).map(|_| Gate::Restart)
+        }
+    }
+
     /// Take in what threads found out.
-    pub fn update(&mut self) {
+    pub fn update(&mut self, tools: &Tools) {
+        let gate = self.gate(&tools.linux);
+        if std::mem::replace(&mut self.gate, gate) != gate {
+            self.refresh(tools);
+        }
+        if tools.linux.is_unplugged(&self.place) {
+            self.go(tools.linux.home.clone(), tools);
+        }
         if let Some(listing) = self.folder.news() {
             self.listing = listing;
             self.stale = true;

@@ -141,7 +141,11 @@ fn canonical_host(host: &Path) -> std::io::Result<PathBuf> {
         std::fs::symlink_metadata(&lexical)?;
         return Ok(lexical);
     }
-    lexical.canonicalize()
+    match lexical.canonicalize() {
+        // Android only lets apps pass through `/mnt/media_rw`, not look at it.
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => Ok(lexical),
+        result => result,
+    }
 }
 
 /// `path` made absolute against `base`, with `.`, `..` and repeated or trailing `/` removed.

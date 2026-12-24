@@ -4,11 +4,14 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.graphics.Canvas;
@@ -31,6 +34,7 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -90,7 +94,54 @@ public final class ClipboardProvider extends ContentProvider {
         // One type, and that of all links.
         intent.setType(types.getMimeTypeCount() == 2 ? types.getMimeType(0) : "*/*");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        activity.startActivity(Intent.createChooser(intent, null));
+        choose(activity, intent);
+    }
+
+    /** Our own app is no choice. */
+    private static void choose(Activity activity, Intent intent) {
+        ComponentName[] ours = {new ComponentName(activity, BridgeActivity.class)};
+        activity.startActivity(Intent.createChooser(intent, null)
+                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, ours));
+    }
+
+    static void openFile(Activity activity, String file) {
+        Uri uri = uris(activity, file).get(0);
+        start(activity, new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, typeOf(file))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
+
+    static void openLink(Activity activity, String link) {
+        boolean isMail = link.startsWith("mailto:");
+        String action = isMail ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW;
+        start(activity, new Intent(action, Uri.parse(link)));
+    }
+
+    /** Opens the only app for this, or the one the user chose once and for all. Or lets him choose. */
+    private static void start(Activity activity, Intent intent) {
+        PackageManager packages = activity.getPackageManager();
+        int flags = PackageManager.MATCH_DEFAULT_ONLY;
+        ResolveInfo chosen = packages.resolveActivity(intent, flags);
+        List<ComponentName> apps = new ArrayList<>();
+        for (ResolveInfo it : packages.queryIntentActivities(intent, flags)) {
+            ComponentName app = new ComponentName(it.activityInfo.packageName, it.activityInfo.name);
+            if (app.getPackageName().equals(activity.getPackageName())) {
+                continue;
+            }
+            // Without a choice that is Android's own page that asks for it.
+            if (chosen != null && app.getClassName().equals(chosen.activityInfo.name)) {
+                apps.clear();
+                apps.add(app);
+                break;
+            }
+            apps.add(app);
+        }
+        if (apps.size() == 1) {
+            activity.startActivity(AndroidApps.beside(activity, intent.setComponent(apps.get(0))));
+        } else {
+            // Not next to us: Android's page would be in the way, and leaves half of the screen black.
+            choose(activity, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
     }
 
     /** Android goes on with it, while the finger or the button is still down. */
@@ -182,37 +233,76 @@ public final class ClipboardProvider extends ContentProvider {
             Uri uri = clip.getItemAt(i).getUri();
             if (uri == null) {
                 texts.add(clip.getItemAt(i).coerceToText(activity));
-            } else if ("content".equals(uri.getScheme()) && !String.valueOf(uri.getAuthority())
-                    .endsWith(activity.getPackageName() + ".clipboard")) {
+            } else if (isForeign(activity, uri)) {
                 // A link to a file only we can read may come from an app that wants it.
                 uris.add(uri);
             }
         }
         final long received = nativeOnDrop(uris.isEmpty() ? TextUtils.join("\n", texts) : null);
         final DragAndDropPermissions permissions = activity.requestDragAndDropPermissions(event);
+        open(activity, uris, "r", received, new Runnable() {
+            @Override
+            public void run() {
+                if (permissions != null) {
+                    permissions.release();
+                }
+            }
+        });
+    }
+
+    static boolean isForeign(Context context, Uri uri) {
+        return "content".equals(uri.getScheme())
+                && !String.valueOf(uri.getAuthority()).contains(context.getPackageName() + ".");
+    }
+
+    /** Opens files of other apps for Linux, which finds them at {@code received}. */
+    static void open(final Context context, final List<Uri> uris, final String mode,
+            final long received, final Runnable then) {
         // The app that has the files may take its time.
         new Thread() {
             @Override
             public void run() {
-                ContentResolver resolver = activity.getContentResolver();
+                ContentResolver resolver = context.getContentResolver();
                 List<String> names = new ArrayList<>();
                 int[] files = new int[uris.size()];
                 for (Uri uri : uris) {
                     try {
                         String name = name(resolver, uri);
-                        files[names.size()] = resolver.openFileDescriptor(uri, "r").detachFd();
+                        ParcelFileDescriptor file = resolver.openFileDescriptor(uri, mode);
+                        files[names.size()] = (mode.equals("w") ? pour(file) : file).detachFd();
                         names.add(name);
                     } catch (IOException | RuntimeException e) {
-                        Log.w("ClipboardProvider", "Failed to open a dropped file", e);
+                        Log.w("ClipboardProvider", "Failed to open a file", e);
                     }
                 }
                 files = Arrays.copyOf(files, names.size());
                 nativeOnOpened(received, TextUtils.join("\0", names), files);
-                if (permissions != null) {
-                    permissions.release();
+                then.run();
+            }
+        }.start();
+    }
+
+    /**
+     * What gets written to the result ends up in this file. Its app only gets to know that it is
+     * complete if we close it here, and may upload it then.
+     */
+    private static ParcelFileDescriptor pour(final ParcelFileDescriptor file) throws IOException {
+        final ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+        new Thread() {
+            @Override
+            public void run() {
+                try (InputStream input = new ParcelFileDescriptor.AutoCloseInputStream(pipe[0]);
+                        OutputStream output = new ParcelFileDescriptor.AutoCloseOutputStream(file)) {
+                    byte[] part = new byte[64 * 1024];
+                    for (int length; (length = input.read(part)) >= 0; ) {
+                        output.write(part, 0, length);
+                    }
+                } catch (IOException e) {
+                    Log.w("ClipboardProvider", "Failed to write a file", e);
                 }
             }
         }.start();
+        return pipe[1];
     }
 
     private static String name(ContentResolver resolver, Uri uri) {
@@ -268,7 +358,8 @@ public final class ClipboardProvider extends ContentProvider {
 
     private static native long nativeOnDrop(String text);
 
-    private static native void nativeOnOpened(long received, String names, int[] files);
+    /** Without {@code names} there won't be any files. */
+    static native void nativeOnOpened(long received, String names, int[] files);
 
     @Override
     public boolean onCreate() {
@@ -277,7 +368,10 @@ public final class ClipboardProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        String name = uri.getLastPathSegment();
+        return typeOf(uri.getLastPathSegment());
+    }
+
+    static String typeOf(String name) {
         String extension = name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
         return type == null ? "application/octet-stream" : type;

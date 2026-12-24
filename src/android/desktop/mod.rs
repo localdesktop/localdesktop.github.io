@@ -1,5 +1,6 @@
 //! The desktop: shows the windows of Linux apps next to our own, and hands them the input.
 
+pub mod android_apps;
 mod apps;
 mod cursor;
 pub mod dbus;
@@ -137,7 +138,7 @@ impl Desktop {
         };
         let socket = format!("{}/run/user/{uid}/{name}", config::arch_fs_root());
         let settings = Settings::load();
-        let seat = Seat::new(Keyboard::new(&settings.layout));
+        let seat = Seat::new(Keyboard::new(settings.layout()));
         let waker = android_app.create_waker();
         // An app that is busy for a while would be disconnected once its events no longer fit.
         display.handle().set_default_max_buffer_size(EVENTS);
@@ -217,6 +218,7 @@ impl Desktop {
     pub fn resize(&mut self) {
         let look = Look::read(&self.android_app);
         self.shell.shared.settings.android_is_dark = look.is_dark;
+        self.shell.shared.settings.android_accent = look.accent;
         let external = external_display::with_surface(|surface| {
             surface.map(|surface| (surface.size, surface.density_dpi))
         });
@@ -812,6 +814,9 @@ impl Desktop {
         let refreshed = self.frame_clock.tick();
         // While there is nothing to draw to, clients get no frame callbacks and stop drawing.
         let showing = self.renderer.is_showing();
+        if !showing {
+            self.shell.hidden();
+        }
         if showing {
             if refreshed {
                 self.drawn_since_refresh = false;

@@ -1,6 +1,9 @@
 //! What apps tell the user: cards that come in at the top, and stay in the status panel.
 
-use std::time::{Duration, Instant};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 
 use egui::{
     emath::easing, pos2, text::LayoutJob, vec2, Area, Context, Frame, Id, Image, Label, Margin,
@@ -8,10 +11,16 @@ use egui::{
 };
 
 use super::{theme, widgets, Action, Shared};
-use crate::android::desktop::{
-    dbus::{Bus, Notice, Reason, Request},
-    pictures,
-    server::Server,
+use crate::android::{
+    bridges::Bridge,
+    desktop::{
+        dbus::{notify, Bus, Notice, Reason, Request},
+        pictures,
+        server::Server,
+        system,
+    },
+    proot::desktops,
+    utils::ndk::call_java,
 };
 
 const WIDTH: f32 = 360.0;
@@ -30,7 +39,7 @@ const DEFAULT: &str = "default";
 /// Whether a card is above the windows.
 #[derive(PartialEq)]
 enum Shown {
-    /// Until this time of egui's clock.
+    /// Until so many seconds after it arrived. The clock of egui stands still between frames.
     Until(f64),
     Leaving,
     No,
@@ -38,6 +47,8 @@ enum Shown {
 
 struct Card {
     notice: Notice,
+    /// What its actions do, if it is from us. The first one is also that of the card itself.
+    ours: Vec<Action>,
     arrived: Instant,
     shown: Shown,
     /// How far a finger moved it to the side.
@@ -58,13 +69,17 @@ pub struct Notices {
     pub bus: Bus,
     /// The newest first.
     cards: Vec<Card>,
+    /// How many were from us.
+    count: u32,
+    /// Some that Android may not show.
+    missed: bool,
 }
 
 /// What the user did to a card.
 enum Reaction {
     Close,
     Click,
-    Act(String),
+    Act(usize),
 }
 
 impl Notices {
@@ -72,6 +87,8 @@ impl Notices {
         Self {
             bus: Bus::new(ctx),
             cards: Vec::new(),
+            count: 0,
+            missed: false,
         }
     }
 
@@ -80,16 +97,43 @@ impl Notices {
         self.cards.iter().filter(|it| !it.seen).count()
     }
 
-    fn add(&mut self, ctx: &Context, notice: Notice) {
-        let now = ctx.input(|it| it.time);
+    /// Something of our own, and what can be done about it.
+    pub fn tell(&mut self, ctx: &Context, title: String, actions: Vec<(&'static str, Action)>) {
+        if desktops::chosen().command.is_some() {
+            thread::spawn(move || notify(&title, 0));
+            return;
+        }
+        // Apps count up from 1.
+        self.count += 1;
+        let named = actions.into_iter();
+        let named = named.map(|(name, it)| ((name.to_string(), name.to_string()), it));
+        let (actions, ours) = named.unzip();
+        let notice = Notice {
+            id: u32::MAX - self.count,
+            app: "Local Desktop".into(),
+            picture: None,
+            icons: vec!["files".into()],
+            entry: None,
+            title,
+            body: String::new(),
+            actions,
+            critical: false,
+            transient: false,
+            time: Some(Duration::from_secs(8)),
+        };
+        self.add(ctx, notice, ours);
+    }
+
+    fn add(&mut self, ctx: &Context, notice: Notice, ours: Vec<Action>) {
         let time = notice.time.map_or(f64::INFINITY, |it| it.as_secs_f64());
         let card = Card {
             arrived: Instant::now(),
-            shown: Shown::Until(now + time),
+            shown: Shown::Until(time),
             swiped: 0.0,
             closed: false,
             seen: false,
             notice,
+            ours,
         };
         let id = card.notice.id;
         let old = self.cards.iter().position(|it| it.notice.id == id);
@@ -131,32 +175,79 @@ impl Notices {
         }
     }
 
-    fn react(&mut self, id: u32, reaction: Reaction) {
-        let action = match reaction {
-            Reaction::Close => None,
-            Reaction::Click => {
-                let card = self.cards.iter().find(|it| it.notice.id == id);
-                let actions = card.map_or(&[][..], |it| &it.notice.actions);
-                let default = actions.iter().find(|(name, _)| name == DEFAULT);
-                default.map(|_| DEFAULT.into())
-            }
-            Reaction::Act(name) => Some(name),
+    fn react(&mut self, id: u32, reaction: Reaction, shared: &mut Shared) {
+        let mut cards = self.cards.iter_mut();
+        let Some(card) = cards.find(|it| it.notice.id == id && !it.closed) else {
+            return;
         };
-        if let Some(action) = action {
-            self.bus.act(id, &action);
+        let mut actions = card.notice.actions.iter();
+        let index = match reaction {
+            Reaction::Close => None,
+            Reaction::Click if !card.ours.is_empty() => Some(0),
+            Reaction::Click => actions.position(|(name, _)| name == DEFAULT),
+            Reaction::Act(index) => Some(index),
+        };
+        match index {
+            Some(index) if index < card.ours.len() => {
+                shared.actions.push(card.ours.swap_remove(index));
+            }
+            Some(index) => self.bus.act(id, &card.notice.actions[index].0),
+            None => {}
         }
         self.close(id, Reason::Dismissed);
     }
 
-    pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
+    /// Take in what apps want. `hidden`: nobody sees the desktop, so Android tells the user.
+    pub fn read(&mut self, ctx: &Context, shared: &mut Shared, hidden: bool) {
         for request in self.bus.requests.try_iter().collect::<Vec<_>>() {
             match request {
-                Request::Notify(notice) => self.add(ctx, notice),
-                Request::Withdraw(id) => self.close(id, Reason::Withdrawn),
+                Request::Notify(notice) => {
+                    if hidden {
+                        self.missed |= !Bridge::Notify.is_on();
+                        call_java(&shared.android_app, "Notices", "show", |env| {
+                            Ok(vec![
+                                (notice.id as i32).into(),
+                                env.new_string(&notice.app)?.into(),
+                                env.new_string(&notice.title)?.into(),
+                                env.new_string(&notice.body)?.into(),
+                            ])
+                        });
+                    }
+                    self.add(ctx, notice, Vec::new());
+                }
+                Request::Withdraw(id) => {
+                    if hidden {
+                        call_java(&shared.android_app, "Notices", "hide", |_| {
+                            Ok(vec![(id as i32).into()])
+                        });
+                    }
+                    self.close(id, Reason::Withdrawn);
+                }
                 Request::Open(app) => shared.actions.push(Action::Open(app)),
+                Request::Link(link) => system::open_link(&shared.android_app, &link),
             }
         }
+    }
 
+    /// The user sees the desktop again.
+    pub fn returned(&mut self, ctx: &Context, shared: &mut Shared) {
+        call_java(&shared.android_app, "Notices", "clear", |_| Ok(vec![]));
+        let missed = std::mem::take(&mut self.missed);
+        if missed && !std::mem::replace(&mut shared.settings.knows_notify, true) {
+            shared.settings.save();
+            let connect = Action::Connect(Bridge::Notify, None);
+            let text = "Linux notifications can show on the phone while you are away";
+            self.tell(ctx, text.into(), vec![("Connect", connect)]);
+        }
+    }
+
+    /// The user clicked on one in Android.
+    pub fn clicked(&mut self, id: u32, shared: &mut Shared) {
+        self.react(id, Reaction::Click, shared);
+    }
+
+    pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
+        self.read(ctx, shared, false);
         let screen = server.screen.rect();
         let width = WIDTH.min(screen.width() - 2.0 * GAP);
         // On a phone they fill the top, elsewhere they keep to the corner. The buttons of a
@@ -168,7 +259,6 @@ impl Notices {
             screen.right() - width - GAP
         };
         let mut top = server.work_area().top() + GAP;
-        let now = ctx.input(|it| it.time);
         // Ends before the next card.
         let shadow = Shadow {
             offset: [0, 3],
@@ -231,6 +321,7 @@ impl Notices {
             }
 
             if let Shown::Until(end) = &mut card.shown {
+                let now = card.arrived.elapsed().as_secs_f64();
                 if response.contains_pointer() || response.dragged() {
                     // Not while the user reads it.
                     *end = end.max(now + 2.0);
@@ -244,7 +335,7 @@ impl Notices {
             }
         }
         for (id, reaction) in reactions {
-            self.react(id, reaction);
+            self.react(id, reaction, shared);
         }
 
         for card in &mut self.cards {
@@ -257,7 +348,7 @@ impl Notices {
     }
 
     /// Those that are left, for the status panel. Nothing if there are none.
-    pub fn list(&mut self, ui: &mut Ui, shared: &Shared) {
+    pub fn list(&mut self, ui: &mut Ui, shared: &mut Shared) {
         if self.cards.iter().all(|it| it.closed) {
             return;
         }
@@ -292,7 +383,7 @@ impl Notices {
             reactions.extend(shown.inner.or(click).map(|it| (id, it)));
         }
         for (id, reaction) in reactions {
-            self.react(id, reaction);
+            self.react(id, reaction, shared);
         }
     }
 }
@@ -344,14 +435,15 @@ fn content(
                     ui.add(Label::new(line));
                 }
 
-                let buttons = notice.actions.iter().filter(|(name, _)| name != DEFAULT);
+                let buttons = notice.actions.iter().enumerate();
+                let buttons = buttons.filter(|(_, (name, _))| name != DEFAULT);
                 if buttons.clone().next().is_some() {
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                        for (name, label) in buttons {
+                        for (index, (_, label)) in buttons {
                             if ui.button(label).clicked() {
-                                reaction = Some(Reaction::Act(name.clone()));
+                                reaction = Some(Reaction::Act(index));
                             }
                         }
                     });

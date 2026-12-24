@@ -907,14 +907,17 @@ fn take_answers(r: &Reporter) -> Result<bool, String> {
 }
 
 /// Android's time zone.
-fn setup_time_zone() {
+pub fn setup_time_zone() {
     let mut zone = [0; libc::PROP_VALUE_MAX as usize];
     let name = c"persist.sys.timezone".as_ptr();
     let length = unsafe { libc::__system_property_get(name, zone.as_mut_ptr().cast()) };
     let zone = String::from_utf8_lossy(&zone[..length.max(0) as usize]);
     let link = Path::new(arch_fs_root()).join("etc/localtime");
-    let _ = fs::remove_file(&link);
-    let _ = symlink(format!("/usr/share/zoneinfo/{zone}"), link);
+    let zone = PathBuf::from(format!("/usr/share/zoneinfo/{zone}"));
+    if fs::read_link(&link).ok().as_ref() != Some(&zone) {
+        let _ = fs::remove_file(&link);
+        let _ = symlink(zone, link);
+    }
 }
 
 /// Settings and fixes that run on every start, after the slow steps, so updates reach old installs.

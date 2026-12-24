@@ -2,6 +2,7 @@
 
 mod bars;
 mod dialogs;
+mod documents;
 mod folder;
 mod jobs;
 mod linux;
@@ -13,7 +14,7 @@ pub mod words;
 
 use std::{
     collections::VecDeque,
-    fs, iter,
+    iter,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -27,7 +28,7 @@ use self::{
     folder::{File, Tools, PLACES},
     jobs::{Answer, Change, Origin, Task},
     linux::Linux,
-    tab::{Renaming, Tab},
+    tab::{Gate, Renaming, Tab},
     thumbnails::Thumbnails,
 };
 pub use self::{
@@ -36,6 +37,7 @@ pub use self::{
 };
 use super::{App, OurApp};
 use crate::android::{
+    bridges::{self, Bridge},
     desktop::{
         entries::Entry,
         menus::{menu, Item, Menu},
@@ -46,6 +48,7 @@ use crate::android::{
             widgets::{TabWish, TABS},
             Action, Shared,
         },
+        system,
     },
     proot::account::hard_link,
     utils::ndk::call_java,
@@ -112,6 +115,9 @@ enum Command {
     Terminal,
     Share,
     Keep,
+    OpenInAndroid,
+    SaveToAndroid,
+    FromAndroid,
     Properties,
     SelectAll,
     HiddenFiles,
@@ -152,6 +158,9 @@ impl Command {
             Self::Terminal => ("terminal", "Open in terminal", ""),
             Self::Share => ("share", "Share", ""),
             Self::Keep => ("sidebar", "Add to sidebar", ""),
+            Self::OpenInAndroid => ("phone", "Open in Android", ""),
+            Self::SaveToAndroid => ("up", "Save to Android app", ""),
+            Self::FromAndroid => ("phone", "From Android apps", ""),
             Self::Properties => ("info", "Properties", "Alt+Enter"),
             Self::SelectAll => ("", "Select all", "Ctrl+A"),
             Self::HiddenFiles => ("", "Hidden files", "Ctrl+H"),
@@ -289,9 +298,19 @@ impl Browser {
         }
     }
 
+    fn open_gate(&self, shared: &Shared) {
+        match self.tab().gate {
+            Some(Gate::Connect) => bridges::connect(&shared.android_app, Bridge::Files, None),
+            Some(Gate::Restart) => system::restart(&shared.android_app),
+            None => {}
+        }
+    }
+
     /// Take in what threads found out.
     fn update(&mut self, ui: &Ui, shared: &Shared) {
-        self.tabs.iter_mut().for_each(Tab::update);
+        for tab in &mut self.tabs {
+            tab.update(&self.tools);
+        }
         let news: Vec<_> = self.job.iter().flat_map(|it| it.news.try_iter()).collect();
         for news in news {
             match news {
@@ -395,6 +414,7 @@ impl Browser {
         let count = self.tabs.len();
         let tab = &mut self.tabs[self.active];
         match command {
+            Command::Open if tab.gate.is_some() => self.open_gate(shared),
             Command::Open => match &files[..] {
                 [folder] if folder.is_folder => tab.go(folder.path.clone(), &self.tools),
                 files => {
@@ -509,9 +529,13 @@ impl Browser {
                     .actions
                     .push(Action::Open(OurApp::Terminal(Some(command))));
             }
-            Command::Share => {
+            Command::Share | Command::OpenInAndroid => {
                 let files = for_android(&paths);
-                call_java(&shared.android_app, "ClipboardProvider", "share", |env| {
+                let method = match command {
+                    Command::Share => "share",
+                    _ => "openFile",
+                };
+                call_java(&shared.android_app, "ClipboardProvider", method, |env| {
                     Ok(vec![env.new_string(files)?.into()])
                 });
             }
@@ -520,6 +544,24 @@ impl Browser {
                     let home = &self.tools.linux.home;
                     shared.settings.files.keep(home, &folder.path);
                 }
+            }
+            Command::SaveToAndroid => {
+                if let [file] = &paths[..] {
+                    let to = Received::default();
+                    call_java(&shared.android_app, "BridgeActivity", "create", |env| {
+                        let name = env.new_string(jobs::name(file))?;
+                        Ok(vec![(Arc::into_raw(to.clone()) as i64).into(), name.into()])
+                    });
+                    self.tasks.push_back(Task::Save(file.clone(), to));
+                }
+            }
+            Command::FromAndroid if tab.writable => {
+                let files = Received::default();
+                call_java(&shared.android_app, "BridgeActivity", "pick", |_| {
+                    Ok(vec![(Arc::into_raw(files.clone()) as i64).into()])
+                });
+                let folder = tab.place.clone();
+                self.tasks.push_back(Task::Receive(files, folder));
             }
             Command::Properties => self.dialog = Some(self.properties(files)),
             Command::SelectAll => {
@@ -570,11 +612,7 @@ impl Browser {
         };
         let path = self.linux().free(&self.tab().place.join(title));
         let host = self.linux().host(&path);
-        let made = match folder {
-            true => self.linux().create_folder(&host, 0o755),
-            false => fs::File::create_new(&host).and_then(|_| self.linux().own(&host, 0o644)),
-        };
-        if made.is_err() {
+        if self.linux().create(&host, folder).is_err() {
             return self.tell(ui, format!("{title}: it didn't work"));
         }
         let files = vec![(path.clone(), Origin::New(jobs::print(&host)))];
@@ -783,7 +821,7 @@ impl App for Browser {
             if self.dragged.is_none() {
                 self.dragged = shared.drag.take_if(|_| takes);
             }
-            self.side(&mut side, &mut shared.settings.files);
+            self.side(&mut side, shared);
         }
         self.take();
         if takes {

@@ -2,13 +2,15 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use android_activity::AndroidApp;
 use egui::{
-    pos2, vec2, Align2, Color32, Frame, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response,
-    ScrollArea, Sense, Ui,
+    pos2, vec2, Align, Align2, Color32, Frame, Layout, Popup, PopupCloseBehavior, Pos2, Rect,
+    RectAlign, Response, ScrollArea, Sense, Ui,
 };
 
 use super::{icons, notices::Notices, theme, widgets, Action, Shared};
 use crate::android::{
+    bridges::{self, Door},
     desktop::{
         apps::{files::words::Date, OurApp},
         system::{self, Network},
@@ -119,23 +121,55 @@ fn panel(ui: &mut Ui, shared: &mut Shared) {
             right.close();
         }
     });
-    widgets::volume(ui);
+    let height = 32.0;
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), height),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            if widgets::icon_button(ui, "forward", bridges::SOUND.name).clicked() {
+                bridges::open(&shared.android_app, &bridges::SOUND);
+                ui.close();
+            }
+            let room = vec2(ui.available_width(), height);
+            let layout = Layout::left_to_right(Align::Center);
+            ui.allocate_ui_with_layout(room, layout, widgets::volume);
+        },
+    );
 
     ui.horizontal(|ui| {
+        let app = &shared.android_app;
         let muted = theme::palette(ui.visuals()).muted;
         let (symbol, name) = network(state.network);
-        let (rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        icons::paint(ui, symbol, rect.center(), 18.0, muted);
-        ui.colored_label(muted, name);
+        door(ui, name, app, &bridges::INTERNET, |ui, at| {
+            icons::paint(ui, symbol, at, 18.0, muted);
+        });
         if let Some(percent) = state.battery {
-            ui.add_space(8.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(20.0, 32.0), Sense::hover());
-            battery(ui, rect.center(), percent, state.charging, muted);
             let charging = state.charging && percent < 100;
             let charging = if charging { ", charging" } else { "" };
-            ui.colored_label(muted, format!("{percent}%{charging}"));
+            let text = format!("{percent}%{charging}");
+            door(ui, &text, app, &bridges::BATTERY, |ui, at| {
+                battery(ui, at, percent, state.charging, muted);
+            });
         }
     });
+}
+
+/// Something of Android, which leads there.
+fn door(ui: &mut Ui, text: &str, app: &AndroidApp, door: &Door, symbol: impl FnOnce(&Ui, Pos2)) {
+    let muted = theme::palette(ui.visuals()).muted;
+    let text = widgets::line(ui, text.into(), theme::font(), muted, f32::INFINITY);
+    let size = vec2(text.size().x + 56.0, 32.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    widgets::ground(ui, &response, rect, muted, false);
+    let arrow = rect.right_center() - vec2(13.0, 0.0);
+    icons::paint(ui, "forward", arrow, 14.0, muted);
+    symbol(ui, rect.left_center() + vec2(16.0, 0.0));
+    let at = rect.left_center() + vec2(32.0, -text.size().y / 2.0);
+    ui.painter().galley(at, text, muted);
+    if response.on_hover_text(door.name).clicked() {
+        bridges::open(app, door);
+        ui.close();
+    }
 }
 
 /// A large button that can be on.

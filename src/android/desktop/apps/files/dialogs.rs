@@ -102,6 +102,9 @@ impl Browser {
         items.extend([Command::Copy, Command::CopyPath].map(Some));
         if files.iter().all(|it| !it.is_folder) {
             items.push(Some(Command::Share));
+            if one.is_some() {
+                items.extend([Command::OpenInAndroid, Command::SaveToAndroid].map(Some));
+            }
         }
         let home = &self.linux().home;
         if one.is_some_and(|it| it.is_folder && self.view.place_of(home, &it.path).is_none()) {
@@ -130,7 +133,7 @@ impl Browser {
         let mut items = Vec::new();
         if self.tab().writable {
             items.extend([Command::NewFolder, Command::NewFile, Command::Paste].map(Some));
-            items.push(None);
+            items.extend([Some(Command::FromAndroid), None]);
         }
         items.extend(
             [
@@ -194,7 +197,15 @@ impl Browser {
                 if let Some(app) = &app {
                     shared.actions.push(app.start(Some(file)));
                 }
-                let cancel = buttons(&mut ui, |ui| ui.button("Cancel").clicked().then_some(()));
+                let cancel = buttons(&mut ui, |ui| {
+                    let cancel = ui.button("Cancel").clicked();
+                    let (_, name, _) = Command::OpenInAndroid.look();
+                    let in_android = ui.button(name).clicked();
+                    if in_android {
+                        self.asked.push(Command::OpenInAndroid);
+                    }
+                    (cancel || in_android).then_some(())
+                });
                 app.is_some() || cancel.is_some() || escape
             }
             Dialog::Delete(files) => {

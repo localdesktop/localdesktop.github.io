@@ -35,6 +35,9 @@ const NAMES: [&str; 4] = [
     "com.canonical.AppMenu.Registrar",
 ];
 
+/// Links that Android has better apps for.
+const FOR_ANDROID: [&str; 4] = ["mailto", "tel", "geo", "market"];
+
 /// The largest picture of a notification, in pixels.
 const LARGEST_PICTURE: usize = 1024;
 
@@ -44,6 +47,8 @@ pub enum Request {
     /// The notification with this id is no longer needed.
     Withdraw(u32),
     Open(OurApp),
+    /// It is for an app of Android.
+    Link(String),
 }
 
 /// A notification.
@@ -271,6 +276,13 @@ impl Service {
                 self.ask(Request::Open(OurApp::Terminal(command.map(Into::into))));
             }
             "Settings" => self.ask(Request::Open(OurApp::Settings)),
+            "Android" => {
+                let link = first.and_then(Value::text).unwrap_or_default();
+                let mut known = FOR_ANDROID.iter();
+                if known.any(|it| link.split(':').next() == Some(it)) {
+                    self.ask(Request::Link(link.into()));
+                }
+            }
             "Ping" => {}
             _ => return Err("org.freedesktop.DBus.Error.UnknownMethod"),
         }
@@ -428,11 +440,16 @@ NoDisplay=true
     entry("files", "Files", "system-file-manager", folders);
     entry("terminal", "Terminal", "utilities-terminal", "");
     entry("settings", "Settings", "preferences-system", "");
+    let types = FOR_ANDROID.map(|it| format!("x-scheme-handler/{it}"));
+    let links = format!(" %u\nMimeType={};", types.join(";"));
+    entry("android", "Android", "phone", &links);
+    let links = types.map(|it| format!("{it}=android.desktop\n")).concat();
     // The defaults of this desktop alone, below the user's own.
     write_file(
         "etc/xdg/localdesktop-mimeapps.list",
-        "[Default Applications]
-inode/directory=files.desktop
+        format!(
+            "[Default Applications]
+{links}inode/directory=files.desktop
 x-scheme-handler/http=firefox.desktop
 x-scheme-handler/https=firefox.desktop
 text/html=firefox.desktop
@@ -445,7 +462,8 @@ image/jpeg=org.kde.gwenview.desktop
 image/png=org.kde.gwenview.desktop
 image/svg+xml=org.kde.gwenview.desktop
 image/webp=org.kde.gwenview.desktop
-",
+"
+        ),
         0o644,
     );
     // GLib and others start this for apps that need a terminal.

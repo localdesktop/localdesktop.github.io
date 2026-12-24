@@ -234,8 +234,10 @@ fn create_mount_point(cfg: &Config, b: &Bind) {
     if fs::lstat_type(&target).is_ok() {
         return;
     }
-    let host_is_dir = fs::stat(b.host.as_os_str().as_bytes())
-        .is_ok_and(|st| st.st_mode & libc::S_IFMT == libc::S_IFDIR);
+    let host_is_dir = match fs::stat(b.host.as_os_str().as_bytes()) {
+        Ok(st) => st.st_mode & libc::S_IFMT == libc::S_IFDIR,
+        Err(error) => error == Errno::EACCES,
+    };
     let _ = if host_is_dir {
         fs::mkdir(&target, 0o755)
     } else {

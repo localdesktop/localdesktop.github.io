@@ -15,7 +15,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <!-- The apps we list and open. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <!-- extractNativeLibs: proot and its loader are executed from the native library directory.
          enableOnBackInvokedCallback: or Android 16 keeps the back gesture for itself. -->
@@ -25,6 +35,7 @@
         android:theme="@android:style/Theme.Light.NoTitleBar"
         android:hasCode="true"
         android:extractNativeLibs="true"
+        android:requestLegacyExternalStorage="true"
         android:enableOnBackInvokedCallback="false">
 
         <meta-data android:name="com.samsung.android.dex.launchwidth" android:value="0" />
@@ -45,6 +56,34 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Takes what other apps share, and the answers to what we ask Android. -->
+        <activity
+            android:name="io.github.localdesktop.BridgeActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode|navigation|touchscreen"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <!-- Not everything: Android calls its folders a type, too. -->
+                <data android:mimeType="application/*" />
+                <data android:mimeType="audio/*" />
+                <data android:mimeType="font/*" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="video/*" />
             </intent-filter>
         </activity>
 
@@ -98,5 +137,17 @@
             android:authorities="io.github.localdesktop.clipboard"
             android:grantUriPermissions="true"
             android:exported="false" />
+
+        <!-- "Local Desktop" in Android's file picker. -->
+        <provider
+            android:name="io.github.localdesktop.LinuxFiles"
+            android:authorities="io.github.localdesktop.documents"
+            android:permission="android.permission.MANAGE_DOCUMENTS"
+            android:grantUriPermissions="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
     </application>
 </manifest>

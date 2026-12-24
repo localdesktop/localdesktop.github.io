@@ -103,8 +103,8 @@ impl Tools {
                 && !files.iter().any(|it| it.path.ends_with("Android"))
             {
                 let host = self.linux.host_of(shared);
-                let kind = fs::metadata(&host).map_err(explain)?.file_type();
-                files.extend(self.file(shared.clone(), host, kind, details));
+                let kind = fs::metadata(&host).ok().map(|it| it.file_type());
+                files.extend(kind.and_then(|it| self.file(shared.clone(), host, it, details)));
             }
         }
         Ok(files)

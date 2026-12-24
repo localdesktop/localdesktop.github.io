@@ -29,12 +29,16 @@ pub struct Settings {
     dark: Option<bool>,
     #[serde(skip)]
     pub android_is_dark: bool,
-    /// One of `theme::ACCENTS`.
+    /// One of `theme::ACCENTS`, or `ANDROID`.
     pub accent: String,
+    #[serde(skip)]
+    pub android_accent: Option<Color32>,
     /// How much larger everything is than what fits the screen, in pixels per point.
     pub extra_scale: f32,
-    /// Of the keyboard: see `Keyboard::new`.
-    pub layout: String,
+    /// Of the keyboard: see `Keyboard::new`. Until it is set, that of the one Android has.
+    pub layout: Option<String>,
+    #[serde(skip)]
+    pub android_layout: Option<String>,
     /// The names of the apps that are always in the dock.
     pub pinned: Vec<String>,
     /// The dock leaves its place to windows.
@@ -42,7 +46,12 @@ pub struct Settings {
     /// Windows have their buttons where the Mac has them, and not where Windows does.
     pub mac_buttons: bool,
     pub files: View,
+    /// Linux could show notifications on the phone, and the user knows.
+    pub knows_notify: bool,
 }
+
+/// The accent of the phone.
+pub const ANDROID: &str = "android";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -50,14 +59,17 @@ impl Default for Settings {
             dark: None,
             android_is_dark: false,
             accent: theme::ACCENTS[0].0.into(),
+            android_accent: None,
             extra_scale: 0.0,
-            layout: "us".into(),
+            layout: None,
+            android_layout: None,
             pinned: ["files", "firefox", "terminal", "settings"]
                 .map(Into::into)
                 .into(),
             hide_dock: false,
             mac_buttons: false,
             files: View::default(),
+            knows_notify: false,
         }
     }
 }
@@ -208,7 +220,22 @@ impl Settings {
         self.dark = Some(!self.is_dark()).filter(|it| *it != self.android_is_dark);
     }
 
+    pub fn layout(&self) -> &str {
+        let layout = self.layout.as_ref().or(self.android_layout.as_ref());
+        layout.map_or("us", |it| it)
+    }
+
+    /// Its name, or that of the most similar one, since other apps only know a few.
     pub fn accent(&self) -> (&'static str, Color32) {
+        let android = self.android_accent.filter(|_| self.accent == ANDROID);
+        if let Some(color) = android {
+            let far = |other: Color32| -> i32 {
+                let parts = color.to_array().into_iter().zip(other.to_array());
+                parts.map(|(a, b)| (a as i32 - b as i32).pow(2)).sum()
+            };
+            let nearest = theme::ACCENTS.iter().min_by_key(|it| far(it.1));
+            return (nearest.unwrap_or(&theme::ACCENTS[0]).0, color);
+        }
         let chosen = theme::ACCENTS.iter().find(|it| it.0 == self.accent);
         *chosen.unwrap_or(&theme::ACCENTS[0])
     }

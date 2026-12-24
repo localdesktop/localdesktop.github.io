@@ -22,6 +22,8 @@ const MARGIN: f32 = 12.0;
 const FIELD: f32 = 40.0;
 const TILE: Vec2 = vec2(100.0, 104.0);
 const PICTURE: f32 = 48.0;
+/// Above the apps of Android.
+const TITLE: f32 = 36.0;
 
 #[derive(Default)]
 pub struct Launcher {
@@ -105,7 +107,7 @@ impl Launcher {
             self.keys(ui, shared, columns, focus);
         }
         self.search(ui, field);
-        let found = self.found(shared);
+        let (found, linux) = self.found(shared);
         if found.is_empty() {
             let color = theme::palette(ui.visuals()).muted;
             let (at, align) = (grid.center(), Align2::CENTER_CENTER);
@@ -115,16 +117,27 @@ impl Launcher {
         }
 
         let tile = vec2(grid.width() / columns as f32, TILE.y);
-        let height = found.len().div_ceil(columns) as f32 * tile.y + MARGIN;
+        let top = |row: usize| {
+            let below = row >= linux.div_ceil(columns) && linux < found.len();
+            row as f32 * tile.y + if below { TITLE } else { 0.0 }
+        };
+        let (last, _) = cell(found.len() - 1, linux, columns);
+        let height = top(last) + tile.y + MARGIN;
         let mut ui = ui.new_child(UiBuilder::new().max_rect(grid));
         let area = ScrollArea::vertical().auto_shrink(false);
         area.show_viewport(&mut ui, |ui, viewport| {
             ui.set_height(height);
             let start = ui.min_rect().min;
             let place = |index: usize| {
-                let (row, column) = (index / columns, index % columns);
-                Rect::from_min_size(start + vec2(column as f32, row as f32) * tile, tile)
+                let (row, column) = cell(index, linux, columns);
+                Rect::from_min_size(start + vec2(column as f32 * tile.x, top(row)), tile)
             };
+            if linux < found.len() {
+                let at = place(linux).min - vec2(-8.0, TITLE / 2.0);
+                let (align, font) = (Align2::LEFT_CENTER, theme::bold_font());
+                let color = theme::palette(ui.visuals()).text;
+                ui.painter().text(at, align, "Android apps", font, color);
+            }
             if std::mem::take(&mut self.scrolls) {
                 ui.scroll_to_rect(place(self.selected.unwrap_or(0)), None);
             }
@@ -160,26 +173,32 @@ impl Launcher {
             self.open = false;
         }
         let start = pressed(ui, Key::Enter);
-        let mut by = 0;
-        for (key, step) in [
-            (Key::ArrowLeft, -1),
-            (Key::ArrowRight, 1),
-            (Key::ArrowUp, -(columns as isize)),
-            (Key::ArrowDown, columns as isize),
+        let (mut by, mut rows) = (0, 0);
+        for (key, step, row) in [
+            (Key::ArrowLeft, -1, 0),
+            (Key::ArrowRight, 1, 0),
+            (Key::ArrowUp, 0, -1),
+            (Key::ArrowDown, 0, 1),
         ] {
             if pressed(ui, key) {
-                by += step;
+                (by, rows) = (by + step, rows + row);
             }
         }
-        if by == 0 && !start {
+        if by == 0 && rows == 0 && !start {
             return;
         }
-        let found = self.found(shared);
+        let (found, linux) = self.found(shared);
         let last = found.len().saturating_sub(1);
-        if by != 0 {
-            let next = self
-                .selected
-                .map_or(0, |it| it.saturating_add_signed(by).min(last));
+        if by != 0 || rows != 0 {
+            let next = self.selected.map_or(0, |it| {
+                let (row, column) = cell(it, linux, columns);
+                let row = row.saturating_add_signed(rows);
+                let mut cells = (0..found.len()).map(|it| (it, cell(it, linux, columns)));
+                // The last row may be shorter.
+                let above = cells.rfind(|(_, it)| it.0 == row && it.1 <= column);
+                let start = above.map_or(it, |(index, _)| index);
+                start.saturating_add_signed(by).min(last)
+            });
             self.selected = Some(next);
             self.scrolls = true;
         }
@@ -228,15 +247,29 @@ impl Launcher {
         self.scrolls = true;
     }
 
-    /// The best ones first.
-    fn found(&self, shared: &Shared) -> Vec<Arc<Entry>> {
+    /// The best ones first, and how many of them are for Linux. Those of Android follow.
+    fn found(&self, shared: &Shared) -> (Vec<Arc<Entry>>, usize) {
         let query = self.query.trim().to_lowercase();
-        let entries = shared.entries.all().iter();
-        let mut found: Vec<_> = entries
-            .filter_map(|it| Some((it.rank(&query)?, it)))
-            .collect();
-        found.sort_by_key(|(rank, _)| *rank);
-        found.into_iter().map(|(_, it)| it.clone()).collect()
+        let mut found = best(shared.entries.all(), &query);
+        let linux = found.len();
+        found.extend(best(&shared.entries.android, &query));
+        (found, linux)
+    }
+}
+
+/// Apps that fit, the best ones first.
+pub fn best(entries: &[Arc<Entry>], query: &str) -> Vec<Arc<Entry>> {
+    let fits = entries.iter();
+    let mut found: Vec<_> = fits.filter_map(|it| Some((it.rank(query)?, it))).collect();
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, it)| it.clone()).collect()
+}
+
+/// The row and the column of an app. Those of Android start in a new row.
+fn cell(index: usize, linux: usize, columns: usize) -> (usize, usize) {
+    match index.checked_sub(linux) {
+        None => (index / columns, index % columns),
+        Some(index) => (linux.div_ceil(columns) + index / columns, index % columns),
     }
 }
 

@@ -22,7 +22,7 @@ use std::{
 
 use super::{
     folder::Tools,
-    linux::{is_hidden, Linux},
+    linux::{is_android, is_hidden, Linux},
     words::Date,
 };
 use crate::android::{
@@ -58,13 +58,15 @@ pub enum Task {
     /// Copy files from Android into a folder.
     Receive(Received, PathBuf),
     Undo(Change),
+    /// Copy a file to Android.
+    Save(PathBuf, Received),
 }
 
 impl Task {
     /// What it does, and how a menu calls that.
     fn label(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Copy(..) | Self::Receive(..) => ("Copying", "copy"),
+            Self::Copy(..) | Self::Receive(..) | Self::Save(..) => ("Copying", "copy"),
             Self::Move(..) => ("Moving", "move"),
             Self::Trash(_) => ("Moving to the trash", "move to trash"),
             Self::Restore(_) => ("Restoring", "restore"),
@@ -214,20 +216,19 @@ impl Worker {
                 self.each(vec![made], |it, made| it.command(&command, made))
             }
             Task::Receive(files, folder) => {
-                // The app that has them may take its time.
-                while files.get().is_none() && self.step(0).is_ok() {
-                    thread::sleep(Duration::from_millis(50));
-                }
-                let files = files.get().map_or(&[][..], Vec::as_slice);
+                self.wait_for(&files);
+                let files = files.get().map(Vec::as_slice);
                 // Some come through a pipe, and nobody knows how much.
-                let sizes = files.iter().map(|(_, it)| it.metadata().ok());
+                let opened = files.unwrap_or_default();
+                let sizes = opened.iter().map(|(_, it)| it.metadata().ok());
                 let sizes = sizes.map(|it| it.filter(fs::Metadata::is_file));
                 let total = sizes.map(|it| Some(it?.len() + FILE)).sum::<Option<_>>();
                 self.progress.total.store(total.unwrap_or(0), Relaxed);
-                let names = files.iter().map(|(name, _)| name.into()).collect();
-                let mut contents = files.iter().map(|(_, it)| it);
+                let names = opened.iter().map(|(name, _)| name.into()).collect();
+                let mut contents = opened.iter().map(|(_, it)| it);
                 match files {
-                    [] => Err(("files".into(), io::Error::other(NOT_OPEN))),
+                    None => Ok(()),
+                    Some([]) => Err(("files".into(), io::Error::other(NOT_OPEN))),
                     _ => self.each(names, |it, name| match contents.next() {
                         Some(content) => it.receive(name, content, &folder),
                         None => Ok(()),
@@ -241,6 +242,19 @@ impl Worker {
                     Some((_, origin)) => it.undo(file, origin),
                     None => Ok(()),
                 })
+            }
+            Task::Save(file, to) => {
+                self.wait_for(&to);
+                match to.get().map(Vec::as_slice) {
+                    None => Ok(()),
+                    Some([]) => Err((self::name(&file), io::Error::other(NOT_OPEN))),
+                    Some([(_, to), ..]) => {
+                        self.expect(&[file.clone()]);
+                        self.each(vec![file], |it, file| {
+                            it.pour(&File::open(it.linux().content(file))?, to)
+                        })
+                    }
+                }
             }
         };
         let error = result.err().filter(|_| self.step(0).is_ok());
@@ -289,6 +303,14 @@ impl Worker {
 
     fn linux(&self) -> &Linux {
         &self.tools.linux
+    }
+
+    /// The app that has them may take its time, and so may the user who chooses them. If he didn't,
+    /// nobody else holds this anymore.
+    fn wait_for(&self, files: &Received) {
+        while files.get().is_none() && Arc::strong_count(files) > 1 && self.step(0).is_ok() {
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     fn step(&self, by: u64) -> io::Result<()> {
@@ -449,11 +471,9 @@ impl Worker {
         }
         let hard_link = hard_link(source);
         if kind.is_symlink() && hard_link.is_none() {
-            symlink(fs::read_link(source)?, target).map_err(|error| {
-                match target.starts_with("/sdcard") {
-                    true => io::Error::other(NO_LINKS),
-                    false => error,
-                }
+            symlink(fs::read_link(source)?, target).map_err(|error| match is_android(target) {
+                true => io::Error::other(NO_LINKS),
+                false => error,
             })?;
             return self.step(FILE);
         }
@@ -462,29 +482,33 @@ impl Worker {
         }
         let source = hard_link.as_deref().unwrap_or(source);
         // Files on Android's storage have no modes of their own.
-        let mode = match source.starts_with("/sdcard") {
+        let mode = match is_android(source) {
             true => 0o644,
             false => self.linux().mode(source),
         };
         self.copy_content(&File::open(source)?, target, mode)
     }
 
-    fn copy_content(&self, mut from: &File, target: &Path, mode: u32) -> io::Result<()> {
-        let mut to = File::create_new(target)?;
-        let mut chunk = vec![0; CHUNK];
-        loop {
-            let length = from.read(&mut chunk)?;
-            if length == 0 {
-                break;
-            }
-            to.write_all(&chunk[..length])?;
-            self.step(length as u64)?;
-        }
+    fn copy_content(&self, from: &File, target: &Path, mode: u32) -> io::Result<()> {
+        let to = File::create_new(target)?;
+        self.pour(from, &to)?;
         if let Ok(modified) = from.metadata()?.modified() {
             let _ = to.set_modified(modified);
         }
         self.linux().own(target, mode)?;
         self.step(FILE)
+    }
+
+    fn pour(&self, mut from: &File, mut to: &File) -> io::Result<()> {
+        let mut chunk = vec![0; CHUNK];
+        loop {
+            let length = from.read(&mut chunk)?;
+            if length == 0 {
+                return Ok(());
+            }
+            to.write_all(&chunk[..length])?;
+            self.step(length as u64)?;
+        }
     }
 
     /// `counts` if this is what the progress is about.

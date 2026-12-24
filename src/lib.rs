@@ -6,8 +6,10 @@ pub mod core {
 #[cfg(target_os = "android")]
 pub mod android {
     pub mod accessibility;
+    pub mod bridges;
     pub mod clipboard;
     pub mod external_display;
+    pub mod shares;
     pub mod sound;
     pub mod wireless_display;
 

@@ -128,14 +128,35 @@ pub fn section(ui: &mut Ui, text: &str) {
 
 /// A line of a sidebar.
 pub fn sidebar_item(ui: &mut Ui, symbol: &str, text: &str, selected: bool) -> Response {
+    sidebar_offer(ui, symbol, text, selected, "")
+}
+
+/// The same for something that isn't there until a click does what `offer` says, unless that is
+/// empty.
+pub fn sidebar_offer(
+    ui: &mut Ui,
+    symbol: &str,
+    text: &str,
+    selected: bool,
+    offer: &str,
+) -> Response {
     let size = vec2(ui.available_width(), 32.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let palette = theme::palette(ui.visuals());
     let color = palette.text;
     ground(ui, &response, rect, color.gamma_multiply(0.55), selected);
+    let (symbol_color, color) = match offer {
+        "" => (palette.link, color),
+        _ => (palette.muted, palette.muted),
+    };
     let at = rect.left_center() + vec2(16.0, 0.0);
-    icons::paint(ui, symbol, at, 18.0, palette.link);
-    let room = rect.with_min_x(rect.left() + 32.0);
+    icons::paint(ui, symbol, at, 18.0, symbol_color);
+    let mut room = rect.with_min_x(rect.left() + 32.0);
+    if !offer.is_empty() {
+        room.max.x -= 8.0;
+        let font = theme::small_font();
+        room.max.x -= self::text(ui, room, Align2::RIGHT_CENTER, offer, font, palette.link) + 8.0;
+    }
     self::text(ui, room, Align2::LEFT_CENTER, text, theme::font(), color);
     response
 }
@@ -396,7 +417,7 @@ pub fn line(ui: &Ui, text: String, font: FontId, color: Color32, room: f32) -> A
     ui.painter().layout_job(line)
 }
 
-/// The same, painted at its place in a rectangle.
+/// The same, painted at its place in a rectangle. Returns how wide it is.
 pub fn text(
     ui: &Ui,
     rect: Rect,
@@ -404,10 +425,12 @@ pub fn text(
     text: impl Into<String>,
     font: FontId,
     color: Color32,
-) {
+) -> f32 {
     let text = line(ui, text.into(), font, color, rect.width());
-    let at = align.align_size_within_rect(text.size(), rect).min;
+    let size = text.size();
+    let at = align.align_size_within_rect(size, rect).min;
     ui.painter().galley(at, text, color);
+    size.x
 }
 
 /// The name below a picture, in up to two lines, which are on `ground`.

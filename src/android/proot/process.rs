@@ -100,13 +100,12 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
             "--bind=/sys",
             "--bind=/system/fonts",
         ])
-        .arg(format!("--bind={root}/tmp:/dev/shm"));
-    if get_application_context().permission_all_files_access {
-        process
-            .arg("--bind=/sdcard:/android")
-            .arg(format!("--bind=/sdcard:{home}/Android"));
-    }
-    process
+        .arg(format!("--bind={root}/tmp:/dev/shm"))
+        // Android checks on every call whether we may, so this works as soon as the user agrees.
+        .arg("--bind=/sdcard:/android")
+        .arg(format!("--bind=/sdcard:{home}/Android"))
+        // SD cards and USB sticks.
+        .args(["--bind=/storage", "--bind=/mnt/media_rw"])
         .arg("--bind=/dev/urandom:/dev/random")
         .arg("--bind=/proc/self/fd:/dev/fd")
         .arg("--bind=/proc/self/fd/0:/dev/stdin")

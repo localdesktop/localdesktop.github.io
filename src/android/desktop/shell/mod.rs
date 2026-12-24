@@ -11,6 +11,7 @@ mod launcher;
 pub mod layout;
 mod notices;
 pub mod pan;
+mod phone;
 pub mod shortcuts;
 mod status;
 mod switcher;
@@ -38,6 +39,7 @@ use self::{
     pan::Pan, shortcuts::Shortcuts, switcher::Switcher,
 };
 use super::{
+    android_apps,
     apps::OurApp,
     entries::Entries,
     render::Renderer,
@@ -47,7 +49,10 @@ use super::{
     system,
     windows::{Content, Grab, Placement, WindowId},
 };
-use crate::android::external_display;
+use crate::android::{
+    bridges::{self, Bridge},
+    external_display,
+};
 
 /// What the parts of the shell and our apps ask for. It happens once everything is drawn.
 pub enum Action {
@@ -69,6 +74,10 @@ pub enum Action {
         app: String,
         command: String,
     },
+    /// Start an app of Android, by the name of its activity.
+    StartInAndroid(String),
+    /// Do this once Android lets us: see `bridges::connect`.
+    Connect(Bridge, Option<Box<Action>>),
     /// Press keys such as "Ctrl+C" in the window with the focus.
     Press(String),
 }
@@ -281,8 +290,8 @@ impl Shell {
         if self.shared.settings != before {
             let settings = &self.shared.settings;
             settings.save();
-            if settings.layout != before.layout {
-                server.change_layout(&settings.layout);
+            if settings.layout() != before.layout() {
+                server.change_layout(settings.layout());
             }
             self.repaint();
         }
@@ -405,6 +414,12 @@ impl Shell {
                 let now = self.ctx.input(|it| it.time);
                 self.dock.starts(app, now, server.last_window);
                 session::run(&command);
+            }
+            Action::StartInAndroid(activity) => {
+                android_apps::start(&self.shared.android_app, &activity);
+            }
+            Action::Connect(bridge, then) => {
+                bridges::connect(&self.shared.android_app, bridge, then.map(|it| *it));
             }
             Action::Press(keys) => self.presses.push(keys),
         }

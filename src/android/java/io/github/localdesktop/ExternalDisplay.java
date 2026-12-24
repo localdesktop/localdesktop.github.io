@@ -196,6 +196,7 @@ public final class ExternalDisplay {
         protected void onCreate(Bundle savedInstanceState) {
             super.onCreate(savedInstanceState);
             setCancelable(false);
+            KeyboardShortcutsPrompt.capture(getWindow());
             if (!isWireless(getDisplay())) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
