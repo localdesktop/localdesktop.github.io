@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "localdesktop"
-version = "4.0.1"
+version = "4.1.0"
 dependencies = [
  "alacritty_terminal",
  "android-activity",
