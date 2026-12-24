@@ -14,7 +14,6 @@ const THIN_PAGE_PATHS = new Set([
   "/blog/2026/04/07/thank-you-new-contributors",
   "/docs/developer/bug-cheat-sheet/android-debug",
   "/docs/developer/bug-cheat-sheet/pacman-progress",
-  "/docs/developer/bug-cheat-sheet/xkb-error",
 ]);
 
 const GENERATED_LISTING_PAGE_PATHS = new Set([

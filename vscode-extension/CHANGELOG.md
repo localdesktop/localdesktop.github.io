@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Build with `cargo apk` instead of xbuild and Gradle.
+- Build a debug APK on CI with one command, and show progress when downloading release files.
 
 ## 0.2.1
 

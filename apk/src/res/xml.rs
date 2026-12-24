@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use super::arsc::string_pool;
 use super::framework;
 use super::pb::Pb;
-use super::value::{self, fmt, is_space, parse_reference, Item, Ref, StrBuilder};
+use super::value::{self, fmt, is_space, parse_reference, Item, Ref};
 
 pub const ANDROID: &str = "http://schemas.android.com/apk/res/android";
 const TOOLS: &str = "http://schemas.android.com/tools";
@@ -28,17 +28,11 @@ pub struct Elem {
     pub name: String,
     pub ns_decls: Vec<(String, String)>,
     pub attrs: Vec<Attr>,
-    pub children: Vec<Node>,
-}
-
-pub enum Node {
-    Elem(Elem),
-    Text { raw: String, text: String, line: u32 },
+    pub children: Vec<Elem>,
 }
 
 pub fn parse(text: &str) -> Result<Elem> {
-    let opts = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
-    let doc = roxmltree::Document::parse_with_options(text, opts)?;
+    let doc = roxmltree::Document::parse(text)?;
     elem(&doc, doc.root_element(), &[])
 }
 
@@ -74,32 +68,12 @@ fn elem(doc: &roxmltree::Document, node: roxmltree::Node, outer: &[(String, Stri
     };
     for c in node.children() {
         if c.is_element() {
-            e.children.push(Node::Elem(elem(doc, c, &scope)?));
-        } else if let Some(t) = c.text().filter(|t| c.is_text() && !t.chars().all(is_space)) {
-            let line = doc.text_pos_at(c.range().start).row;
-            e.children.push(Node::Text { raw: t.into(), text: String::new(), line });
+            e.children.push(elem(doc, c, &scope)?);
+        } else if c.is_text() && !c.text().unwrap_or_default().chars().all(is_space) {
+            bail!("line {}: text in <{}> is not supported", doc.text_pos_at(c.range().start).row, e.name);
         }
     }
     Ok(e)
-}
-
-/// The names of `@+id/name` references.
-pub fn new_ids(e: &Elem) -> Vec<String> {
-    let mut out = vec![];
-    fn walk(e: &Elem, out: &mut Vec<String>) {
-        for a in &e.attrs {
-            if let Some(Ref { create: true, name: Some(n), .. }) = parse_reference(&a.raw) {
-                out.push(n.name);
-            }
-        }
-        for c in &e.children {
-            if let Node::Elem(c) = c {
-                walk(c, out);
-            }
-        }
-    }
-    walk(e, &mut out);
-    out
 }
 
 /// Sets an attribute, replacing an existing one.
@@ -129,7 +103,7 @@ pub fn link(e: &mut Elem, resolve: &dyn Fn(&mut Ref) -> Result<()>) -> Result<()
         match &mut a.value {
             Some(Item::Ref(r)) => resolve(r).context(ctx)?,
             Some(_) => {}
-            None => a.text = StrBuilder::process(&a.raw, true).context(ctx)?,
+            None => a.text = value::unescape(&a.raw, true).context(ctx)?,
         }
     }
     e.attrs.sort_by(|a, b| match (a.id, b.id) {
@@ -139,19 +113,7 @@ pub fn link(e: &mut Elem, resolve: &dyn Fn(&mut Ref) -> Result<()>) -> Result<()
         (None, None) => (&a.ns, &a.name).cmp(&(&b.ns, &b.name)),
     });
     for c in &mut e.children {
-        match c {
-            Node::Elem(c) => link(c, resolve)?,
-            Node::Text { raw, text, .. } => {
-                let mut t = value::trim(raw).to_string();
-                if raw.starts_with(is_space) {
-                    t.insert(0, ' ');
-                }
-                if raw.ends_with(is_space) {
-                    t.push(' ');
-                }
-                *text = t;
-            }
-        }
+        link(c, resolve)?;
     }
     Ok(())
 }
@@ -187,12 +149,7 @@ impl Strings {
             }
         }
         for c in &e.children {
-            match c {
-                Node::Elem(c) => self.collect(c),
-                Node::Text { text, .. } => {
-                    self.plain.insert(text.clone());
-                }
-            }
+            self.collect(c);
         }
     }
 }
@@ -256,7 +213,7 @@ impl Writer {
             });
             let (raw, t, d) = match &a.value {
                 Some(i) => {
-                    let (t, d) = i.res_value(&mut |_| unreachable!());
+                    let (t, d) = i.res_value(|_| unreachable!());
                     (u32::MAX, t, d)
                 }
                 None => (self.s(&a.text), value::ty::STRING, self.s(&a.text)),
@@ -267,14 +224,7 @@ impl Writer {
             self.u32(d);
         }
         for c in &e.children {
-            match c {
-                Node::Elem(c) => self.elem(c),
-                Node::Text { text, line, .. } => {
-                    self.node(0x0104, 28, *line);
-                    self.u32(self.s(text));
-                    self.out.extend_from_slice(&[0; 8]);
-                }
-            }
+            self.elem(c);
         }
         self.node(0x0103, 24, e.line);
         self.u32(self.ns(&e.ns));
@@ -298,7 +248,7 @@ pub fn to_axml(root: &Elem, utf16: bool) -> Vec<u8> {
         index: strings.plain.iter().enumerate().map(|(i, s)| (s.clone(), n + i as u32)).collect(),
         id_index: strings.ids.keys().enumerate().map(|(i, id)| (*id, i as u32)).collect(),
     };
-    w.out.extend(string_pool(&all, &[], !utf16));
+    w.out.extend(string_pool(&all, !utf16));
     w.u16(0x0180);
     w.u16(8);
     w.u32(8 + 4 * n);
@@ -337,13 +287,7 @@ fn elem_pb(e: &Elem, pb: &mut Pb) {
             });
         }
         for c in &e.children {
-            x.msg(5, |m| match c {
-                Node::Elem(c) => elem_pb(c, m),
-                Node::Text { raw, line: l, .. } => {
-                    m.str(2, raw);
-                    line(m, 3, *l);
-                }
-            });
+            x.msg(5, |m| elem_pb(c, m));
         }
     });
     line(pb, 3, e.line);

@@ -3,48 +3,103 @@ mod progress;
 
 pub use progress::Reporter;
 
-use super::process::ArchProcess;
+use super::{
+    account::{self, own, Account},
+    apps, desktops,
+    process::{arch, is_supported, run_logged, FAKE_FILES},
+};
 use crate::{
     android::{
-        accessibility::AppUserEvent,
-        app::build::PolarBearBackend,
-        backend::{
-            wayland::{Compositor, TouchMode, WaylandBackend},
-            webview::WebviewBackend,
+        app::{
+            build::PolarBearBackend,
+            event_loop::{send_event, AppUserEvent},
         },
-        utils::application_context::get_application_context,
-        utils::ndk::{
-            density_dpi, long_press_timeout_ms, refresh_rate_millihz, scale_factor, touch_slop_px,
-        },
+        desktop::{gpu::has_gpu, settings::Settings, shell::theme::text_on, Desktop},
+        utils::{application_context::get_application_context, ndk::SystemFont},
     },
-    core::config::{
-        self, arch_fs_root, CommandConfig, ARCH_FS_ARCHIVE, DOCS_HOME_URL,
-        PIPEWIRE_GUEST_RUNTIME_DIR, PULSE_GUEST_SERVER,
-    },
+    core::config::{self, arch_fs_root, ARCH_FS_ARCHIVE},
 };
+use android_activity::AndroidApp;
+use egui::Color32;
+use ndk::asset::Asset;
 use pacman::{cache_size, Pacman};
-use pathdiff::diff_paths;
 use progress::{megabytes, Meter};
-use smithay::utils::Clock;
 use std::{
+    cell::LazyCell,
+    collections::HashSet,
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::{BufReader, ErrorKind, Read, Write},
-    os::unix::fs::{symlink, PermissionsExt},
+    io::{self, Read, Write},
+    os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
-    process,
+    process::Command,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        Mutex,
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 use tar::Archive;
-use winit::event_loop::EventLoopProxy;
-use winit::platform::android::activity::AndroidApp;
 use xz2::read::XzDecoder;
+
+/// What the desktop needs. Everything else is for the person to install.
+const PACKAGES: &[&str] = &[
+    // Android's fonts are used, but Firefox wants to see one.
+    "ttf-liberation",
+    "sudo",
+    "firefox",
+    "xorg-xwayland",
+    "xwayland-satellite",
+    "xkeyboard-config",
+    "xdg-desktop-portal",
+    "xdg-desktop-portal-gtk",
+    "xdg-utils",
+    "pulseaudio",
+    "pulseaudio-alsa",
+    // They give the menus of GTK 3 apps and Firefox to the desktop.
+    "appmenu-gtk-module",
+    "libdbusmenu-gtk3",
+];
+
+/// Vulkan for the phone's GPU, if there is one for Linux. OpenGL comes with Mesa.
+const GPU_PACKAGE: &str = "vulkan-freedreno";
+
+/// Of the packages, the ones that don't come back when the user removes them.
+const REMOVABLE: &[&str] = &[
+    "firefox",
+    "kate",
+    "okular",
+    "gwenview",
+    "ark",
+    "kcalc",
+    "breeze",
+    "konsole",
+    "dolphin",
+    "gnome-console",
+    "gnome-text-editor",
+    "mate-terminal",
+    "pluma",
+    "qterminal",
+    "featherpad",
+    "xfce4-terminal",
+    "thunar",
+    "mousepad",
+];
+
+/// What takes minutes to unpack for nothing: 33000 icons that are in a library too.
+const NO_EXTRACT: &str = "usr/share/icons/breeze/* usr/share/icons/breeze-dark/*";
+
+/// A copy of pacman and its libraries, there as long as an install isn't finished. pacman upgrades
+/// itself and its libraries too, and if it is killed half way, the real one may not start again.
+const PACMAN_COPY: &str = "opt/localdesktop-pacman";
+
+/// The archive has a signing key that its pacman trusts, so everyone could sign packages with it.
+const KNOWN_KEY: &str = "private-keys-v1.d/A3445E3CF912AF4E5B171842559258ACC03190BF.key";
+
+/// Without internet, whatever failed because of that. The details are in the log.
+const OFFLINE: &str = "Check the internet connection";
 
 /// The slow part of the first run, shown on the setup screen.
 #[derive(Clone, Copy)]
@@ -70,44 +125,11 @@ impl Step {
         match self {
             Step::Download => 60.0,
             Step::Unpack => 45.0,
-            Step::Packages => 360.0,
+            Step::Packages => 480.0,
             Step::Start => 3.0,
         }
     }
 }
-
-/// Settings and fixes that run on every start, after the slow steps, so updates reach old installs.
-const FIXES: &[fn(&AndroidApp)] = &[
-    simulate_linux_sysdata,
-    setup_machine_id,
-    setup_pipewire_package_lock,
-    setup_account_files,
-    setup_firefox_config,
-    setup_fake_bwrap,
-    setup_chromium_no_sandbox,
-    setup_onboard_signal_fix,
-    setup_guest_mesa,
-    setup_xfce_wayland,
-    fix_xkb_symlink,
-];
-
-const GUEST_MESA_ASSET: &str = "guest-mesa.tar.xz";
-
-/// Older versions held these back with `IgnorePkg`. That turned every `pacman -Syu` into a
-/// partial upgrade, which fails as soon as Arch updates a library they depend on, so the
-/// hold is now removed on every start.
-const PIPEWIRE_LEGACY_LOCK_PACKAGES: &[&str] = &[
-    "libpipewire",
-    "pipewire",
-    "pipewire-alsa",
-    "pipewire-audio",
-    "pipewire-jack",
-    "pipewire-pulse",
-    "pipewire-v4l2",
-    "pipewire-zeroconf",
-    "gst-plugin-pipewire",
-    "wireplumber",
-];
 
 fn rootfs_missing() -> bool {
     Path::new(arch_fs_root())
@@ -121,15 +143,47 @@ fn rootfs_archive() -> PathBuf {
         .join("archlinux-fs.tar.xz")
 }
 
+fn package_records() -> PathBuf {
+    Path::new(arch_fs_root()).join("var/lib/pacman/local")
+}
+
+/// The name in a record's `name-version-release`.
+fn package_name(record: &str) -> Option<&str> {
+    record.rsplitn(3, '-').nth(2)
+}
+
+/// The version of a package that has to be installed again (see [`mend_package_records`]).
+const CUT_SHORT: &str = "0-0";
+
+/// The installed packages, from pacman's own records: asking pacman takes a start of PRoot.
+fn installed() -> HashSet<String> {
+    let records = fs::read_dir(package_records()).into_iter().flatten();
+    records
+        .flatten()
+        .filter_map(|record| record.file_name().into_string().ok())
+        .filter(|record| !record.ends_with(CUT_SHORT))
+        .filter_map(|record| package_name(&record).map(String::from))
+        .collect()
+}
+
+/// The packages that the desktop needs and doesn't have. What the user removed isn't missing:
+/// pacman wrote down that it was there.
+fn missing_packages() -> Vec<&'static str> {
+    let installed = installed();
+    let log = LazyCell::new(|| {
+        let log = fs::read(Path::new(arch_fs_root()).join("var/log/pacman.log"));
+        String::from_utf8_lossy(&log.unwrap_or_default()).into_owned()
+    });
+    let was_removed =
+        |it: &str| REMOVABLE.contains(&it) && log.contains(&format!(" installed {it} ("));
+    let all = PACKAGES.iter().chain(desktops::chosen().packages).copied();
+    let all = all.chain(has_gpu().then_some(GPU_PACKAGE));
+    all.filter(|it| !installed.contains(*it) && !was_removed(it))
+        .collect()
+}
+
 fn desktop_installed() -> bool {
-    ArchProcess {
-        command: get_application_context().local_config.command.check,
-        user: None,
-        log: None,
-    }
-    .run()
-    .status
-    .success()
+    !Path::new(arch_fs_root()).join(PACMAN_COPY).exists() && missing_packages().is_empty()
 }
 
 fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
@@ -149,80 +203,87 @@ fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
     while let Err(error) = fetch(&client, &part, r, step) {
         failures += 1;
         if failures == 5 {
-            return Err(format!(
-                "Couldn't download Arch Linux: {error}. Check the internet connection, then try again."
-            ));
+            let cause = error
+                .get_ref()
+                .and_then(|it| it.downcast_ref::<reqwest::Error>());
+            return Err(match cause {
+                Some(cause) if !cause.is_status() => OFFLINE.to_string(),
+                _ => format!("Couldn't download Arch Linux: {error}"),
+            });
         }
         let wait = 3 * failures;
-        r.error(format!("The download stopped ({error}). Resuming in {wait} s."));
+        r.error(format!(
+            "The download stopped ({error}). Resuming in {wait} s."
+        ));
         thread::sleep(Duration::from_secs(wait));
     }
     fs::rename(&part, &archive).map_err(|e| format!("Couldn't save the download: {e}"))
 }
 
+/// Download what is still missing.
 fn fetch(
     client: &reqwest::blocking::Client,
     part: &Path,
     r: &Reporter,
     step: usize,
-) -> Result<(), String> {
-    let have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-    let mut request = client.get(ARCH_FS_ARCHIVE);
-    if have > 0 {
-        request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
-    }
-    let mut response = request
+) -> io::Result<()> {
+    let have = fs::metadata(part).map_or(0, |it| it.len());
+    let response = client
+        .get(ARCH_FS_ARCHIVE)
+        .header(reqwest::header::RANGE, format!("bytes={have}-"))
         .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| e.without_url().to_string())?;
+        .map_err(|error| io::Error::other(error.without_url()))?;
+    if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        // All of it is there, but the app was closed before it said so.
+        return Ok(());
+    }
+    let response = response
+        .error_for_status()
+        .map_err(|error| io::Error::other(error.without_url()))?;
     let resumed = response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
     let start = if resumed { have } else { 0 };
     let total = start + response.content_length().unwrap_or(0);
-    if resumed {
-        r.log(format!("Resuming at {} of {}", megabytes(have), megabytes(total)));
+    if start > 0 {
+        r.log(format!(
+            "Resuming at {} of {}",
+            megabytes(start),
+            megabytes(total)
+        ));
     }
-
-    let mut options = OpenOptions::new();
-    options.create(true);
-    if resumed {
-        options.append(true);
-    } else {
-        options.write(true).truncate(true);
-    }
-    let mut file = options
-        .open(part)
-        .map_err(|e| format!("Couldn't save the download: {e}"))?;
-
-    let mut meter = Meter::new(start);
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let n = response.read(&mut buffer).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buffer[..n])
-            .map_err(|e| format!("Couldn't save the download: {e}"))?;
-        meter.set(meter.done + n as u64);
-        if total > 0 {
-            r.update(step, meter.done as f64 / total as f64, meter.describe(total));
-        }
-    }
-    if total > 0 && meter.done < total {
-        return Err("the connection closed early".to_string());
-    }
-    Ok(())
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(part)?;
+    let mut meter = Meter::default();
+    meter.set(start);
+    let mut response = Counted {
+        inner: response,
+        meter,
+        total,
+        r,
+        step,
+    };
+    io::copy(&mut response, &mut file).map(drop)
 }
 
-/// Counts the compressed bytes read, which tells how far the unpacking is.
-struct Counted<R> {
+/// Shows how much of a file was read.
+struct Counted<'a, R> {
     inner: R,
-    read: Arc<AtomicU64>,
+    meter: Meter,
+    total: u64,
+    r: &'a Reporter,
+    step: usize,
 }
 
-impl<R: Read> Read for Counted<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+impl<R: Read> Read for Counted<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.inner.read(buf)?;
-        self.read.fetch_add(n as u64, Ordering::Relaxed);
+        let (meter, total) = (&mut self.meter, self.total);
+        meter.set(meter.done + n as u64);
+        let fraction = meter.done as f64 / total as f64;
+        self.r.update(self.step, fraction, meter.describe(total));
         Ok(n)
     }
 }
@@ -231,38 +292,25 @@ fn unpack_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
     if !rootfs_missing() {
         return Ok(());
     }
-    let data_dir = get_application_context().data_dir;
+    let data_dir = &get_application_context().data_dir;
     let archive = rootfs_archive();
     let extracted = data_dir.join("archlinux-aarch64");
+    // Left by an app that was closed here. Some of its folders are read-only.
+    let _ = Command::new("chmod")
+        .args(["-R", "u+w"])
+        .arg(&extracted)
+        .status();
     let _ = fs::remove_dir_all(&extracted);
 
     let file = File::open(&archive).map_err(|e| format!("Couldn't open the download: {e}"))?;
-    let size = file.metadata().map(|m| m.len()).unwrap_or(0).max(1);
-    let read = Arc::new(AtomicU64::new(0));
-    let unpacking = Arc::new(AtomicBool::new(true));
-    let ticker = {
-        let (r, read, unpacking) = (r.clone(), read.clone(), unpacking.clone());
-        thread::spawn(move || {
-            while unpacking.load(Ordering::Relaxed) {
-                let fraction = read.load(Ordering::Relaxed) as f64 / size as f64;
-                r.update(
-                    step,
-                    fraction,
-                    format!("Writing files into the app's storage, {:.0}%", fraction * 100.0),
-                );
-                thread::sleep(Duration::from_millis(200));
-            }
-        })
-    };
     let reader = Counted {
-        inner: BufReader::new(file),
-        read,
+        total: file.metadata().map_or(0, |it| it.len()),
+        inner: file,
+        meter: Meter::default(),
+        r,
+        step,
     };
-    let result = Archive::new(XzDecoder::new(reader)).unpack(&data_dir);
-    unpacking.store(false, Ordering::Relaxed);
-    let _ = ticker.join();
-
-    if let Err(error) = result {
+    if let Err(error) = Archive::new(XzDecoder::new(reader)).unpack(data_dir) {
         let _ = fs::remove_dir_all(&extracted);
         let _ = fs::remove_file(&archive);
         return Err(format!(
@@ -272,1200 +320,510 @@ fn unpack_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
     let fs_root = Path::new(arch_fs_root());
     // Only an empty folder, which would stop the rename.
     let _ = fs::remove_dir(fs_root);
+    // The home folder of a user nobody needs (see `account.rs`).
+    let _ = fs::remove_dir_all(extracted.join("home/alarm"));
+    // Or a phone that turns off now could keep the folder, but not what is in its files.
+    rustix::fs::sync();
     fs::rename(&extracted, fs_root)
         .map_err(|e| format!("Couldn't move Arch Linux into place: {e}"))?;
     let _ = fs::remove_file(&archive);
+    fake_system_files();
     Ok(())
 }
 
-struct Follow {
-    pacman: Pacman,
-    meter: Option<(u64, Meter)>,
-    weighed: bool,
-    last_error: Option<String>,
-}
-
-impl Follow {
-    fn report(&mut self, r: &Reporter, step: usize) {
-        if !self.weighed {
-            if let Some(weight) = self.pacman.weight() {
-                r.set_weight(step, weight);
-                self.weighed = true;
-            }
-        }
-        let (downloaded, speed) = self
-            .meter
-            .as_ref()
-            .map_or((0, 0.0), |(_, m)| (m.done, m.speed()));
-        r.update(
-            step,
-            self.pacman.fraction(downloaded),
-            self.pacman.detail(downloaded, speed),
-        );
+/// Let pacman trust a key of its own instead of the one everyone has.
+pub fn replace_known_key() {
+    let keys = Path::new(arch_fs_root()).join("etc/pacman.d/gnupg");
+    if keys.exists() && !keys.join(KNOWN_KEY).exists() {
+        return;
+    }
+    let command = "cd /etc/pacman.d && rm -rf gnupg.new &&
+        pacman-key --gpgdir $PWD/gnupg.new --init &&
+        pacman-key --gpgdir $PWD/gnupg.new --populate &&
+        rm -rf gnupg && mv gnupg.new gnupg";
+    let ended = run_logged(arch(command, None), |line| log::debug!("{line}"));
+    if !ended.as_ref().is_ok_and(|it| it.success()) {
+        log::error!("Failed to replace the key of pacman: {ended:?}");
     }
 }
 
 fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
-    simulate_linux_sysdata_files();
-    if desktop_installed() {
-        return Ok(());
-    }
-    let CommandConfig { install, .. } = get_application_context().local_config.command;
-    release_pipewire_package_lock();
-    let fs_root = PathBuf::from(arch_fs_root());
-    let cache = fs_root.join("var/cache/pacman/pkg");
+    replace_known_key();
+    let cache = Path::new(arch_fs_root()).join("var/cache/pacman/pkg");
+    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
 
     const ATTEMPTS: u32 = 3;
     let mut problem = String::new();
     for attempt in 1..=ATTEMPTS {
-        let _ = fs::remove_file(fs_root.join("var/lib/pacman/db.lck"));
-        let follow = Arc::new(Mutex::new(Follow {
-            pacman: Pacman::default(),
-            meter: None,
-            weighed: false,
-            last_error: None,
-        }));
-
-        let running = Arc::new(AtomicBool::new(true));
-        let ticker = {
-            let (r, follow, running, cache) =
-                (r.clone(), follow.clone(), running.clone(), cache.clone());
-            thread::spawn(move || {
+        mend_package_records();
+        let cut_short = copy.exists();
+        // --ask 4 says yes to replacing pipewire-pulse, which PulseAudio can't be next to. An empty
+        // package that needs it would stop that, so it goes first.
+        //
+        // pacman downloads into a new folder every time, and only finds what is outside of those.
+        //
+        // The hooks of an install that was cut short never ran: installing the packages they
+        // come from again runs them.
+        //
+        // Older versions held PipeWire back, which breaks an upgrade.
+        let command = format!(
+            "exec 2>&1
+            copy=/{PACMAN_COPY}
+            run() {{
+                stdbuf -oL $copy/ld-linux-aarch64.so.1 --library-path $copy $copy/pacman --noconfirm \"$@\"
+            }}
+            run -V > /dev/null 2>&1 || {{
+                rm -rf $copy
+                mkdir -p $copy
+                cp -L /usr/bin/pacman $(ldd /usr/bin/pacman | sed -n 's/.*=> \\(.*\\) (.*/\\1/p') $copy || exit
+            }}
+            sed -i -E -e 's|^#NoExtract .*|NoExtract = {NO_EXTRACT}|' \
+                -e '/^IgnorePkg/s/ [^ ]*(pipewire|wireplumber)[^ ]*//g' /etc/pacman.conf
+            run -Rdd pulse-native-provider > /dev/null 2>&1
+            cd /var/cache/pacman/pkg
+            rm -f download-*/*.part
+            mv download-*/* . 2> /dev/null
+            run -Syu --needed --noprogressbar --overwrite '*' --ask 4 --assume-installed qt6-webengine {} || exit
+            {cut_short} && run -S $(run -Qqo /usr/share/libalpm/hooks/*) > /dev/null 2>&1
+            sync
+            rm -rf /var/cache/pacman/pkg/* $copy",
+            missing_packages().join(" ")
+        );
+        let pacman = Mutex::new(Pacman::default());
+        let report = |pacman: &Pacman| {
+            if let Some(weight) = pacman.weight() {
+                r.set_weight(step, weight);
+            }
+            r.update(step, pacman.fraction(), pacman.detail());
+        };
+        let running = AtomicBool::new(true);
+        let ended = thread::scope(|scope| {
+            scope.spawn(|| {
                 while running.load(Ordering::Relaxed) {
-                    let mut f = follow.lock().unwrap();
-                    if f.pacman.downloading() {
-                        let size = cache_size(&cache);
-                        let (start, meter) =
-                            f.meter.get_or_insert_with(|| (size, Meter::new(0)));
-                        let done = size.saturating_sub(*start);
-                        meter.set(done);
-                        f.report(&r, step);
+                    let mut pacman = pacman.lock().unwrap();
+                    if pacman.is_downloading() {
+                        pacman.set_cache_size(cache_size(&cache));
+                        report(&pacman);
                     }
-                    drop(f);
+                    drop(pacman);
                     thread::sleep(Duration::from_millis(250));
                 }
-            })
-        };
-
-        let output = {
-            let (r, follow) = (r.clone(), follow.clone());
-            ArchProcess {
-                command: format!("exec 2>&1; {install}"),
-                user: None,
-                log: Some(Arc::new(move |line: String| {
-                    let mut f = follow.lock().unwrap();
-                    if line.starts_with("error:") {
-                        r.error(&line);
-                        f.last_error = Some(line.clone());
-                    } else {
-                        r.log(&line);
-                    }
-                    f.pacman.line(&line);
-                    f.report(&r, step);
-                })),
-            }
-            .run()
-        };
-        running.store(false, Ordering::Relaxed);
-        let _ = ticker.join();
+            });
+            let ended = run_logged(arch(&command, None), |line| {
+                if line.starts_with("error:") {
+                    r.error(&line);
+                } else {
+                    r.log(&line);
+                }
+                let mut pacman = pacman.lock().unwrap();
+                pacman.line(&line);
+                report(&pacman);
+            });
+            running.store(false, Ordering::Relaxed);
+            ended
+        });
 
         if desktop_installed() {
-            thread::spawn(download_user_manual);
             return Ok(());
         }
 
-        let last_error = follow.lock().unwrap().last_error.take();
-        problem = match last_error {
-            Some(error) => error,
-            None if output.status.success() => {
-                "pacman finished, but some desktop packages are still missing".to_string()
-            }
-            None => format!("pacman stopped ({})", output.status),
+        let pacman = pacman.into_inner().unwrap();
+        if !cut_short && !pacman.has_changed_packages() {
+            // Nothing to finish.
+            let _ = fs::remove_dir_all(&copy);
+        }
+        let reason = pacman.error.unwrap_or_else(|| match ended {
+            Ok(status) if status.success() => "some packages are still missing".to_string(),
+            Ok(status) => format!("pacman stopped ({status})"),
+            Err(error) => error.to_string(),
+        });
+        problem = if pacman.is_offline {
+            OFFLINE.to_string()
+        } else {
+            format!("Couldn't install the desktop: {reason}")
         };
         if attempt < ATTEMPTS {
-            r.error(format!(
-                "{problem}. Trying again in 5 s (attempt {} of {ATTEMPTS}).",
-                attempt + 1
+            let next = attempt + 1;
+            r.log(format!(
+                "Trying again in 5 s (attempt {next} of {ATTEMPTS})"
             ));
             thread::sleep(Duration::from_secs(5));
         }
     }
-    Err(format!("Couldn't install the desktop: {problem}"))
+    Err(problem)
 }
 
-fn simulate_linux_sysdata(_: &AndroidApp) {
-    simulate_linux_sysdata_files();
+/// Clean up after a pacman that was killed, such as by closing the app. Nothing runs in the guest
+/// yet.
+fn mend_package_records() {
+    let lock = Path::new(arch_fs_root()).join("var/lib/pacman/db.lck");
+    if !lock.exists() {
+        return;
+    }
+    let mut finished = Vec::new();
+    for record in fs::read_dir(package_records())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = record.path();
+        // PRoot's owner records are in there too.
+        if !path.is_dir() {
+            continue;
+        }
+        // pacman writes this one last.
+        if let Ok(files) = fs::metadata(path.join("files")) {
+            finished.push((files.modified().ok(), path.join("files")));
+            continue;
+        }
+        // It would take the version it was installing for done, but it upgrades version 0.
+        if let Some(name) = record.file_name().to_str().and_then(package_name) {
+            let mended = path.with_file_name(format!("{name}-{CUT_SHORT}"));
+            let desc = format!("%NAME%\n{name}\n\n%VERSION%\n{CUT_SHORT}\n\n");
+            let _ = fs::rename(&path, &mended);
+            let _ = fs::write(mended.join("desc"), desc);
+            let _ = File::create(mended.join("files"));
+        }
+    }
+
+    // When files move to another package, the older package still lists them until its own upgrade,
+    // which deletes them unless it is part of the same run. So only the newest owner keeps them.
+    finished.sort_by(|a, b| b.cmp(a));
+    let mut owned = HashSet::new();
+    for (_, path) in finished {
+        let list = fs::read_to_string(&path).unwrap_or_default();
+        let mine = |line: &&str| {
+            let is_file = !(line.is_empty()
+                || line.starts_with('%')
+                || line.ends_with('/')
+                || line.contains('\t'));
+            !is_file || owned.insert(line.to_string())
+        };
+        let kept: String = list
+            .lines()
+            .filter(mine)
+            .flat_map(|line| [line, "\n"])
+            .collect();
+        if kept != list {
+            let _ = fs::write(&path, kept);
+        }
+    }
+    let _ = fs::remove_file(lock);
+}
+
+/// Put the offline User Manual for this app version into the user's Documents. Best effort: a
+/// failed download is not worth a retry.
+fn download_user_manual() {
+    let Some(account) = account::current() else {
+        return;
+    };
+    let folder = account.home_dir().join("Documents");
+    let _ = fs::create_dir_all(&folder);
+    let response = reqwest::blocking::get(config::user_manual_url());
+    if let Ok(bytes) = response.and_then(|it| it.error_for_status()?.bytes()) {
+        // No version in the name, so that an update replaces it.
+        let _ = fs::write(folder.join("Local Desktop - User Manual.pdf"), bytes);
+    }
+}
+
+/// Write a file of the guest, unless it already says that.
+pub fn write_file(path: &str, content: impl AsRef<[u8]>, mode: u32) {
+    let path = Path::new(arch_fs_root()).join(path);
+    if fs::read(&path).is_ok_and(|current| current == content.as_ref()) {
+        return;
+    }
+    let write = || -> io::Result<()> {
+        fs::create_dir_all(path.parent().unwrap_or(Path::new("/")))?;
+        // On a full disk the old one stays.
+        let new = path.with_extension("new");
+        let _ = fs::remove_file(&new);
+        let mut options = OpenOptions::new();
+        let mut file = options.write(true).create_new(true).mode(mode).open(&new)?;
+        file.write_all(content.as_ref())?;
+        own(&path, mode, 0)?;
+        fs::rename(new, &path)
+    };
+    if let Err(error) = write() {
+        log::warn!("Failed to write {}: {error}", path.display());
+    }
 }
 
 /// proot binds these over the real /proc and /sys files Android hides from apps.
-fn simulate_linux_sysdata_files() {
+fn fake_system_files() {
     let fs_root = Path::new(arch_fs_root());
-    if !fs_root.is_dir() {
-        return;
-    }
-
-    // The rootfs tarball ships proc/ and sys/ as 0555.
-    for dir in ["proc", "sys"] {
+    // The rootfs tarball ships proc/ and sys/ as 0555. root/ may have become the user's home.
+    for dir in ["proc", "sys", "sys/.empty", "root"] {
         let _ = fs::create_dir_all(fs_root.join(dir));
         let _ = fs::set_permissions(fs_root.join(dir), fs::Permissions::from_mode(0o700));
     }
-    let selinux_empty = fs_root.join("sys/.empty");
-    if !selinux_empty.exists() {
-        let _ = fs::create_dir(&selinux_empty);
-        let _ = fs::set_permissions(&selinux_empty, fs::Permissions::from_mode(0o700));
-    }
 
-    // Android denies reading /proc/bus/pci/devices, and libpci exits on that inside Firefox's
-    // GPU probe, which then turns off hardware rendering and WebGL. An empty list lets it go on.
-    let proc_files = [
-        ("proc/.loadavg", "0.12 0.07 0.02 2/165 765\n"),
-        ("proc/.stat", "cpu  1957 0 2877 93280 262 342 254 87 0 0\ncpu0 31 0 226 12027 82 10 4 9 0 0\n"),
-        ("proc/.uptime", "124.08 932.80\n"),
-        ("proc/.version", "Linux version 6.2.1 (proot@termux) (gcc (GCC) 12.2.1 20230201, GNU ld (GNU Binutils) 2.40) #1 SMP PREEMPT_DYNAMIC Wed, 01 Mar 2023 00:00:00 +0000\n"),
-        ("proc/.vmstat", "nr_free_pages 1743136\nnr_zone_inactive_anon 179281\nnr_zone_active_anon 7183\n"),
-        ("proc/.sysctl_entry_cap_last_cap", "40\n"),
-        ("proc/.sysctl_inotify_max_user_watches", "4096\n"),
-        ("proc/.pci_devices", ""),
-    ];
-    for (path, content) in proc_files {
-        let path = fs_root.join(path);
-        if !path.exists() {
-            if let Err(error) = fs::write(&path, content) {
-                log::warn!("Failed to write {}: {error}", path.display());
-            }
+    for (fake, _, content) in FAKE_FILES {
+        let path = fs_root.join(fake);
+        if let Err(error) = fs::write(&path, content) {
+            log::warn!("Failed to write {}: {error}", path.display());
         }
     }
 }
 
-fn setup_machine_id(_: &AndroidApp) {
+fn setup_machine_id() {
     let fs_root = Path::new(arch_fs_root());
-    let machine_id = fs_root.join("etc/machine-id");
-
-    let existing = fs::read_to_string(&machine_id).unwrap_or_default();
-    if !is_valid_machine_id(&existing) {
-        if let Some(parent) = machine_id.parent() {
-            fs::create_dir_all(parent).expect("Failed to create /etc for machine-id");
-        }
-
-        let _ = fs::set_permissions(&machine_id, fs::Permissions::from_mode(0o644));
-        fs::write(&machine_id, format!("{}\n", generate_machine_id()))
-            .expect("Failed to write machine-id");
-        let _ = fs::set_permissions(&machine_id, fs::Permissions::from_mode(0o444));
-        log::info!("Seeded guest /etc/machine-id");
-    }
-
-    let dbus_dir = fs_root.join("var/lib/dbus");
-    fs::create_dir_all(&dbus_dir).expect("Failed to create /var/lib/dbus");
-    let dbus_machine_id = dbus_dir.join("machine-id");
-    match fs::symlink_metadata(&dbus_machine_id) {
-        Ok(_) => {}
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            symlink("/etc/machine-id", &dbus_machine_id)
-                .expect("Failed to symlink /var/lib/dbus/machine-id");
-        }
-        Err(err) => panic!("Failed to inspect /var/lib/dbus/machine-id: {}", err),
-    }
-}
-
-fn is_valid_machine_id(value: &str) -> bool {
-    let value = value.trim();
-    value.len() == 32
-        && value.chars().all(|c| c.is_ascii_hexdigit())
-        && value.chars().any(|c| c != '0')
-}
-
-fn generate_machine_id() -> String {
-    if let Ok(uuid) = fs::read_to_string("/proc/sys/kernel/random/uuid") {
-        let id = uuid.trim().replace('-', "").to_ascii_lowercase();
-        if is_valid_machine_id(&id) {
-            return id;
+    let current = fs::read_to_string(fs_root.join("etc/machine-id")).unwrap_or_default();
+    if current.trim().len() != 32 {
+        match fs::read_to_string("/proc/sys/kernel/random/uuid") {
+            Ok(uuid) => write_file("etc/machine-id", uuid.replace('-', ""), 0o444),
+            Err(error) => log::warn!("No machine-id: {error}"),
         }
     }
-
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    format!("{:016x}{:016x}", nanos as u64, process::id() as u64)
+    let _ = fs::create_dir_all(fs_root.join("var/lib/dbus"));
+    let _ = symlink("/etc/machine-id", fs_root.join("var/lib/dbus/machine-id"));
 }
 
-/// Drop the offline User Manual for this app version onto the guest desktop.
-///
-/// The filename carries no version so an update overwrites the previous copy instead of landing
-/// beside it. Called once a fresh install or update has just succeeded — the only moment the
-/// manual on disk can be out of date — and best-effort: a failed download is not worth a retry.
-fn download_user_manual() {
-    let username = get_application_context().local_config.user.username;
-    let desktop_dir = chroot_home_dir(Path::new(arch_fs_root()), &username).join("Desktop");
-    if fs::create_dir_all(&desktop_dir).is_err() {
-        return;
-    }
-
-    let url = crate::core::config::user_manual_url();
-    let response = reqwest::blocking::get(&url).and_then(|it| it.error_for_status());
-    if let Ok(bytes) = response.and_then(|it| it.bytes()) {
-        let _ = fs::write(desktop_dir.join("Local Desktop - User Manual.pdf"), &bytes);
-    }
+pub(super) fn open_asset(android_app: &AndroidApp, name: &str) -> Option<Asset> {
+    android_app.asset_manager().open(&CString::new(name).ok()?)
 }
 
-fn release_pipewire_package_lock() {
-    let pacman_conf = Path::new(arch_fs_root()).join("etc/pacman.conf");
-    let content = match fs::read_to_string(&pacman_conf) {
-        Ok(content) => content,
-        Err(error) => {
-            log::warn!(
-                "Skipping PipeWire pacman unlock; failed to read {}: {error}",
-                pacman_conf.display()
-            );
-            return;
-        }
-    };
-
-    let updated = remove_pacman_ignore_pkg(&content, PIPEWIRE_LEGACY_LOCK_PACKAGES);
-    if updated != content {
-        match fs::write(&pacman_conf, updated) {
-            Ok(()) => log::info!("Removed the old guest PipeWire package hold from pacman.conf"),
-            Err(error) => log::warn!("Failed to remove the PipeWire package hold: {error}"),
-        }
-    }
+/// Let the user do things as root, with the password. By name too: a user made by hand in an older
+/// version may not be in the group.
+fn setup_sudo(account: &Account) {
+    write_file(
+        "etc/sudoers.d/localdesktop",
+        format!("%wheel, {} ALL=(ALL:ALL) ALL\n", account.name),
+        0o440,
+    );
 }
 
-/// Turnip (Vulkan on KGSL) and Zink built by `patches/build-mesa`, unpacked to
-/// `/opt/localdesktop-mesa`. The session's `env.sh` switches to it only when Turnip finds a GPU.
-fn setup_guest_mesa(android_app: &AndroidApp) {
-    // KGSL is Qualcomm's GPU device and the only one Android lets apps open.
-    if fs::OpenOptions::new()
-        .read(true)
-        .open("/dev/kgsl-3d0")
-        .is_err()
-    {
-        return;
+/// What every shell and app of the desktop's user needs to find the desktop.
+fn setup_session(account: &Account) {
+    let Account { name, uid, .. } = account;
+    // Empty at every start, as on a real Linux.
+    let runtime = Path::new(arch_fs_root()).join(format!("run/user/{uid}"));
+    let _ = fs::remove_dir_all(&runtime);
+    if let Err(error) = fs::create_dir_all(&runtime).and_then(|_| own(&runtime, 0o700, *uid)) {
+        log::warn!("Failed to create {}: {error}", runtime.display());
     }
-
-    let asset_name = CString::new(GUEST_MESA_ASSET).expect("Invalid asset name");
-    let Some(mut asset) = android_app.asset_manager().open(&asset_name) else {
-        return;
-    };
-    let fs_root = Path::new(arch_fs_root());
-    let prefix = fs_root.join("opt/localdesktop-mesa");
-    let stamp_path = prefix.join(".asset");
-    // Unpack again only when the APK carries a different build.
-    let stamp = format!("{} {}", config::VERSION, asset.length());
-    if fs::read_to_string(&stamp_path).is_ok_and(|current| current == stamp) {
-        return;
-    }
-
-    let mut bytes = Vec::with_capacity(asset.length());
-    if let Err(error) = asset.read_to_end(&mut bytes) {
-        log::warn!("Failed to read {GUEST_MESA_ASSET}: {error}");
-        return;
-    }
-    let _ = fs::remove_dir_all(&prefix);
-    if let Err(error) = Archive::new(XzDecoder::new(bytes.as_slice())).unpack(fs_root) {
-        log::warn!("Failed to unpack {GUEST_MESA_ASSET}: {error}");
-        let _ = fs::remove_dir_all(&prefix);
-        return;
-    }
-
-    // glvnd finds GLX vendors by library name, so `__GLX_VENDOR_LIBRARY_NAME=localdesktop`
-    // needs the library on the default search path.
-    let glx = fs_root.join("usr/lib/libGLX_localdesktop.so.0");
-    let _ = fs::remove_file(&glx);
-    let _ = symlink("/opt/localdesktop-mesa/lib/libGLX_localdesktop.so.0", &glx);
-
-    let _ = fs::write(&stamp_path, stamp);
-    log::info!("Installed the guest GPU drivers from {GUEST_MESA_ASSET}");
+    write_file(
+        "etc/profile.d/localdesktop.sh",
+        format!(
+            "# Written by Local Desktop
+if [ \"$USER\" = {name} ]; then
+    export XDG_RUNTIME_DIR=/run/user/{uid}
+    export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
+    export {}
+    export PULSE_SERVER=unix:/tmp/pulse/native
+    # Android has no user namespaces for their sandboxes.
+    export ELECTRON_DISABLE_SANDBOX=1
+    export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+    export FLATPAK_BWRAP=bwrap
+    export _JAVA_AWT_WM_NONREPARENTING=1
+    # It looks for them where Android sees it.
+    export VLC_PLUGIN_PATH=/usr/lib/vlc/plugins
+    export GTK_MODULES=appmenu-gtk-module
+    # It tells its menus only by the numbers of X11 windows.
+    export ELECTRON_FORCE_WINDOW_MENU_BAR=1
+fi
+",
+            desktops::chosen().environment
+        ),
+        0o644,
+    );
 }
 
-fn setup_pipewire_package_lock(_: &AndroidApp) {
-    release_pipewire_package_lock();
+/// Let Linux use the fonts of Android, which has them for nearly every script.
+fn setup_fonts() {
+    let family = SystemFont::find(c"sans-serif", 400, "").family();
+    write_file(
+        "etc/fonts/conf.d/10-localdesktop.conf",
+        format!(
+            "<fontconfig>
+  <dir>/system/fonts</dir>
+  <alias>
+    <family>sans-serif</family>
+    <prefer><family>{family}</family></prefer>
+  </alias>
+</fontconfig>
+"
+        ),
+        0o644,
+    );
 }
 
-/// pacman runs `systemd-sysusers` when a package adds a system user, and the way it rewrites
-/// `/etc/passwd` and `/etc/group` leaves PRoot's recorded mode at 600. A normal user then can't
-/// read them: `whoami` fails, and so do pacman and makepkg. This hook puts the mode back after
-/// every transaction.
-const ACCOUNT_FILES_HOOK: &str = "[Trigger]
-Type = Package
-Operation = Install
-Operation = Upgrade
-Operation = Remove
-Target = *
-
-[Action]
-Description = Keeping /etc/passwd and /etc/group readable for normal users...
-When = PostTransaction
-Exec = /usr/bin/chmod 644 /etc/passwd /etc/group
-";
-
-fn setup_account_files(_: &AndroidApp) {
-    let hooks_dir = Path::new(arch_fs_root()).join("etc/pacman.d/hooks");
-    let hook = hooks_dir.join("zz-localdesktop-account-files.hook");
-    if fs::read_to_string(&hook).is_ok_and(|current| current == ACCOUNT_FILES_HOOK) {
-        return;
-    }
-
-    if let Err(error) =
-        fs::create_dir_all(&hooks_dir).and_then(|_| fs::write(&hook, ACCOUNT_FILES_HOOK))
-    {
-        log::warn!("Failed to install the account files pacman hook: {error}");
-        return;
-    }
-    // Fix installs where pacman already ran it.
-    ArchProcess {
-        command: "chmod 644 /etc/passwd /etc/group".into(),
-        user: None,
-        log: None,
-    }
-    .run();
-    log::info!("Installed the account files pacman hook");
+fn setup_app_services() {
+    // Dialogs that apps ask for, such as to open a file.
+    write_file(
+        "usr/share/xdg-desktop-portal/localdesktop-portals.conf",
+        "[preferred]\ndefault=gtk\n",
+        0o644,
+    );
+    // KDE's apps would start one, and ask for another password.
+    write_file("etc/xdg/kwalletrc", "[Wallet]\nEnabled=false\n", 0o644);
+    // Kate hides its menus, and then the desktop doesn't get them either.
+    write_file("etc/xdg/katerc", "[MainWindow]\nMenuBar=Enabled\n", 0o644);
 }
 
-fn setup_firefox_config(_: &AndroidApp) {
-    // Create the Firefox root directory if it doesn't exist
-    let firefox_root = format!("{}/usr/lib/firefox", arch_fs_root());
-    let _ = fs::create_dir_all(&firefox_root).expect("Failed to create Firefox root directory");
-
-    // Create the defaults/pref directory
-    let pref_dir = format!("{}/defaults/pref", firefox_root);
-    let _ = fs::create_dir_all(&pref_dir).expect("Failed to create Firefox pref directory");
-
-    // Create autoconfig.js in defaults/pref
-    let autoconfig_js = r#"pref("general.config.filename", "localdesktop.cfg");
+fn setup_firefox_config() {
+    write_file(
+        "usr/lib/firefox/defaults/pref/autoconfig.js",
+        r#"pref("general.config.filename", "localdesktop.cfg");
 pref("general.config.obscure_value", 0);
 pref("general.config.sandbox_enabled", false);
-"#;
-
-    let _ = fs::write(format!("{}/autoconfig.js", pref_dir), autoconfig_js)
-        .expect("Failed to write Firefox autoconfig.js");
-
-    // Create localdesktop.cfg in the Firefox root directory
-    let firefox_cfg = r#"// Auto updated by Local Desktop on each startup, do not edit manually
+"#,
+        0o644,
+    );
+    // It is required that the first line of this file is a comment, even if you have nothing to comment. Docs: https://support.mozilla.org/en-US/kb/customizing-firefox-using-autoconfig
+    write_file(
+        "usr/lib/firefox/localdesktop.cfg",
+        r#"// Auto updated by Local Desktop on each startup, do not edit manually
 defaultPref("media.cubeb.sandbox", false);
 defaultPref("security.sandbox.content.level", 0);
 defaultPref("media.allow-audio-non-utility", true);
 defaultPref("media.rdd-process.enabled", false);
+defaultPref("widget.gtk.global-menu.enabled", true);
+defaultPref("widget.gtk.global-menu.wayland.enabled", true);
+defaultPref("browser.aboutwelcome.enabled", false);
+defaultPref("datareporting.policy.dataSubmissionEnabled", false);
 
 try {
   var { SandboxUtils } = ChromeUtils.importESModule("resource://gre/modules/SandboxUtils.sys.mjs");
   SandboxUtils.maybeWarnAboutDisabledContentSandbox = () => {};
   SandboxUtils.observeContentSandboxPref = () => {};
 } catch (_) {}
-"#; // It is required that the first line of this file is a comment, even if you have nothing to comment. Docs: https://support.mozilla.org/en-US/kb/customizing-firefox-using-autoconfig
-
-    let _ = fs::write(format!("{}/localdesktop.cfg", firefox_root), firefox_cfg)
-        .expect("Failed to write Firefox configuration");
+"#,
+        0o644,
+    );
 }
 
-#[derive(Debug)]
-enum KvLine {
-    Entry {
-        key: String,
-        value: String,
-        prefix: String,
-        delimiter: char,
-    },
-    Other(String),
-}
-
-fn parse_kv_lines(content: &str, delimiter: char) -> Vec<KvLine> {
-    content
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-                return KvLine::Other(line.to_string());
-            }
-            if let Some((left, right)) = line.split_once(delimiter) {
-                let key = left.trim().to_string();
-                if key.is_empty() {
-                    return KvLine::Other(line.to_string());
-                }
-                let prefix_len = line.len() - trimmed.len();
-                let prefix = line[..prefix_len].to_string();
-                let value = right.trim().to_string();
-                KvLine::Entry {
-                    key,
-                    value,
-                    prefix,
-                    delimiter,
-                }
-            } else {
-                KvLine::Other(line.to_string())
-            }
-        })
-        .collect()
-}
-
-fn set_kv_value(lines: &mut Vec<KvLine>, key: &str, value: &str, delimiter: char) {
-    let mut updated = false;
-    for line in lines.iter_mut() {
-        if let KvLine::Entry {
-            key: entry_key,
-            value: entry_value,
-            ..
-        } = line
-        {
-            if entry_key == key {
-                *entry_value = value.to_string();
-                updated = true;
-            }
-        }
-    }
-    if !updated {
-        lines.push(KvLine::Entry {
-            key: key.to_string(),
-            value: value.to_string(),
-            prefix: String::new(),
-            delimiter,
-        });
-    }
-}
-
-fn render_kv_lines(lines: &[KvLine]) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for line in lines {
-        match line {
-            KvLine::Entry {
-                key,
-                value,
-                prefix,
-                delimiter,
-            } => out.push(format!("{}{}{} {}", prefix, key, delimiter, value)),
-            KvLine::Other(raw) => out.push(raw.to_string()),
-        }
-    }
-    let mut content = out.join("\n");
-    content.push('\n');
-    content
-}
-
-fn upsert_kv_file(path: &Path, delimiter: char, updates: &[(&str, String)]) {
-    let content = fs::read_to_string(path).unwrap_or_default();
-    let mut lines = parse_kv_lines(&content, delimiter);
-    for (key, value) in updates {
-        set_kv_value(&mut lines, key, value, delimiter);
-    }
-    let content = render_kv_lines(&lines);
-    fs::write(path, content).expect("Failed to write key/value file");
-}
-
-fn remove_pacman_ignore_pkg(content: &str, packages: &[&str]) -> String {
-    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-
-    let Some(options_start) = lines.iter().position(|line| line.trim() == "[options]") else {
-        let mut out = lines.join("\n");
-        out.push('\n');
-        return out;
-    };
-
-    let options_end = lines
-        .iter()
-        .enumerate()
-        .skip(options_start + 1)
-        .find(|(_, line)| {
-            let trimmed = line.trim();
-            trimmed.starts_with('[') && trimmed.ends_with(']')
-        })
-        .map(|(index, _)| index)
-        .unwrap_or(lines.len());
-
-    for line in lines.iter_mut().take(options_end).skip(options_start + 1) {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-
-        let Some((key, existing)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if key.trim() != "IgnorePkg" {
-            continue;
-        }
-
-        let remaining = existing
-            .split_whitespace()
-            .filter(|value| !packages.iter().any(|package| package == value))
-            .collect::<Vec<_>>()
-            .join(" ");
-        *line = if remaining.is_empty() {
-            "IgnorePkg   =".to_string()
-        } else {
-            format!("IgnorePkg   = {remaining}")
-        };
-    }
-
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
-}
-
-fn setup_fake_bwrap(_: &AndroidApp) {
-    let fs_root = Path::new(arch_fs_root());
-    let wrapper_path = fs_root.join("usr/local/bin/bwrap");
-
-    // bwrap (Bubblewrap) requires Linux user namespaces (CLONE_NEWUSER) which are
-    // blocked by Android SELinux. We replace it with a shim that strips all
-    // namespace/sandbox flags and directly exec's the target binary.
-    // This unblocks glycin-svg (used by Onboard) which sandbox-loads SVG files via bwrap.
-    let wrapper = r#"#!/bin/sh
-# bwrap shim for proot/Android: namespaces are unavailable, exec directly.
-# Strips all bwrap sandbox/namespace/bind flags, then exec's the target binary.
+/// Stand-ins for programs that want a sandbox. It needs user namespaces, which Android blocks.
+fn setup_sandbox_stand_ins() {
+    // For the image loaders of GTK (glycin), which start in one.
+    write_file(
+        "usr/local/bin/bwrap",
+        r#"#!/bin/bash -e
+# bwrap without the sandbox: only the options about the program itself have a meaning.
 while [ $# -gt 0 ]; do
-    case "$1" in
-        # Three-argument flags (flag + src/key + dest/value)
-        --ro-bind|--bind|--dev-bind|--bind-try|--ro-bind-try|--dev-bind-try|\
-        --file|--bind-data|--ro-bind-data|--symlink|\
-        --setenv|--chmod) shift 3 ;;
-        # Two-argument flags (flag + single arg)
-        --tmpfs|--proc|--dir|\
-        --unsetenv|--perms|--cap-add|--cap-drop|\
-        --seccomp|--add-seccomp-fd|--info-fd|--json-status-fd|\
-        --block-fd|--userns-block-fd|--userns|--userns2|\
-        --pidns|--chdir|--dev|--mqueue) shift 2 ;;
-        # Zero-argument flags
-        --unshare-all|--unshare-user|--unshare-user-try|--unshare-pid|\
-        --unshare-ipc|--unshare-net|--unshare-uts|--unshare-cgroup|\
-        --unshare-cgroup-try|--share-net|--remount-ro|\
-        --as-pid-1|--die-with-parent|--new-session|--clearenv) shift ;;
+    case $1 in
+        --args) mapfile -d '' -t more <&$2; shift 2; set -- "${more[@]}" "$@" ;;
+        --chdir) cd "$2" || true; shift 2 ;;
+        --clearenv) path=$PATH; unset $(compgen -e); PATH=$path; shift ;;
+        --setenv) export "$2=$3"; shift 3 ;;
+        --unsetenv) unset "$2"; shift 2 ;;
         --) shift; break ;;
+        # The others by how many values they have.
+        --unshare-*|--share-net|--*disable*|--as-pid-1|--die-with-parent|--new-session|\
+        --level-prefix|--not-a-security-boundary) shift ;;
+        --*bind*|--file|--symlink|--chmod) shift 3 ;;
+        --overlay) shift 4 ;;
+        --*) shift 2 ;;
         *) break ;;
     esac
 done
+# It may start this again.
+export PATH
 exec "$@"
-"#;
-
-    let _ = fs::create_dir_all(
-        wrapper_path
-            .parent()
-            .expect("Failed to read bwrap wrapper parent directory"),
-    );
-    fs::write(&wrapper_path, wrapper).expect("Failed to write bwrap wrapper");
-    fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
-        .expect("Failed to mark bwrap wrapper executable");
-}
-
-fn setup_chromium_no_sandbox(_: &AndroidApp) {
-    let fs_root = Path::new(arch_fs_root());
-
-    // Chromium's sandbox needs CLONE_NEWUSER, which Android SELinux blocks, so every
-    // Chromium/Electron app has to be started with --no-sandbox. Electron apps pick that up
-    // from ELECTRON_DISABLE_SANDBOX (exported by startxfce4-localdesktop), but Chromium itself
-    // only takes the flag, and its desktop entry hardcodes an absolute path that a
-    // /usr/local/bin wrapper cannot intercept. So shadow the affected application entries in
-    // the user's own XDG directory, re-running every session to catch newly installed apps.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-no-sandbox-entries"),
-        r#"#!/bin/sh
-target_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-mkdir -p "$target_dir" || exit 0
-
-for src in /usr/share/applications/*.desktop /usr/local/share/applications/*.desktop; do
-    [ -f "$src" ] || continue
-
-    prog=$(sed -n 's/^Exec=//p' "$src" | head -n1 | awk '{print $1}')
-    [ -n "$prog" ] || continue
-    case "$prog" in
-        /*) bin="$prog" ;;
-        *) bin=$(command -v "$prog" 2>/dev/null) || continue ;;
-    esac
-    bin=$(readlink -f "$bin" 2>/dev/null)
-    [ -n "$bin" ] || continue
-
-    # Every Chromium/Electron build ships the setuid sandbox helper next to its binary,
-    # or one level up when the launcher lives in a bin/ subdirectory.
-    dir=$(dirname "$bin")
-    [ -e "$dir/chrome-sandbox" ] || [ -e "$dir/../chrome-sandbox" ] || continue
-
-    dst="$target_dir/$(basename "$src")"
-    # Leave alone anything the user wrote themselves.
-    if [ -e "$dst" ] && ! grep -q '^X-LocalDesktop-NoSandbox=' "$dst"; then
-        continue
-    fi
-
-    awk '
-        /^\[Desktop Entry\]/ && !seen { print; print "X-LocalDesktop-NoSandbox=true"; seen = 1; next }
-        /^Exec=/ && !/--no-sandbox/ { sub(/^Exec=[^ ]+/, "& --no-sandbox") }
-        { print }
-    ' "$src" > "$dst"
-done
 "#,
+        0o755,
     );
-
-    // Same flag for terminal launches, following the /usr/local/bin PATH-priority pattern.
-    write_executable(
-        &fs_root.join("usr/local/bin/chromium"),
-        r#"#!/bin/sh
-[ -x /usr/bin/chromium ] || { echo "chromium is not installed" >&2; exit 127; }
-exec /usr/bin/chromium --no-sandbox "$@"
-"#,
-    );
-}
-
-fn setup_onboard_signal_fix(_: &AndroidApp) {
-    let fs_root = Path::new(arch_fs_root());
-    let wrapper_path = fs_root.join("usr/local/bin/onboard");
-
-    // proot intercepts fstat() on socket fds and follows /proc/self/fd/N which points
-    // to "socket:[inode]" — not a real path. Python 3.14's signal.set_wakeup_fd()
-    // calls fstat(fd) to validate the wakeup socket, which fails with ENOENT under proot.
-    // We install a wrapper at /usr/local/bin/onboard (higher PATH priority than /usr/sbin)
-    // that monkey-patches signal.set_wakeup_fd to swallow OSError before launching the
-    // real Onboard binary.
-    let wrapper = r#"#!/usr/bin/python3
-# Onboard wrapper for proot/Android: patches signal.set_wakeup_fd to handle
-# OSError (ENOENT) caused by proot's fstat translation on socket file descriptors.
-import signal as _signal
-_orig_swf = _signal.set_wakeup_fd
-def _safe_swf(fd, **kwargs):
-    try:
-        return _orig_swf(fd, **kwargs)
-    except OSError:
-        return -1
-_signal.set_wakeup_fd = _safe_swf
-
-import runpy, sys
-sys.argv[0] = '/usr/sbin/onboard'
-runpy.run_path('/usr/sbin/onboard', run_name='__main__')
-"#;
-
-    let _ = fs::create_dir_all(
-        wrapper_path
-            .parent()
-            .expect("Failed to read onboard wrapper parent directory"),
-    );
-    fs::write(&wrapper_path, wrapper).expect("Failed to write onboard wrapper");
-    fs::set_permissions(&wrapper_path, fs::Permissions::from_mode(0o755))
-        .expect("Failed to mark onboard wrapper executable");
-}
-
-fn chroot_home_dir(fs_root: &Path, username: &str) -> PathBuf {
-    if username == "root" {
-        fs_root.join("root")
-    } else {
-        fs_root.join(format!("home/{username}"))
-    }
-}
-
-fn write_executable(path: &Path, contents: &str) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    fs::write(path, contents).expect("Failed to write executable script");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .expect("Failed to mark executable script");
-}
-
-/// Map Android density to a whole-number UI scale factor (same baseline as the old LXQt setup).
-fn android_ui_scale(density_dpi: i32) -> i32 {
-    ((density_dpi as f32) / 160.0 * 1.1).max(1.0).round() as i32
-}
-
-/// GSettings defaults for the guest, in `/usr/share/glib-2.0/schemas`.
-const GSCHEMA_OVERRIDE: &str = "90_localdesktop.gschema.override";
-
-fn setup_xfce_wayland(android_app: &AndroidApp) {
-    let fs_root = Path::new(arch_fs_root());
-    let username = get_application_context().local_config.user.username;
-    let home_dir = chroot_home_dir(fs_root, &username);
-    let labwc_dir = home_dir.join(".config/xfce4/labwc");
-
-    let ui_scale = android_ui_scale(density_dpi(android_app));
-    // Xft uses 96 as the default logical DPI; multiply by scale for HiDPI fonts.
-    let xft_dpi = ui_scale * 96;
-
-    // Still useful for Xwayland clients started by labwc.
-    let xresources_path = home_dir.join(".Xresources");
-    let _ = fs::create_dir_all(
-        xresources_path
-            .parent()
-            .expect("Failed to read Xresources parent directory"),
-    );
-    upsert_kv_file(&xresources_path, ':', &[("Xft.dpi", xft_dpi.to_string())]);
-
-    // xfconf is read when xfce4-session starts; agent toggles must exist before launch
-    // (https://docs.xfce.org/xfce/xfce4-session/advanced — SSH and GPG Agents).
-    let xfconf_dir = home_dir.join(".config/xfce4/xfconf/xfce-perchannel-xml");
-    let _ = fs::create_dir_all(&xfconf_dir);
-    fs::write(
-        xfconf_dir.join("xfce4-session.xml"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-
-<channel name="xfce4-session" version="1.0">
-  <property name="startup" type="empty">
-    <property name="ssh-agent" type="empty">
-      <property name="enabled" type="bool" value="false"/>
-    </property>
-    <property name="gpg-agent" type="empty">
-      <property name="enabled" type="bool" value="false"/>
-    </property>
-  </property>
-</channel>
-"#,
-    )
-    .expect("Failed to write xfce4-session xfconf defaults");
-    fs::write(
-        xfconf_dir.join("xsettings.xml"),
-        &format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-
-<channel name="xsettings" version="1.0">
-  <property name="Xft" type="empty">
-    <property name="DPI" type="int" value="{xft_dpi}"/>
-  </property>
-</channel>
-"#
-        ),
-    )
-    .expect("Failed to write xsettings xfconf defaults");
-
-    // https://docs.xfce.org/xfce/getting-started — `startxfce4 --wayland` starts the
-    // session manager, panel, compositor (labwc), and desktop manager.
-    write_executable(
-        &fs_root.join("usr/local/bin/startxfce4-localdesktop"),
-        &format!(
-            r#"#!/bin/sh
-# Pick up our GSettings defaults (see {GSCHEMA_OVERRIDE}) until a pacman hook recompiles them.
-schemas=/usr/share/glib-2.0/schemas
-[ "$schemas/{GSCHEMA_OVERRIDE}" -nt "$schemas/gschemas.compiled" ] && glib-compile-schemas "$schemas"
-export PIPEWIRE_RUNTIME_DIR={PIPEWIRE_GUEST_RUNTIME_DIR}
-export PULSE_SERVER={PULSE_GUEST_SERVER}
-: "${{XDG_RUNTIME_DIR:={PIPEWIRE_GUEST_RUNTIME_DIR}}}"
-export XDG_RUNTIME_DIR
-# Electron adds --no-sandbox when this is set; Android has no user namespaces for it to use.
-export ELECTRON_DISABLE_SANDBOX=1
-# GPU acceleration on Qualcomm devices (Turnip and Zink), when the GPU is supported.
-[ -r /opt/localdesktop-mesa/env.sh ] && . /opt/localdesktop-mesa/env.sh
-exec startxfce4 --wayland "$@"
-"#
-        ),
-    );
-
-    // Runs from ~/.config/autostart once xfsettingsd is up; reinforces pre-seeded /Xft/DPI and
-    // refreshes the --no-sandbox application entries for anything installed since last session.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-xfce-session-init"),
-        &format!(
-            r#"#!/bin/sh
-for _ in $(seq 1 50); do
-    xfconf-query -c xsettings -lv >/dev/null 2>&1 && break
-    sleep 0.1
-done
-
-xfconf-query -c xsettings -p /Xft/DPI -n -t int -s {xft_dpi} 2>/dev/null || \
-xfconf-query -c xsettings -p /Xft/DPI -t int -s {xft_dpi}
-
-# labwc gives keyboard focus to a top-layer panel each time it maps, and an auto-hiding dock maps
-# again whenever a window moves over or away from it, taking focus from the window being typed in.
-xfconf-query -c xfce4-panel -p /panels/panel-2/autohide-behavior -s 0 2>/dev/null
-
-/usr/local/bin/localdesktop-no-sandbox-entries
-"#
-        ),
-    );
-
-    // Squeekboard notices when a text field gets focus, through labwc's input-method protocol, and
-    // types itself or has the Android keyboard type instead (see `localdesktop-keyboard-relay`).
-    let _ = fs::write(
-        fs_root
-            .join("usr/share/glib-2.0/schemas")
-            .join(GSCHEMA_OVERRIDE),
-        "[org.gnome.desktop.a11y.applications]\nscreen-keyboard-enabled=true\n",
-    );
-    // For apps that don't report focused text fields (X11 apps, for one).
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-keyboard"),
-        r#"#!/bin/sh
-LOCALDESKTOP_TOUCH_KEYBOARD=1
-. /tmp/localdesktop-output 2>/dev/null
-if [ "$LOCALDESKTOP_TOUCH_KEYBOARD" = 0 ]; then
-    touch /tmp/localdesktop-keyboard
-    exit
-fi
-osk() { gdbus call --session --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 "$@"; }
-case "$(osk --method org.freedesktop.DBus.Properties.Get sm.puri.OSK0 Visible 2>/dev/null)" in
-    *true*) osk --method sm.puri.OSK0.SetVisible false >/dev/null ;;
-    *) osk --method sm.puri.OSK0.SetVisible true >/dev/null ;;
-esac
-"#,
-    );
-    let applications_dir = fs_root.join("usr/local/share/applications");
-    let _ = fs::create_dir_all(&applications_dir);
-    let _ = fs::write(
-        applications_dir.join("localdesktop-keyboard.desktop"),
-        r#"[Desktop Entry]
-Type=Application
-Name=On-screen keyboard
-Comment=Show the on-screen keyboard
-Exec=/usr/local/bin/localdesktop-keyboard
-Icon=input-keyboard
-Terminal=false
-Categories=Utility;Accessibility;
-"#,
-    );
-
-    let desktop_dir = home_dir.join("Desktop");
-    let _ = fs::create_dir_all(&desktop_dir);
-
-    // Desktop items are seeded create-if-missing (this runs on every start): write only
-    // when absent, so we never clobber the user's
-    // edits or re-create on every launch. Deleting an item re-seeds it next launch,
-    // same as the rest of the managed environment.
-    let online_docs = desktop_dir.join("localdesktop-online-docs.desktop");
-    if !online_docs.exists() {
-        let _ = fs::write(
-            &online_docs,
+    for program in ["chromium", "chatgpt"] {
+        write_file(
+            &format!("usr/local/bin/{program}"),
             format!(
-                r#"[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Local Desktop - Online Docs
-Comment=Open the Local Desktop documentation website
-Exec=firefox {DOCS_HOME_URL}
-Icon=firefox
-Terminal=false
-StartupNotify=true
-"#
+                "#!/bin/sh
+[ -x /usr/bin/{program} ] || {{ echo '{program} is not installed' >&2; exit 127; }}
+exec /usr/bin/{program} --no-sandbox ${{WAYLAND_DISPLAY:+--ozone-platform=wayland}} \"$@\"
+"
             ),
+            0o755,
         );
     }
-    // Remove the launcher's former name so existing installs pick up the rename.
-    let _ = fs::remove_file(desktop_dir.join("localdesktop-documentation.desktop"));
-
-    // Open PDFs (e.g. the manual below) in Evince instead of Firefox. Create-if-missing
-    // so we don't stomp a user's own default-app choices.
-    let mimeapps = home_dir.join(".config/mimeapps.list");
-    if !mimeapps.exists() {
-        let _ = fs::write(
-            &mimeapps,
-            "[Default Applications]\napplication/pdf=org.gnome.Evince.desktop\n",
-        );
-    }
-
-    let autostart_dir = home_dir.join(".config/autostart");
-    let _ = fs::create_dir_all(&autostart_dir);
-
-    fs::write(
-        autostart_dir.join("localdesktop-xfce-session-init.desktop"),
-        r#"[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Local Desktop Xfce Session Init
-Comment=Apply HiDPI font scaling and refresh sandbox-free application entries
-Exec=/usr/local/bin/localdesktop-xfce-session-init
-Terminal=false
-OnlyShowIn=XFCE;
-X-GNOME-Autostart-enabled=true
-"#,
-    )
-    .expect("Failed to write Xfce session init autostart entry");
-
-    fs::write(
-        autostart_dir.join("localdesktop-squeekboard.desktop"),
-        r#"[Desktop Entry]
-Version=1.0
-Type=Application
-Name=On-screen keyboard
-Comment=Show a keyboard when a text field gets focus
-Exec=squeekboard
-Terminal=false
-OnlyShowIn=XFCE;
-X-GNOME-Autostart-enabled=true
-"#,
-    )
-    .expect("Failed to write Squeekboard autostart entry");
-
-    // xfce4-power-manager expects host power interfaces that proot cannot provide.
-    fs::write(
-        autostart_dir.join("xfce4-power-manager.desktop"),
-        r#"[Desktop Entry]
-Type=Application
-Name=Power Manager
-Hidden=true
-OnlyShowIn=XFCE;
-"#,
-    )
-    .expect("Failed to disable xfce4-power-manager autostart");
-
-    let _ = fs::remove_file(autostart_dir.join("localdesktop-xfce-scale.desktop"));
-    let _ = fs::remove_file(autostart_dir.join("localdesktop-wlroots-output.desktop"));
-    let _ = fs::remove_file(fs_root.join("usr/local/bin/localdesktop-xfce-scale"));
-
-    // labwc runs wlr-randr from its autostart script once the compositor owns the output
-    // (labwc-config.5). Xfce stores labwc config under ~/.config/xfce4/labwc/.
-    //
-    // Host geometry is written to /tmp/localdesktop-output by the Android compositor before
-    // launch; the script waits for that file instead of applying a hardcoded fallback mode.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-wlroots-output"),
-        &format!(
-            r#"#!/bin/sh
-# Keep labwc's wlroots output aligned with the Android host window.
-state_file="/tmp/localdesktop-output"
-lock_file="/tmp/localdesktop-wlroots-output.pid"
-fallback_scale="{ui_scale}"
-
-if [ -r "$lock_file" ]; then
-    old_pid=$(cat "$lock_file" 2>/dev/null)
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        exit 0
-    fi
-fi
-echo "$$" > "$lock_file"
-trap 'rm -f "$lock_file"' EXIT INT TERM
-
-first_output() {{
-    wlr-randr 2>/dev/null | awk 'NF > 0 && $1 !~ /^Modes:/ && $1 !~ /^Current:/ && $1 !~ /^Position:/ && $1 !~ /^Transform:/ && $1 !~ /^Scale:/ {{ print $1; exit }}'
-}}
-
-read_output_state() {{
-    target_mode=""
-    target_scale="$fallback_scale"
-    if [ -r "$state_file" ]; then
-        . "$state_file"
-        target_mode="${{LOCALDESKTOP_OUTPUT_MODE:-}}"
-        target_scale="${{LOCALDESKTOP_OUTPUT_SCALE:-$target_scale}}"
-    fi
-    case "$target_mode" in
-        *x*) ;;
-        *) return 1 ;;
-    esac
-    case "$target_scale" in
-        ''|*[!0-9]*) target_scale="$fallback_scale" ;;
-    esac
-}}
-
-apply_output() {{
-    output="$1"
-    wlr-randr --output "$output" --custom-mode "${{target_mode}}@60Hz" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    wlr-randr --output "$output" --custom-mode "$target_mode" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    wlr-randr --output "$output" --mode "$target_mode" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    wlr-randr --output "$output" --scale "$target_scale" >/dev/null 2>&1 && return 0
-    return 1
-}}
-
-last_state=""
-while true; do
-    if ! read_output_state; then
-        sleep 0.2
-        continue
-    fi
-    # Only query labwc when the host wrote a new size or scale; spawning wlr-randr every
-    # second costs a steady few percent of a core under proot.
-    state="$target_mode $target_scale"
-    if [ "$state" != "$last_state" ]; then
-        output=$(first_output)
-        if [ -n "$output" ] && apply_output "$output"; then
-            last_state="$state"
-        fi
-    fi
-    sleep 1
-done
-"#
-        ),
-    );
-
-    let _ = fs::create_dir_all(&labwc_dir);
-    // Nested on our compositor: reuse the parent wl_output mode when possible (labwc-config.5).
-    fs::write(
-        labwc_dir.join("rc.xml"),
-        r#"<?xml version="1.0"?>
-<labwc_config>
-  <core>
-    <reuseOutputMode>yes</reuseOutputMode>
-  </core>
-</labwc_config>
-"#,
-    )
-    .expect("Failed to write labwc rc.xml defaults");
-    // Unless it is to type (see `write_guest_output_state`), Squeekboard only tells when a text
-    // field gets focus: put it away and have the app open the Android keyboard instead.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-keyboard-relay"),
-        r#"#!/bin/sh
-state_file=/tmp/localdesktop-output
-request_file=/tmp/localdesktop-keyboard
-osk() { gdbus call --session --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 "$@"; }
-while true; do
-    gdbus monitor --session --dest sm.puri.OSK0 --object-path /sm/puri/OSK0 | while read -r line; do
-        case "$line" in
-            *"'Visible': <true>"*) ;;
-            *) continue ;;
-        esac
-        LOCALDESKTOP_TOUCH_KEYBOARD=1
-        . "$state_file" 2>/dev/null
-        [ "$LOCALDESKTOP_TOUCH_KEYBOARD" = 0 ] || continue
-        osk --method sm.puri.OSK0.SetVisible false >/dev/null
-        touch "$request_file"
-    done
-    sleep 1
-done
-"#,
-    );
-    // labwc doesn't pass its clipboard on to our compositor, so share it with the app through
-    // a FIFO and a file instead (see `src/android/clipboard.rs`). Text and images; passwords that
-    // a password manager marks as sensitive stay in Linux.
-    write_executable(
-        &fs_root.join("usr/local/bin/localdesktop-clipboard"),
-        r#"#!/bin/sh
-dir=/tmp/localdesktop-clipboard
-lock_file=/tmp/localdesktop-clipboard.pid
-
-command -v wl-copy >/dev/null 2>&1 && command -v wl-paste >/dev/null 2>&1 || exit 0
-if [ -r "$lock_file" ]; then
-    old_pid=$(cat "$lock_file" 2>/dev/null)
-    if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
-        exit 0
-    fi
-fi
-echo "$$" > "$lock_file"
-
-# Always a new FIFO: the app sees it appear, and sends what was copied on Android meanwhile.
-mkdir -p "$dir"
-rm -f "$dir/in" "$dir/in.mime" "$dir/out" "$dir/out.mime"
-mkfifo "$dir/in"
-
-# Linux to Android: the app reacts when a new selection is renamed to "out".
-# Watch text and images separately so wl-paste sees both text and image-only selections.
-for mime in image/png image/jpeg image/webp; do
-    while true; do
-        wl-paste --type "$mime" --watch sh -c '
-            [ "${CLIPBOARD_STATE:-data}" = data ] || exit 0
-            cat > "$0/out.tmp" || exit 0
-            [ -s "$0/out.tmp" ] || { rm -f "$0/out.tmp"; exit 0; }
-            printf "%s\n" "$1" > "$0/out.mime"
-            mv -f "$0/out.tmp" "$0/out"' "$dir" "$mime"
-        sleep 1
-    done &
-done
-while true; do
-    wl-paste --no-newline --type text --watch sh -c '
-        [ "${CLIPBOARD_STATE:-data}" = data ] || exit 0
-        types=$(wl-paste --list-types 2>/dev/null) || exit 0
-        for img in image/png image/jpeg image/webp; do
-            case "
-$types
-" in
-                *"
-$img
-"*) exit 0 ;;
-            esac
-        done
-        cat > "$0/out.tmp" || exit 0
-        [ -s "$0/out.tmp" ] || { rm -f "$0/out.tmp"; exit 0; }
-        printf "text/plain;charset=utf-8\n" > "$0/out.mime"
-        mv -f "$0/out.tmp" "$0/out"' "$dir"
-    sleep 1
-done &
-
-# Android to Linux: blocks, without using the CPU, until the app writes what was copied.
-while true; do
-    exec 3< "$dir/in" || { sleep 1; continue; }
-    mime=$(cat "$dir/in.mime" 2>/dev/null)
-    [ -n "$mime" ] || mime="text/plain;charset=utf-8"
-    wl-copy --type "$mime" <&3 || sleep 1
-    exec 3<&-
-done
-"#,
-    );
-    write_executable(
-        &labwc_dir.join("autostart"),
-        r#"#!/bin/sh
-/usr/local/bin/localdesktop-wlroots-output >/tmp/localdesktop-wlroots-output.log 2>&1 &
-/usr/local/bin/localdesktop-keyboard-relay >/tmp/localdesktop-keyboard-relay.log 2>&1 &
-/usr/local/bin/localdesktop-clipboard >/tmp/localdesktop-clipboard.log 2>&1 &
-"#,
-    );
-
-    // Arch wiki: lock prevents startxfce4 from overwriting custom labwc environment.
-    // https://wiki.archlinux.org/title/Xfce#Using_labwc_custom_keymaps
-    fs::write(
-        labwc_dir.join("environment"),
-        "XDG_SESSION_TYPE=wayland\nXDG_CURRENT_DESKTOP=XFCE\n",
-    )
-    .expect("Failed to write labwc environment file");
-    fs::write(labwc_dir.join("lock"), "").expect("Failed to write labwc environment lock file");
-
-    let _ = fs::remove_file(home_dir.join(".config/labwc/autostart"));
 }
-fn fix_xkb_symlink(_: &AndroidApp) {
+
+/// Files of older versions that would show up as broken apps or start programs that are gone.
+fn remove_leftovers(account: &Account) {
     let fs_root = Path::new(arch_fs_root());
-    let xkb_path = fs_root.join("usr/share/X11/xkb");
-
-    if let Ok(meta) = fs::symlink_metadata(&xkb_path) {
-        if meta.file_type().is_symlink() {
-            if let Ok(target) = fs::read_link(&xkb_path) {
-                if target.is_absolute() {
-                    log::info!(
-                        "Absolute symlink target detected: {} -> {}. This is a problem because libxkbcommon is loaded in NDK, whose / is not Arch FS root!",
-                        xkb_path.display(),
-                        target.display()
-                    );
-                    // Compute the relative path from /usr/share/X11/xkb to /usr/share/xkeyboard-config-2
-                    // Both are inside the chroot, so strip the fs_root prefix
-                    let xkb_inside = Path::new("/usr/share/X11/xkb");
-                    let target_inside = Path::new("/usr/share/xkeyboard-config-2");
-                    let rel_target = diff_paths(target_inside, xkb_inside.parent().unwrap())
-                        .unwrap_or_else(|| target_inside.to_path_buf());
-                    log::info!(
-                        "Fixing with new relative symlink: {} -> {}",
-                        xkb_path.display(),
-                        rel_target.display()
-                    );
-                    // Remove the old symlink
-                    let _ = fs::remove_file(&xkb_path);
-                    // Create the new relative symlink
-                    if let Err(e) = symlink(&rel_target, &xkb_path) {
-                        log::warn!("Failed to create relative symlink for xkb: {e}");
-                    }
-                }
-            }
+    for file in [
+        "usr/local/share/applications/localdesktop-keyboard.desktop",
+        "usr/local/bin/onboard",
+        "usr/local/bin/startxfce4-localdesktop",
+        "usr/local/bin/localdesktop-clipboard",
+        "usr/local/bin/localdesktop-keyboard",
+        "usr/local/bin/localdesktop-keyboard-relay",
+        "usr/local/bin/localdesktop-no-sandbox-entries",
+        "usr/local/bin/localdesktop-wlroots-output",
+        "usr/local/bin/localdesktop-xfce-session-init",
+        "usr/lib/libGLX_localdesktop.so.0",
+    ] {
+        let _ = fs::remove_file(fs_root.join(file));
+    }
+    // GPU drivers.
+    let _ = fs::remove_dir_all(fs_root.join("opt/localdesktop-mesa"));
+    let home = account.home_dir();
+    for file in [
+        "Desktop/localdesktop-online-docs.desktop",
+        ".config/autostart/localdesktop-squeekboard.desktop",
+        ".config/autostart/xfce4-power-manager.desktop",
+    ] {
+        let _ = fs::remove_file(home.join(file));
+    }
+    // Older versions wrote these settings of Xfce at every start, with a size that is wrong now.
+    let old_start = home.join(".config/autostart/localdesktop-xfce-session-init.desktop");
+    if fs::remove_file(old_start).is_ok() {
+        let settings = ".config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml";
+        let _ = fs::remove_file(home.join(settings));
+    }
+    // Copies of app entries with --no-sandbox added, which outlive the apps.
+    let entries = fs::read_dir(home.join(".local/share/applications"));
+    for entry in entries.into_iter().flatten().flatten() {
+        if fs::read_to_string(entry.path()).is_ok_and(|it| it.contains("X-LocalDesktop-NoSandbox"))
+        {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
 
-pub fn setup(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> PolarBearBackend {
-    if !ArchProcess::is_supported(&android_app) {
-        log::info!("PRoot support check failed, showing Device Unsupported page");
-        return PolarBearBackend::WebView(WebviewBackend::unsupported());
-    }
-
-    let needs_rootfs = rootfs_missing();
-    if !needs_rootfs {
-        simulate_linux_sysdata(&android_app);
-        if desktop_installed() {
-            apply_fixes(&android_app);
-            return PolarBearBackend::Wayland(wayland_backend(android_app));
-        }
-    }
-
+pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
     let mut steps = Vec::new();
+    let needs_rootfs = rootfs_missing();
     if needs_rootfs {
+        if !is_supported(&android_app) {
+            return PolarBearBackend::WebView("unsupported.html".into());
+        }
         steps.extend([Step::Download, Step::Unpack]);
+    } else {
+        fake_system_files();
+    }
+    let account = account::current();
+    let has_home = account.as_ref().is_some_and(|it| it.home_dir().exists());
+    if has_home && desktop_installed() {
+        apply_fixes();
+        return PolarBearBackend::Desktop(Desktop::new(android_app));
     }
     steps.extend([Step::Packages, Step::Start]);
 
     let titles: Vec<_> = steps.iter().map(|s| (s.title(), s.weight())).collect();
-    let reporter = Reporter::new(&titles, &get_application_context().data_dir.join("setup.log"));
+    let log = get_application_context().data_dir.join("setup.log");
+    let reporter = Reporter::create(
+        android_app,
+        &titles,
+        desktops::choice(),
+        account.is_none(),
+        &log,
+    );
     if needs_rootfs && rootfs_archive().exists() {
         reporter.set_weight(0, 0.0);
     }
-    let backend = WebviewBackend::build(reporter.clone());
-    thread::spawn(move || run_setup(android_app, proxy, reporter, steps));
-    PolarBearBackend::WebView(backend)
+    thread::spawn(move || run_setup(reporter, steps));
+
+    let accent = Settings::load().accent().1;
+    let [accent, on_accent] =
+        [accent, text_on(accent)].map(|color: Color32| color.to_hex()[1..].to_string());
+    PolarBearBackend::WebView(format!(
+        "setup-progress.html?accent={accent}&on-accent={on_accent}"
+    ))
 }
 
-fn run_setup(
-    android_app: AndroidApp,
-    proxy: EventLoopProxy<AppUserEvent>,
-    reporter: Reporter,
-    steps: Vec<Step>,
-) {
+fn run_setup(reporter: &Reporter, steps: Vec<Step>) {
     loop {
-        let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            run_steps(&android_app, &reporter, &steps)
-        }))
-        .unwrap_or_else(|panic| {
+        let result = panic::catch_unwind(AssertUnwindSafe(|| run_steps(reporter, &steps)));
+        let result = result.unwrap_or_else(|panic| {
             Err(panic
                 .downcast_ref::<String>()
                 .cloned()
@@ -1477,7 +835,7 @@ fn run_setup(
                 reporter.finish();
                 reporter.log("All set, starting the desktop");
                 thread::sleep(Duration::from_millis(1200));
-                let _ = proxy.send_event(AppUserEvent::SetupFinished);
+                send_event(AppUserEvent::SetupFinished);
                 return;
             }
             Err(error) => {
@@ -1489,16 +847,29 @@ fn run_setup(
     }
 }
 
-fn run_steps(android_app: &AndroidApp, r: &Reporter, steps: &[Step]) -> Result<(), String> {
+fn run_steps(r: &Reporter, steps: &[Step]) -> Result<(), String> {
     for (i, step) in steps.iter().enumerate() {
         r.start(i);
         match step {
             Step::Download => download_rootfs(r, i)?,
             Step::Unpack => unpack_rootfs(r, i)?,
-            Step::Packages => install_packages(r, i)?,
+            Step::Packages => loop {
+                // Only between two runs of pacman, which writes the same files.
+                let has_account = take_answers(r)?;
+                if !desktop_installed() {
+                    r.start(i);
+                    install_packages(r, i)?;
+                } else if has_account {
+                    break;
+                } else {
+                    r.done(i);
+                    r.wait_for_answer();
+                }
+            },
             Step::Start => {
                 r.update(i, 0.5, "Applying the Local Desktop settings");
-                apply_fixes(android_app);
+                apply_fixes();
+                thread::spawn(download_user_manual);
             }
         }
         r.done(i);
@@ -1506,35 +877,63 @@ fn run_steps(android_app: &AndroidApp, r: &Reporter, steps: &[Step]) -> Result<(
     Ok(())
 }
 
-fn apply_fixes(android_app: &AndroidApp) {
-    for fix in FIXES {
-        fix(android_app);
+/// Do what the user asked for so far. Returns whether there is an account.
+fn take_answers(r: &Reporter) -> Result<bool, String> {
+    if let Some(desktop) = r.desktop() {
+        desktops::choose(desktop.id).map_err(|e| format!("Couldn't save the choice: {e}"))?;
     }
+    let account = match account::current() {
+        Some(account) => account,
+        None => {
+            let Some(picks) = r.apps() else {
+                return Ok(false);
+            };
+            let Some((name, password)) = r.take_account() else {
+                return Ok(false);
+            };
+            // First, because nothing is asked anymore once there is an account.
+            apps::pick(&picks).map_err(|e| format!("Couldn't save the choice: {e}"))?;
+            match account::create(&name, &password) {
+                Ok(account) => account,
+                Err(problem) => {
+                    r.refuse_account(problem);
+                    return Ok(false);
+                }
+            }
+        }
+    };
+    account::move_in(&account).map_err(|e| format!("Couldn't make {}: {e}", account.home))?;
+    Ok(true)
 }
 
-pub fn wayland_backend(android_app: AndroidApp) -> WaylandBackend {
-    WaylandBackend {
-        compositor: Compositor::build().expect("Failed to build compositor"),
-        graphic_renderer: None,
-        clock: Clock::new(),
-        key_counter: 0,
-        guest_scale_factor: scale_factor(&android_app),
-        refresh_millihz: refresh_rate_millihz(&android_app),
-        touch_points: std::collections::HashMap::new(),
-        scroll_centroid: None,
-        touch_mode: TouchMode::Undecided,
-        touch_down_position: None,
-        touch_down_time: None,
-        touch_slop_px: touch_slop_px(&android_app),
-        long_press_timeout_ms: long_press_timeout_ms(&android_app),
-        pointer_pressed: false,
-        watcher: None,
-        frame_clock: None,
-        rendered_since_vsync: false,
-        touch_fingers: 0,
-        cursor_position: (0.0, 0.0).into(),
-        external_buttons: 0,
-        keyboard_inset: 0,
-        android_app,
+/// Android's time zone.
+fn setup_time_zone() {
+    let mut zone = [0; libc::PROP_VALUE_MAX as usize];
+    let name = c"persist.sys.timezone".as_ptr();
+    let length = unsafe { libc::__system_property_get(name, zone.as_mut_ptr().cast()) };
+    let zone = String::from_utf8_lossy(&zone[..length.max(0) as usize]);
+    let link = Path::new(arch_fs_root()).join("etc/localtime");
+    let _ = fs::remove_file(&link);
+    let _ = symlink(format!("/usr/share/zoneinfo/{zone}"), link);
+}
+
+/// Settings and fixes that run on every start, after the slow steps, so updates reach old installs.
+fn apply_fixes() {
+    let Some(account) = account::current() else {
+        return;
+    };
+    mend_package_records();
+    // Installing packages left them unreadable for the user, up to version 3.3.0.
+    for file in ["etc/passwd", "etc/group"] {
+        let _ = own(&Path::new(arch_fs_root()).join(file), 0o644, 0);
     }
+    setup_machine_id();
+    setup_time_zone();
+    setup_sudo(&account);
+    setup_firefox_config();
+    setup_sandbox_stand_ins();
+    setup_fonts();
+    setup_app_services();
+    setup_session(&account);
+    remove_leftovers(&account);
 }

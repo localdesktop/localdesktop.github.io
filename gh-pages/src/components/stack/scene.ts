@@ -10,7 +10,7 @@ export const FULL = { narrow: 460, wide: 600 };
 
 const LABELS = [
   { id: "compositor", name: "Wayland compositor", way: 1, from: 0.25 },
-  { id: "xfce", name: "Xfce desktop", way: -1, from: 0.29 },
+  { id: "desktop", name: "Built-in desktop", way: -1, from: 0.29 },
   { id: "arch", name: "Arch Linux ARM", way: 1, from: 0.41 },
   { id: "proot", name: "PRoot: no root, no Termux", way: -1, from: 0.56 },
   { id: "android", name: "Android", way: 1, from: 0.71 },
@@ -65,7 +65,7 @@ export function scene(p: number, { W, narrow, y, room: below, k, w, h: flat }: S
   const [size, glass, arch, proot, android] = now;
   const z: Record<Layer, number> = {
     compositor: glass,
-    xfce: 0,
+    desktop: 0,
     arch: -arch,
     proot: -arch - proot,
     android: -arch - proot - android,

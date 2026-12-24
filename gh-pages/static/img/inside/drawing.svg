@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 270" width="720" height="270" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>From apps and the shell to one frame</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="270" rx="8" fill="#e4e6ee"/>
+<path d="M665 132V28H95V72" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="372" y="49" font-size="14" fill="#0a5f2a" text-anchor="middle">frame callback: draw the next one</text>
+<rect x="20" y="76" width="150" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="95" y="96.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Linux app</text>
+<text x="95" y="116" font-size="13.5" fill="#4f5b62" text-anchor="middle">in shared memory</text>
+<path d="M173 101L201 101" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="205" y="76" width="150" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="280" y="96.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Upload</text>
+<text x="280" y="116" font-size="13.5" fill="#4f5b62" text-anchor="middle">what was damaged</text>
+<path d="M358 101L386 101" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="390" y="76" width="150" height="50" rx="5" fill="#55e06c"/>
+<text x="465" y="96.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Textures</text>
+<text x="465" y="116" font-size="13.5" fill="#0f1c14" text-anchor="middle">one per surface</text>
+<rect x="20" y="196" width="150" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="95" y="216.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Shell, our apps</text>
+<text x="95" y="236" font-size="13.5" fill="#4f5b62" text-anchor="middle">Rust code</text>
+<path d="M173 221L201 221" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="205" y="196" width="150" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="280" y="216.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">egui pass</text>
+<text x="280" y="236" font-size="13.5" fill="#4f5b62" text-anchor="middle">only if one is due</text>
+<path d="M358 221L386 221" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="390" y="196" width="150" height="50" rx="5" fill="#55e06c"/>
+<text x="465" y="216.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Shapes</text>
+<text x="465" y="236" font-size="13.5" fill="#0f1c14" text-anchor="middle">kept until the next</text>
+<path d="M543 101H610V130" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M543 221H610V190" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="575" y="135" width="125" height="50" rx="5" fill="#14201a"/>
+<text x="637.5" y="155.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Paint</text>
+<text x="637.5" y="175" font-size="13.5" fill="#fff" text-anchor="middle">the whole screen</text>
+</svg>

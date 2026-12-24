@@ -30,7 +30,7 @@
       "problemMatcher": []
     },
     {
-      // Everything the app's uid logs (Rust stdout/stderr, log:: output, proot and PipeWire children).
+      // Everything the app's uid logs (Rust stdout/stderr, log:: output, proot children).
       "type": "shell",
       "label": "[Android] Logcat",
       "command": "sh",

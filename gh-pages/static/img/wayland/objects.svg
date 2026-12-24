@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 430" width="720" height="430" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>Which object creates which</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="430" rx="8" fill="#e4e6ee"/>
+<text x="20" y="30" font-size="14" fill="#4f5b62" font-weight="600">Globals, bound from the registry</text>
+<rect x="20" y="48" width="158" height="34" rx="5" fill="#14201a"/>
+<text x="99" y="69.9" font-size="14" fill="#fff" text-anchor="middle">wl_shm</text>
+<rect x="20" y="108" width="158" height="34" rx="5" fill="#14201a"/>
+<text x="99" y="129.9" font-size="14" fill="#fff" text-anchor="middle">wl_compositor</text>
+<rect x="20" y="168" width="158" height="34" rx="5" fill="#14201a"/>
+<text x="99" y="189.9" font-size="14" fill="#fff" text-anchor="middle">xdg_wm_base</text>
+<rect x="20" y="278" width="158" height="34" rx="5" fill="#14201a"/>
+<text x="99" y="299.9" font-size="14" fill="#fff" text-anchor="middle">wl_seat</text>
+<rect x="280" y="108" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="359" y="129.9" font-size="14" fill="#0f1c14" text-anchor="middle">wl_surface</text>
+<path d="M178 125L278 125" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="280" y="48" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="359" y="69.9" font-size="14" fill="#0f1c14" text-anchor="middle">wl_shm_pool</text>
+<path d="M178 65L278 65" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="540" y="48" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="619" y="69.9" font-size="14" fill="#0f1c14" text-anchor="middle">wl_buffer</text>
+<path d="M438 65L538 65" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="280" y="168" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="359" y="189.9" font-size="14" fill="#0f1c14" text-anchor="middle">xdg_surface</text>
+<path d="M178 185L278 185" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="540" y="168" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="619" y="189.9" font-size="14" fill="#0f1c14" text-anchor="middle">xdg_toplevel</text>
+<path d="M438 185L538 185" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="540" y="218" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="619" y="239.9" font-size="14" fill="#0f1c14" text-anchor="middle">xdg_popup</text>
+<path d="M438 185H489V235H538" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="280" y="278" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="359" y="299.9" font-size="14" fill="#0f1c14" text-anchor="middle">wl_pointer</text>
+<path d="M178 295L278 295" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="280" y="328" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="359" y="349.9" font-size="14" fill="#0f1c14" text-anchor="middle">wl_keyboard</text>
+<path d="M178 295H229V345H278" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="280" y="378" width="158" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="359" y="399.9" font-size="14" fill="#0f1c14" text-anchor="middle">wl_touch</text>
+<path d="M178 295H229V395H278" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M619 82V125H440" fill="none" stroke="#0f1c14" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#i)"/>
+<text x="530" y="116" font-size="14" fill="#4f5b62" text-anchor="middle">attach</text>
+<path d="M359 168V144" fill="none" stroke="#0f1c14" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#i)"/>
+<text x="460" y="300" font-size="14" fill="#4f5b62">A solid arrow creates an object.</text>
+<text x="460" y="320" font-size="14" fill="#4f5b62">A dashed one gives an existing</text>
+<text x="460" y="340" font-size="14" fill="#4f5b62">object something to work with.</text>
+</svg>

@@ -69,28 +69,15 @@ pub fn bundle_config() -> Vec<u8> {
     pb.0
 }
 
-/// `android.bundle.NativeLibraries` with one `lib/<abi>` directory per ABI.
-pub fn native(abis: &[&str]) -> Vec<u8> {
+/// `android.bundle.NativeLibraries`: `lib/arm64-v8a` holds libraries for `ABI.ARM64_V8A` (3).
+pub fn native() -> Vec<u8> {
     let mut pb = Pb::default();
-    for abi in abis {
-        let alias = match *abi {
-            "armeabi" => 1,
-            "armeabi-v7a" => 2,
-            "arm64-v8a" => 3,
-            "x86" => 4,
-            "x86_64" => 5,
-            "mips" => 6,
-            "mips64" => 7,
-            "riscv64" => 8,
-            _ => 0,
-        };
-        pb.msg(1, |d| {
-            d.str(1, &format!("lib/{abi}")).msg(2, |t| {
-                t.msg(1, |a| {
-                    a.uint(1, alias);
-                });
+    pb.msg(1, |d| {
+        d.str(1, "lib/arm64-v8a").msg(2, |t| {
+            t.msg(1, |a| {
+                a.uint(1, 3);
             });
         });
-    }
+    });
     pb.0
 }

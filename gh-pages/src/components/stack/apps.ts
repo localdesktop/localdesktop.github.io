@@ -74,18 +74,18 @@ export const PACKAGES: Record<string, string> = {
 };
 
 export const FETCH = [
-  "      /\\        \troot@localhost",
+  "      /\\        \tyou@localdesktop",
   "     /  \\       \tOS\t: Arch Linux ARM aarch64",
   "    /    \\      \tHost\t: Google Pixel 9",
   "   /      \\     \tKernel\t: Linux 6.1.99-android14",
   "  /   ,,   \\    \tPackages\t: 536 (pacman)",
-  " /   |  |   \\   \tDE\t: Xfce4 4.20",
+  " /   |  |   \\   \tDE\t: LocalDesktop",
   "/_-''    ''-_\\  \tMemory\t: 3.10 GiB / 11.28 GiB",
 ];
 
 export const ANSWERS: Record<string, string> = {
   "uname -m": "aarch64",
   uname: "Linux",
-  whoami: "root",
+  whoami: "you",
   ls: "Desktop  Documents  Downloads  Pictures",
 };

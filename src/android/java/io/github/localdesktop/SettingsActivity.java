@@ -16,6 +16,8 @@ import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -23,20 +25,27 @@ import android.widget.Toast;
 
 /**
  * Local Desktop's settings, opened from the app's page in Android's settings. It runs in its own
- * process, so a desktop that is stuck or keeps crashing can still be fixed from here.
+ * process, so a desktop that is stuck can still be restarted from here.
  *
- * The desktop reads these when it starts (see `core::config` and `ApplicationContext`), and
- * writes what it starts with to the "defaults" preferences for "Restore defaults".
+ * The app reads these when it starts and when they change (see `WirelessDisplay`).
  */
 public final class SettingsActivity extends Activity {
-    static final String PREFERENCES = "settings";
-    static final String DEFAULTS = "defaults";
-    private static final String[] TEXTS = {"username", "check", "install", "launch", "wireless_port"};
+    static {
+        System.loadLibrary("localdesktop");
+    }
 
-    private Switch androidKeyboard;
-    private Switch wirelessDisplay;
-    private Switch wirelessAudio;
-    private final EditText[] texts = new EditText[TEXTS.length];
+    /**
+     * This page and the desktop are two processes, and each would keep the values it read first:
+     * MODE_MULTI_PROCESS reads the file again when the other one changed it.
+     */
+    static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences("settings", MODE_MULTI_PROCESS);
+    }
+
+    private RadioGroup desktops;
+    private Switch display;
+    private Switch audio;
+    private EditText port;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -48,58 +57,35 @@ public final class SettingsActivity extends Activity {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(16), dp(8), dp(16), dp(24));
-        TextView title = new TextView(this);
-        title.setText("Local Desktop settings");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        title.setPadding(0, dp(24), 0, 0);
-        list.addView(title);
+        add(list, new TextView(this), "Local Desktop settings", 28, 24);
 
-        heading(list, "Desktop");
-        androidKeyboard = new Switch(this);
-        androidKeyboard.setText("Use the Android keyboard");
-        androidKeyboard.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        androidKeyboard.setPadding(0, dp(12), 0, 0);
-        list.addView(androidKeyboard);
-        note(list, "Your phone's keyboard comes up when a text field takes focus. Off: Squeekboard, the desktop's own on-screen keyboard.");
-        texts[0] = field(list, "User", false);
-        note(list, "Log in as this user. It has to exist in Linux first.");
+        desktops = new RadioGroup(this);
+        String names = nativeDesktops(getFilesDir().getPath());
+        if (!names.isEmpty()) {
+            addHeading(list, "Desktop");
+            for (String name : names.split("\n")) {
+                RadioButton desktop = add(desktops, new RadioButton(this), name, 16, 0);
+                desktop.setId(desktops.getChildCount());
+                desktop.setMinHeight(dp(44));
+            }
+            list.addView(desktops);
+        }
 
-        heading(list, "Wireless display");
-        wirelessDisplay = new Switch(this);
-        wirelessDisplay.setText("Wireless display server");
-        wirelessDisplay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        wirelessDisplay.setPadding(0, dp(12), 0, 0);
-        list.addView(wirelessDisplay);
-        note(list, "Stream the Linux desktop to any web browser on Wi-Fi or your phone's hotspot with independent resolution, QR/PIN pairing, and background playback. You can also toggle this from the Wireless Display Quick Settings tile.");
-
-        wirelessAudio = new Switch(this);
-        wirelessAudio.setText("Stream desktop audio");
-        wirelessAudio.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        wirelessAudio.setPadding(0, dp(12), 0, 0);
-        list.addView(wirelessAudio);
-        note(list, "Forward PipeWire audio to the browser over WebRTC Opus (Android 11+). Turn down phone media volume to play audio only on the remote display.");
-
-        texts[4] = field(list, "Port", false);
-        texts[4].setInputType(InputType.TYPE_CLASS_NUMBER);
-        note(list, "Local HTTP server port (1024–65535). Default: 8080.");
-
-        heading(list, "Commands");
-        note(list, "How Local Desktop checks for, installs and starts the desktop environment.");
-        texts[1] = field(list, "Check", true);
-        texts[2] = field(list, "Install", true);
-        texts[3] = field(list, "Launch", true);
+        addHeading(list, "Wireless display");
+        display = add(list, new Switch(this), "Show the desktop in web browsers nearby", 16, 12);
+        audio = add(list, new Switch(this), "Send the sound too", 16, 12);
+        add(list, new TextView(this), "Port", 16, 16);
+        port = new EditText(this);
+        port.setHint("8080");
+        port.setInputType(InputType.TYPE_CLASS_NUMBER);
+        list.addView(port);
 
         Button restore = new Button(this);
         restore.setText("Restore defaults");
         restore.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
-                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-                        .remove("android_keyboard")
-                        .remove("wireless_display")
-                        .remove("wireless_audio")
-                        .remove(TEXTS[0]).remove(TEXTS[1])
-                        .remove(TEXTS[2]).remove(TEXTS[3]).remove(TEXTS[4]).commit();
+                preferences(SettingsActivity.this).edit().clear().commit();
                 load();
                 notifyWirelessChanged();
             }
@@ -118,7 +104,6 @@ public final class SettingsActivity extends Activity {
         buttons.addView(restore);
         buttons.addView(restart);
         list.addView(buttons);
-        note(list, "Changes apply the next time Local Desktop starts.");
 
         // Opens at the top, without a field taking focus and bringing up the keyboard.
         list.setFocusableInTouchMode(true);
@@ -147,53 +132,26 @@ public final class SettingsActivity extends Activity {
         save();
     }
 
-    /** What is set, and the defaults for the rest. */
     private void load() {
-        SharedPreferences preferences = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
-        SharedPreferences defaults = getSharedPreferences(DEFAULTS, MODE_PRIVATE);
-        androidKeyboard.setChecked(preferences.getBoolean("android_keyboard",
-                defaults.getBoolean("android_keyboard", true)));
-        wirelessDisplay.setChecked(preferences.getBoolean("wireless_display",
-                defaults.getBoolean("wireless_display", false)));
-        wirelessAudio.setChecked(preferences.getBoolean("wireless_audio",
-                defaults.getBoolean("wireless_audio", true)));
-        for (int i = 0; i < TEXTS.length; i++) {
-            texts[i].setText(preferences.getString(TEXTS[i], defaults.getString(TEXTS[i], "")));
+        if (desktops.getChildCount() > 0) {
+            desktops.check(nativeChosenDesktop() + 1);
         }
+        SharedPreferences preferences = preferences(this);
+        display.setChecked(preferences.getBoolean("wireless_display", false));
+        audio.setChecked(preferences.getBoolean("wireless_audio", true));
+        port.setText(preferences.getString("wireless_port", ""));
     }
 
-    /**
-     * Keeps only what differs from the defaults, so a default that changes in an update still
-     * reaches settings nobody touched.
-     */
     private void save() {
-        SharedPreferences defaults = getSharedPreferences(DEFAULTS, MODE_PRIVATE);
-        SharedPreferences.Editor editor = getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit();
-        if (androidKeyboard.isChecked() == defaults.getBoolean("android_keyboard", true)) {
-            editor.remove("android_keyboard");
-        } else {
-            editor.putBoolean("android_keyboard", androidKeyboard.isChecked());
-        }
-        if (wirelessDisplay.isChecked() == defaults.getBoolean("wireless_display", false)) {
-            editor.remove("wireless_display");
-        } else {
-            editor.putBoolean("wireless_display", wirelessDisplay.isChecked());
-        }
-        if (wirelessAudio.isChecked() == defaults.getBoolean("wireless_audio", true)) {
-            editor.remove("wireless_audio");
-        } else {
-            editor.putBoolean("wireless_audio", wirelessAudio.isChecked());
-        }
-        for (int i = 0; i < TEXTS.length; i++) {
-            String value = texts[i].getText().toString().trim();
-            if (value.isEmpty() || value.equals(defaults.getString(TEXTS[i], null))) {
-                editor.remove(TEXTS[i]);
-            } else {
-                editor.putString(TEXTS[i], value);
-            }
-        }
         // Written before the desktop restarts and reads them.
-        editor.commit();
+        if (desktops.getChildCount() > 0) {
+            nativeChooseDesktop(desktops.getCheckedRadioButtonId() - 1);
+        }
+        preferences(this).edit()
+                .putBoolean("wireless_display", display.isChecked())
+                .putBoolean("wireless_audio", audio.isChecked())
+                .putString("wireless_port", port.getText().toString())
+                .commit();
         notifyWirelessChanged();
     }
 
@@ -223,45 +181,18 @@ public final class SettingsActivity extends Activity {
         finish();
     }
 
-    private void heading(LinearLayout list, String text) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        view.setTypeface(Typeface.DEFAULT_BOLD);
-        view.setTextColor(accentColor());
-        view.setPadding(0, dp(24), 0, 0);
-        list.addView(view);
+    private void addHeading(LinearLayout list, String text) {
+        TextView heading = add(list, new TextView(this), text, 14, 24);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.setTextColor(accentColor());
     }
 
-    private void note(LinearLayout list, String text) {
-        TextView view = new TextView(this);
+    private <T extends TextView> T add(LinearLayout list, T view, String text, int size, int top) {
         view.setText(text);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        view.setAlpha(0.7f);
-        view.setPadding(0, dp(4), 0, 0);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+        view.setPadding(0, dp(top), 0, 0);
         list.addView(view);
-    }
-
-    private EditText field(LinearLayout list, String label, boolean command) {
-        TextView title = new TextView(this);
-        title.setText(label);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        title.setPadding(0, dp(16), 0, 0);
-        list.addView(title);
-        EditText edit = new EditText(this);
-        // Empty until Local Desktop has started once and written its defaults; empty means those.
-        edit.setHint("Default");
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, command ? 13 : 16);
-        if (command) {
-            edit.setTypeface(Typeface.MONOSPACE);
-            edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        } else {
-            edit.setSingleLine(true);
-            edit.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        }
-        list.addView(edit);
-        return edit;
+        return view;
     }
 
     private int accentColor() {
@@ -273,4 +204,10 @@ public final class SettingsActivity extends Activity {
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
+
+    private static native String nativeDesktops(String filesDir);
+
+    private static native int nativeChosenDesktop();
+
+    private static native void nativeChooseDesktop(int index);
 }

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 640" width="720" height="640" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>Copy and paste</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4f5b62"/></marker></defs>
+<rect width="720" height="640" rx="8" fill="#e4e6ee"/>
+<path d="M90 50V626" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M360 50V626" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M630 50V626" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M20 88H700" fill="none" stroke="#c3c7d4" stroke-width="1.5" stroke-dasharray="4 5"/>
+<rect x="20" y="94.7" width="99" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="24" y="108" font-size="14" fill="#4f5b62" font-weight="600">You copy in A</text>
+<path d="M93 140L356 150" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="141.2" y="120.7" width="167.6" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="225" y="134" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">offer(&quot;text/plain&quot;)</text>
+<path d="M93 186L356 196" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="120.2" y="166.7" width="209.6" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="225" y="180" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">set_selection(source, 6)</text>
+<rect x="265" y="214" width="190" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="235" font-size="14" fill="#0f1c14" text-anchor="middle">Remembers who offers</text>
+<text x="360" y="254" font-size="14" fill="#0f1c14" text-anchor="middle">what. No text yet.</text>
+<path d="M20 292H700" fill="none" stroke="#c3c7d4" stroke-width="1.5" stroke-dasharray="4 5"/>
+<rect x="20" y="298.7" width="218" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="24" y="312" font-size="14" fill="#4f5b62" font-weight="600">You click on B and paste there</text>
+<path d="M363 344L626 354" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="411.2" y="324.7" width="167.6" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="495" y="338" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">offer(&quot;text/plain&quot;)</text>
+<path d="M363 390L626 400" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="423.8" y="370.7" width="142.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="495" y="384" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">selection(offer)</text>
+<rect x="560" y="418" width="140" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="630" y="439" font-size="14" fill="#0f1c14" text-anchor="middle">Opens a pipe,</text>
+<text x="630" y="458" font-size="14" fill="#0f1c14" text-anchor="middle">keeps one end</text>
+<path d="M627 504L364 514" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="386" y="484.7" width="218" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="495" y="498" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">receive(&quot;text/plain&quot;, fd)</text>
+<path d="M357 550L94 560" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="128.6" y="530.7" width="192.8" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="225" y="544" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">send(&quot;text/plain&quot;, fd)</text>
+<path d="M93 596L626 606" fill="none" stroke="#4f5b62" stroke-width="2" marker-end="url(#m)"/>
+<rect x="158.6" y="576.7" width="402.8" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="590" font-size="14" fill="#4f5b62" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">hello   (through the pipe, past the compositor)</text>
+<rect x="35" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="90" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">App A</text>
+<rect x="295" y="14" width="130" height="36" rx="5" fill="#14201a"/>
+<text x="360" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Compositor</text>
+<rect x="575" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="630" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">App B</text>
+</svg>

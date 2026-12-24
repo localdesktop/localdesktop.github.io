@@ -536,6 +536,27 @@ img[src$="#step"] {
   border-radius: clamp(0.875rem, 2vw, 1.375rem);
 }
 
+/* A table of pictures: no head, captions below, and fewer in a row on a phone */
+.markdown table:has(td > img) thead {
+  display: none;
+}
+.markdown table:has(td > img) tbody {
+  display: block;
+}
+.markdown table:has(td > img) tr {
+  display: flex;
+  flex-wrap: wrap;
+}
+.markdown table:has(td > img) td {
+  flex: 1 1 130px;
+  text-align: center;
+  font-size: 0.85rem;
+}
+td > img {
+  display: block;
+  margin: 0 auto 0.4rem;
+}
+
 /* News */
 
 .blog-list-page main {

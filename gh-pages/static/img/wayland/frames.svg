@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 344" width="720" height="344" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>Frame callbacks keep an app in step with the screen</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="344" rx="8" fill="#e4e6ee"/>
+<path d="M150 40V312" fill="none" stroke="#c3c7d4" stroke-width="2"/>
+<text x="150" y="30" font-size="13" fill="#4f5b62" text-anchor="middle">refresh</text>
+<path d="M330 40V312" fill="none" stroke="#c3c7d4" stroke-width="2"/>
+<text x="330" y="30" font-size="13" fill="#4f5b62" text-anchor="middle">refresh</text>
+<path d="M510 40V312" fill="none" stroke="#c3c7d4" stroke-width="2"/>
+<text x="510" y="30" font-size="13" fill="#4f5b62" text-anchor="middle">refresh</text>
+<path d="M690 40V312" fill="none" stroke="#c3c7d4" stroke-width="2"/>
+<text x="682" y="30" font-size="13" fill="#4f5b62" text-anchor="end">refresh</text>
+<text x="20" y="96" font-size="15" fill="#0f1c14" font-weight="600">App</text>
+<text x="20" y="196" font-size="15" fill="#0f1c14" font-weight="600">Compositor</text>
+<text x="20" y="296" font-size="15" fill="#0f1c14" font-weight="600">Screen</text>
+<rect x="164" y="74" width="70" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="199" y="95.9" font-size="14" fill="#0f1c14" text-anchor="middle">draw 2</text>
+<rect x="258" y="174" width="58" height="34" rx="5" fill="#14201a"/>
+<text x="287" y="195.9" font-size="14" fill="#fff" text-anchor="middle">mix 2</text>
+<rect x="152" y="274" width="176" height="34" rx="0" fill="#55e06c"/>
+<text x="240" y="296" font-size="14" fill="#0f1c14" text-anchor="middle">picture 1</text>
+<path d="M154 174L170 112" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M234 100L268 170" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M290 208L326 270" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="344" y="74" width="70" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="379" y="95.9" font-size="14" fill="#0f1c14" text-anchor="middle">draw 3</text>
+<rect x="438" y="174" width="58" height="34" rx="5" fill="#14201a"/>
+<text x="467" y="195.9" font-size="14" fill="#fff" text-anchor="middle">mix 3</text>
+<rect x="332" y="274" width="176" height="34" rx="0" fill="#55e06c"/>
+<text x="420" y="296" font-size="14" fill="#0f1c14" text-anchor="middle">picture 2</text>
+<path d="M334 174L350 112" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M414 100L448 170" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M470 208L506 270" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="524" y="74" width="70" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="559" y="95.9" font-size="14" fill="#0f1c14" text-anchor="middle">draw 4</text>
+<rect x="618" y="174" width="58" height="34" rx="5" fill="#14201a"/>
+<text x="647" y="195.9" font-size="14" fill="#fff" text-anchor="middle">mix 4</text>
+<rect x="512" y="274" width="178" height="34" rx="0" fill="#55e06c"/>
+<text x="600" y="296" font-size="14" fill="#0f1c14" text-anchor="middle">picture 3</text>
+<path d="M514 174L530 112" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M594 100L628 170" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M650 208L682 268" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="146" y="140" font-size="14" fill="#0f1c14" text-anchor="end">done</text>
+<text x="262" y="132" font-size="14" fill="#0a5f2a">commit</text>
+<text x="20" y="334" font-size="14" fill="#4f5b62">16.7 ms from one refresh to the next, at 60 per second</text>
+</svg>

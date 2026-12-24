@@ -31,7 +31,6 @@ public final class ExternalDisplay {
     private static DisplayManager displayManager;
     private static DesktopPresentation presentation;
     private static TrackpadControls controls;
-    private static boolean wirelessActive;
 
     private static final DisplayManager.DisplayListener LISTENER = new DisplayManager.DisplayListener() {
         @Override
@@ -60,8 +59,8 @@ public final class ExternalDisplay {
                     displayManager.registerDisplayListener(LISTENER, new Handler(Looper.getMainLooper()));
                 }
                 update();
-                if ((presentation != null || wirelessActive) && controls == null) {
-                    controls = new TrackpadControls(activity, presentation == null && wirelessActive);
+                if (presentation != null && controls == null) {
+                    controls = new TrackpadControls(activity, isWireless(presentation.getDisplay()));
                     controls.show();
                 }
             }
@@ -82,15 +81,15 @@ public final class ExternalDisplay {
     }
 
     /**
-     * A text field on the desktop took focus: type into it with the Android keyboard, over the
-     * trackpad or on the phone's own screen.
+     * Type into the desktop with the Android keyboard, over the trackpad or on the phone's own
+     * screen.
      */
     public static void showKeyboard(final Activity activity) {
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 if (controls != null) {
-                    controls.showKeyboard();
+                    controls.setKeyboardShown(true);
                 } else {
                     PhoneKeyboard.show(activity);
                 }
@@ -98,40 +97,25 @@ public final class ExternalDisplay {
         });
     }
 
-    /** Show or hide the phone's trackpad controls when Wireless Display starts or stops streaming. */
-    static void setWirelessActive(final Activity act, final boolean active) {
-        final Activity target = act != null ? act : activity;
-        if (target == null) {
-            wirelessActive = active;
-            return;
-        }
-        target.runOnUiThread(new Runnable() {
+    public static void hideKeyboard(Activity activity) {
+        activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                wirelessActive = active;
-                if (presentation != null) {
-                    return;
-                }
-                if (active) {
-                    PhoneKeyboard.hide();
-                    if (controls != null) {
-                        controls.dismiss();
-                        controls = null;
-                    }
-                    if (!target.isFinishing()) {
-                        controls = new TrackpadControls(target, true);
-                        controls.show();
-                        Toast.makeText(target,
-                                "The desktop is on the wireless display. Use this screen as a trackpad.",
-                                Toast.LENGTH_LONG).show();
-                    }
+                if (controls != null) {
+                    controls.setKeyboardShown(false);
                 } else {
-                    if (controls != null) {
-                        controls.dismiss();
-                        controls = null;
-                    }
-                    target.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                    PhoneKeyboard.hide();
                 }
+            }
+        });
+    }
+
+    /** The Android keyboard now types into a text field for this: see {@link android.text.InputType}. */
+    public static void setInputType(Activity activity, final int inputType) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                PhoneKeyboard.setInputType(inputType);
             }
         });
     }
@@ -153,8 +137,13 @@ public final class ExternalDisplay {
         if (activity == null) {
             return;
         }
-        Display[] displays = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
-        Display display = displays.length > 0 ? displays[0] : null;
+        Display display = null;
+        for (Display it : displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
+            // A monitor comes before the wireless display.
+            if (display == null || isWireless(display)) {
+                display = it;
+            }
+        }
         if (presentation != null && presentation.getDisplay().getDisplayId() == (display == null ? -1 : display.getDisplayId())) {
             return;
         }
@@ -170,9 +159,11 @@ public final class ExternalDisplay {
             return;
         }
         PhoneKeyboard.hide();
-        controls = new TrackpadControls(activity, false);
+        boolean wireless = isWireless(display);
+        controls = new TrackpadControls(activity, wireless);
         controls.show();
-        Toast.makeText(activity, "The desktop is on the external display. Use this screen as a trackpad.",
+        Toast.makeText(activity, "The desktop is on the " + (wireless ? "wireless" : "external")
+                + " display. Use this screen as a trackpad.",
                 Toast.LENGTH_LONG).show();
     }
 
@@ -189,10 +180,11 @@ public final class ExternalDisplay {
             presentation.dismiss();
             presentation = null;
         }
-        if (wirelessActive && activity != null && !activity.isFinishing()) {
-            controls = new TrackpadControls(activity, true);
-            controls.show();
-        }
+    }
+
+    /** The virtual display that {@link WirelessDisplay} encodes. */
+    private static boolean isWireless(Display display) {
+        return (display.getFlags() & Display.FLAG_PRIVATE) != 0;
     }
 
     private static final class DesktopPresentation extends Presentation implements SurfaceHolder.Callback {
@@ -204,7 +196,9 @@ public final class ExternalDisplay {
         protected void onCreate(Bundle savedInstanceState) {
             super.onCreate(savedInstanceState);
             setCancelable(false);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (!isWireless(getDisplay())) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
             SurfaceView view = new SurfaceView(getContext());
             view.getHolder().addCallback(this);
             // The desktop draws its own cursor where a mouse on this display points.
@@ -247,7 +241,7 @@ public final class ExternalDisplay {
                 scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
                 scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
             }
-            nativeOnPointer(event.getX(), event.getY(), buttons, scrollX, scrollY, event.getEventTime());
+            nativeOnPointer(event.getX(), event.getY(), false, buttons, scrollX, scrollY);
             return true;
         }
 
@@ -272,6 +266,6 @@ public final class ExternalDisplay {
 
     private static native void nativeSurfaceDestroyed();
 
-    private static native void nativeOnPointer(
-        float x, float y, int buttons, float scrollX, float scrollY, long eventTimeMs);
+    static native void nativeOnPointer(
+        float x, float y, boolean relative, int buttons, float scrollX, float scrollY);
 }

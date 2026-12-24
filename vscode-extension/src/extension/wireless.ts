@@ -206,7 +206,7 @@ async function usbToWifi(s: Services): Promise<void> {
   await selectNew(s, address);
 }
 
-/** QuickPick of processes running as the app's uid (the app, proot, pipewire, the AAudio sink…). */
+/** QuickPick of processes running as the app's uid (the app, proot, guest programs…). */
 async function pickAppProcess(s: Services, serial?: string): Promise<string | undefined> {
   const device = await s.devices.resolve(serial);
   const adb = s.devices.adb().forDevice(device.serial);

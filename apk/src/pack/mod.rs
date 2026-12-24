@@ -36,9 +36,6 @@ pub enum KeySource {
     Debug,
     /// A PKCS#12 or JKS keystore.
     Keystore { path: PathBuf, store_password: String, alias: Option<String>, key_password: Option<String> },
-    /// A PEM file with a `PRIVATE KEY` (PKCS#8), `RSA PRIVATE KEY` or `EC PRIVATE KEY`, and its
-    /// `CERTIFICATE` (plus any chain certificates).
-    Pem(PathBuf),
 }
 
 pub struct SigningKey {
@@ -46,12 +43,6 @@ pub struct SigningKey {
     /// DER certificates, the signer's first.
     chain: Vec<Vec<u8>>,
     alias: String,
-}
-
-impl SigningKey {
-    pub fn load(source: &KeySource) -> Result<SigningKey> {
-        keys::load(source)
-    }
 }
 
 /// Writes a zip of `entries` to `out` and signs it with APK Signature Scheme v2.
@@ -72,14 +63,11 @@ pub fn write_apk(out: &Path, entries: Vec<Entry>, key: &SigningKey) -> Result<()
     })
 }
 
-/// Writes a zip of `entries` to `out`, JAR-signed (`META-INF/MANIFEST.MF`, `.SF`, `.RSA`) when
-/// a key is given, as Google Play requires for uploaded bundles.
-pub fn write_aab(out: &Path, mut entries: Vec<Entry>, key: Option<&SigningKey>) -> Result<()> {
-    if let Some(key) = key {
-        entries.retain(|e| !jar::is_signature_file(&e.name));
-        let signature = jar::sign(&entries, key)?;
-        entries.splice(0..0, signature);
-    }
+/// Writes a zip of `entries` to `out`, JAR-signed (`META-INF/MANIFEST.MF`, `.SF`, `.RSA`), as
+/// Google Play requires for uploaded bundles.
+pub fn write_aab(out: &Path, mut entries: Vec<Entry>, key: &SigningKey) -> Result<()> {
+    let signature = jar::sign(&entries, key)?;
+    entries.splice(0..0, signature);
     create(out, |file| {
         let mut w = BufWriter::with_capacity(1 << 20, file);
         let zip = zip::write(&mut w, &entries)?;

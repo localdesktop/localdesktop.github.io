@@ -1,21 +1,21 @@
 use std::collections::VecDeque;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::error::Error;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use str0m::change::SdpOffer;
-use str0m::channel::ChannelId;
 use str0m::format::Codec;
 use str0m::media::{Frequency, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 
 use super::input::{parse_client_message, ClientMessage};
-use super::{ClientResolution, RemoteInputEvent, WirelessCallbacks};
+use super::{ClientResolution, RemoteInputEvent, WirelessInner};
 
-/// Maximum queued video frames before dropping older non-keyframes to preserve low latency.
+/// Maximum queued video frames before dropping them to preserve low latency.
 const MAX_VIDEO_QUEUE: usize = 4;
 /// Maximum queued 20 ms audio packets (~160 ms).
 const MAX_AUDIO_QUEUE: usize = 8;
@@ -45,74 +45,45 @@ pub struct AudioPacket {
 struct OutboundQueues {
     video: VecDeque<VideoFrame>,
     audio: VecDeque<AudioPacket>,
-    control: VecDeque<String>,
+    /// Frames were dropped, and those that follow build on them.
+    needs_keyframe: bool,
 }
 
 /// Active WebRTC session for one paired browser client.
 pub struct WebRtcSession {
     queues: Arc<Mutex<OutboundQueues>>,
     wake_tx: UdpSocket,
-    wake_target: SocketAddr,
     stop: Arc<AtomicBool>,
     join: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl WebRtcSession {
     /// Accept a browser SDP offer, start the ICE-lite/DTLS/SRTP/SCTP session loop, and return the SDP answer.
-    pub fn start(
+    pub(crate) fn start(
         offer_sdp: &str,
-        local_ips: Vec<Ipv4Addr>,
+        local_ip: IpAddr,
         initial_res: ClientResolution,
-        audio_requested: bool,
-        callbacks: Arc<dyn WirelessCallbacks>,
-    ) -> Result<(Arc<Self>, String), String> {
+        server: Weak<WirelessInner>,
+    ) -> Result<(Arc<Self>, String), Box<dyn Error>> {
         ensure_crypto_provider();
 
-        let socket = UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
-            .map_err(|e| format!("Failed to bind WebRTC UDP socket: {e}"))?;
-        let local_port = socket
-            .local_addr()
-            .map_err(|e| format!("Failed to inspect WebRTC UDP socket: {e}"))?
-            .port();
+        let socket = UdpSocket::bind(("0.0.0.0", 0))?;
+        let port = socket.local_addr()?.port();
+        let wake_tx = UdpSocket::bind(("127.0.0.1", 0))?;
+        wake_tx.connect(("127.0.0.1", port))?;
+        let wake_src_addr = wake_tx.local_addr()?;
 
-        let wake_tx = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
-            .map_err(|e| format!("Failed to bind WebRTC wakeup socket: {e}"))?;
-        let wake_src_addr = wake_tx
-            .local_addr()
-            .map_err(|e| format!("Failed to inspect wakeup socket: {e}"))?;
-        let wake_target = SocketAddr::from(([127, 0, 0, 1], local_port));
-
-        let mut builder = Rtc::builder().set_ice_lite(true);
         // Restrict negotiation to H.264 (hardware MediaCodec) + Opus (48 kHz stereo).
-        builder = builder.clear_codecs().enable_h264(true).enable_opus(true, false);
-        let mut rtc = builder.build(Instant::now());
-
-        let mut candidate_ips = local_ips;
-        if candidate_ips.is_empty() {
-            candidate_ips.push(Ipv4Addr::LOCALHOST);
-        }
-        let mut added_any = false;
-        for ip in &candidate_ips {
-            let addr = SocketAddr::new(IpAddr::V4(*ip), local_port);
-            if let Ok(cand) = Candidate::host(addr, "udp") {
-                rtc.add_local_candidate(cand);
-                added_any = true;
-            }
-        }
-        if !added_any {
-            return Err("No valid local IP address available for WebRTC ICE candidates".into());
-        }
-
-        let primary_local_addr = SocketAddr::new(IpAddr::V4(candidate_ips[0]), local_port);
-
-        let offer = SdpOffer::from_sdp_string(offer_sdp)
-            .map_err(|e| format!("Invalid SDP offer: {e}"))?;
-        let answer = rtc
-            .sdp_api()
-            .accept_offer(offer)
-            .map_err(|e| format!("Failed to accept SDP offer: {e}"))?;
-        let answer_sdp = answer.to_sdp_string();
-        let negotiated_audio = audio_requested && answer_sdp.contains("\nm=audio ");
+        let mut rtc = Rtc::builder()
+            .set_ice_lite(true)
+            .clear_codecs()
+            .enable_h264(true)
+            .enable_opus(true, false)
+            .build(Instant::now());
+        let local_addr = SocketAddr::new(local_ip, port);
+        rtc.add_local_candidate(Candidate::host(local_addr, "udp")?);
+        let offer = SdpOffer::from_sdp_string(offer_sdp)?;
+        let answer_sdp = rtc.sdp_api().accept_offer(offer)?.to_sdp_string();
 
         let queues = Arc::new(Mutex::new(OutboundQueues::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -125,21 +96,18 @@ impl WebRtcSession {
                 run_session_loop(
                     rtc,
                     socket,
-                    primary_local_addr,
+                    local_addr,
                     wake_src_addr,
                     session_queues,
                     session_stop,
                     initial_res,
-                    negotiated_audio,
-                    callbacks,
+                    server,
                 );
-            })
-            .map_err(|e| format!("Failed to spawn WebRTC session thread: {e}"))?;
+            })?;
 
         let session = Arc::new(Self {
             queues,
             wake_tx,
-            wake_target,
             stop,
             join: Mutex::new(Some(join)),
         });
@@ -154,12 +122,8 @@ impl WebRtcSession {
         {
             let mut q = self.queues.lock().unwrap();
             if q.video.len() >= MAX_VIDEO_QUEUE {
-                // Prefer keeping keyframes intact when shedding load.
-                if let Some(pos) = q.video.iter().position(|f| !f.keyframe) {
-                    q.video.remove(pos);
-                } else {
-                    q.video.pop_front();
-                }
+                q.video.clear();
+                q.needs_keyframe = !frame.keyframe;
             }
             q.video.push_back(frame);
         }
@@ -180,19 +144,6 @@ impl WebRtcSession {
         self.wake();
     }
 
-    pub fn send_control(&self, json: String) {
-        if self.stop.load(Ordering::Relaxed) {
-            return;
-        }
-        {
-            let mut q = self.queues.lock().unwrap();
-            if q.control.len() < 32 {
-                q.control.push_back(json);
-            }
-        }
-        self.wake();
-    }
-
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.wake();
@@ -204,12 +155,8 @@ impl WebRtcSession {
         }
     }
 
-    pub fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
-
     fn wake(&self) {
-        let _ = self.wake_tx.send_to(&[1u8], self.wake_target);
+        let _ = self.wake_tx.send(&[1u8]);
     }
 }
 
@@ -224,47 +171,34 @@ impl Drop for WebRtcSession {
 fn run_session_loop(
     mut rtc: Rtc,
     socket: UdpSocket,
-    primary_local_addr: SocketAddr,
+    local_addr: SocketAddr,
     wake_src_addr: SocketAddr,
     queues: Arc<Mutex<OutboundQueues>>,
     stop: Arc<AtomicBool>,
     initial_res: ClientResolution,
-    audio_requested: bool,
-    callbacks: Arc<dyn WirelessCallbacks>,
+    server: Weak<WirelessInner>,
 ) {
     let mut video_mid: Option<Mid> = None;
     let mut audio_mid: Option<Mid> = None;
-    let mut channel_id: Option<ChannelId> = None;
     let mut connected_notified = false;
     let mut video_pts_origin_us: Option<u64> = None;
-    let mut audio_samples_48k: u64 = 0;
+    let mut audio_pts_origin_us: Option<u64> = None;
     let mut last_rx = Instant::now();
     let mut recv_buf = vec![0u8; 65536];
 
     while !stop.load(Ordering::Relaxed) && rtc.is_alive() {
-        // 1. Drain outbound media and control queues into str0m.
-        let (videos, audios, controls) = {
-            let mut q = queues.lock().unwrap();
-            (
-                std::mem::take(&mut q.video),
-                std::mem::take(&mut q.audio),
-                std::mem::take(&mut q.control),
-            )
+        let Some(server) = server.upgrade() else {
+            break;
         };
-
-        if let Some(cid) = channel_id {
-            if !controls.is_empty() {
-                if let Some(mut ch) = rtc.channel(cid) {
-                    for msg in controls {
-                        let _ = ch.write(false, msg.as_bytes());
-                    }
-                }
-            }
+        // 1. Drain outbound media queues into str0m.
+        let queued = std::mem::take(&mut *queues.lock().unwrap());
+        if queued.needs_keyframe {
+            server.callbacks.on_request_keyframe();
         }
 
         if connected_notified {
             if let Some(mid) = video_mid {
-                for frame in videos {
+                for frame in queued.video {
                     if let Some(writer) = rtc.writer(mid) {
                         let pt = writer
                             .payload_params()
@@ -293,7 +227,7 @@ fn run_session_loop(
             }
 
             if let Some(mid) = audio_mid {
-                for packet in audios {
+                for packet in queued.audio {
                     if let Some(writer) = rtc.writer(mid) {
                         let pt = writer
                             .payload_params()
@@ -302,8 +236,9 @@ fn run_session_loop(
                             .map(|p| p.pt());
                         if let Some(pt) = pt {
                             // 20 ms at 48 kHz = 960 RTP clock ticks (RFC 7587).
-                            let time = MediaTime::new(audio_samples_48k, Frequency::FORTY_EIGHT_KHZ);
-                            audio_samples_48k = audio_samples_48k.wrapping_add(960);
+                            let origin = *audio_pts_origin_us.get_or_insert(packet.pts_us);
+                            let samples = packet.pts_us.saturating_sub(origin) * 48 / 1000;
+                            let time = MediaTime::new(samples, Frequency::FORTY_EIGHT_KHZ);
                             if let Err(err) = writer.write(pt, Instant::now(), time, packet.data) {
                                 log::debug!("WebRTC audio write error: {err}");
                             }
@@ -334,7 +269,7 @@ fn run_session_loop(
                             MediaKind::Video => {
                                 video_mid = Some(added.mid);
                                 if connected_notified {
-                                    callbacks.on_request_keyframe();
+                                    server.callbacks.on_request_keyframe();
                                 }
                             }
                             MediaKind::Audio => audio_mid = Some(added.mid),
@@ -346,9 +281,9 @@ fn run_session_loop(
                             IceConnectionState::Connected | IceConnectionState::Completed => {
                                 if !connected_notified {
                                     connected_notified = true;
-                                    callbacks.on_client_connected(initial_res, audio_requested);
+                                    server.connected(initial_res);
                                 }
-                                callbacks.on_request_keyframe();
+                                server.callbacks.on_request_keyframe();
                             }
                             IceConnectionState::Disconnected => {
                                 stop.store(true, Ordering::SeqCst);
@@ -357,40 +292,22 @@ fn run_session_loop(
                             _ => {}
                         }
                     }
-                    Event::ChannelOpen(cid, label) => {
+                    Event::ChannelOpen(_, label) => {
                         log::info!("WebRTC DataChannel open: {label}");
-                        channel_id = Some(cid);
-                        callbacks.on_request_keyframe();
-                    }
-                    Event::ChannelClose(_) => {
-                        channel_id = None;
+                        server.callbacks.on_request_keyframe();
                     }
                     Event::ChannelData(data) => {
-                        last_rx = Instant::now();
-                        if !data.binary {
-                            if let Ok(text) = std::str::from_utf8(&data.data) {
-                                if let Some(msg) = parse_client_message(text) {
-                                    match msg {
-                                        ClientMessage::Input(ev) => callbacks.on_input(ev),
-                                        ClientMessage::Resize(res) => {
-                                            callbacks.on_client_resized(res)
-                                        }
-                                        ClientMessage::RequestKeyframe => {
-                                            callbacks.on_request_keyframe()
-                                        }
-                                        ClientMessage::Ping(ts) => {
-                                            if let Some(mut ch) = rtc.channel(data.id) {
-                                                let pong = format!(r#"{{"t":"pong","ts":{ts}}}"#);
-                                                let _ = ch.write(false, pong.as_bytes());
-                                            }
-                                        }
-                                    }
-                                }
+                        let text = std::str::from_utf8(&data.data).unwrap_or_default();
+                        match parse_client_message(text) {
+                            Some(ClientMessage::Input(event)) => server.callbacks.on_input(event),
+                            Some(ClientMessage::Resize(res)) => {
+                                server.callbacks.on_client_resized(res)
                             }
+                            None => {}
                         }
                     }
                     Event::KeyframeRequest(_) => {
-                        callbacks.on_request_keyframe();
+                        server.callbacks.on_request_keyframe();
                     }
                     _ => {}
                 },
@@ -408,7 +325,10 @@ fn run_session_loop(
 
         let now = Instant::now();
         if now.saturating_duration_since(last_rx) > IDLE_DISCONNECT_TIMEOUT {
-            log::info!("WebRTC peer timed out after {:?} of inactivity", IDLE_DISCONNECT_TIMEOUT);
+            log::info!(
+                "WebRTC peer timed out after {:?} of inactivity",
+                IDLE_DISCONNECT_TIMEOUT
+            );
             break;
         }
 
@@ -421,19 +341,12 @@ fn run_session_loop(
         match socket.recv_from(&mut recv_buf) {
             Ok((n, src)) => {
                 if src == wake_src_addr {
-                    // Internal wakeup from outbound video/audio/control queue; drain immediately.
+                    // Internal wakeup from outbound video/audio queue; drain immediately.
                     let _ = rtc.handle_input(Input::Timeout(Instant::now()));
                     continue;
                 }
                 last_rx = Instant::now();
-                let local_addr_for_rx = if src.is_ipv4() && src.ip().is_loopback() {
-                    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), primary_local_addr.port())
-                } else {
-                    primary_local_addr
-                };
-                if let Ok(receive) =
-                    Receive::new(Protocol::Udp, src, local_addr_for_rx, &recv_buf[..n])
-                {
+                if let Ok(receive) = Receive::new(Protocol::Udp, src, local_addr, &recv_buf[..n]) {
                     if let Err(err) = rtc.handle_input(Input::Receive(Instant::now(), receive)) {
                         log::debug!("WebRTC handle_input receive error: {err}");
                     }
@@ -455,9 +368,11 @@ fn run_session_loop(
     }
 
     stop.store(true, Ordering::SeqCst);
-    callbacks.on_input(RemoteInputEvent::ReleaseAll);
-    if connected_notified {
-        callbacks.on_client_disconnected();
+    if let Some(server) = server.upgrade() {
+        server.callbacks.on_input(RemoteInputEvent::ReleaseAll);
+        if connected_notified {
+            server.disconnected();
+        }
     }
     log::info!("WebRTC session loop exited");
 }

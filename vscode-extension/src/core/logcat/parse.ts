@@ -70,8 +70,6 @@ export function compileFilter(f: LogFilter): (e: LogEntry) => boolean {
 
 /** The tag android-activity uses for redirected stdout/stderr (panics, println!, proot guest stderr). */
 export const RUST_STDIO_TAG = "RustStdoutStderr";
-/** The Java accessibility keyboard service. */
-export const A11Y_TAG = "LocalDesktopA11y";
 
 /**
  * Default Debug Console filter: stdout/stderr, warnings and errors. Debug builds log at Trace, so
@@ -86,6 +84,6 @@ export function consoleFilter(mode: "rust" | "warnings" | "all" | "none"): (e: L
     case "warnings":
       return (e) => levelAtLeast(e.level, "W");
     case "rust":
-      return (e) => e.tag === RUST_STDIO_TAG || e.tag === A11Y_TAG || levelAtLeast(e.level, "W");
+      return (e) => e.tag === RUST_STDIO_TAG || levelAtLeast(e.level, "W");
   }
 }

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 552" width="720" height="552" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>How an app learns what the compositor offers</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="552" rx="8" fill="#e4e6ee"/>
+<path d="M130 50V538" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M590 50V538" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M133 96L586 106" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="209" y="76.7" width="302" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="90" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_display#1.get_registry(new id 2)</text>
+<path d="M133 142L586 152" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="242.6" y="122.7" width="234.8" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="136" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_display#1.sync(new id 3)</text>
+<rect x="35" y="170" width="190" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="130" y="191" font-size="14" fill="#0f1c14" text-anchor="middle">The app waits. It has</text>
+<text x="130" y="210" font-size="14" fill="#0f1c14" text-anchor="middle">sent both at once.</text>
+<path d="M587 256L134 266" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="175.4" y="236.7" width="369.2" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="250" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_registry#2.global(1, &quot;wl_compositor&quot;, 6)</text>
+<path d="M587 302L134 312" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="162.8" y="282.7" width="394.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="296" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_registry#2.global(2, &quot;wl_subcompositor&quot;, 1)</text>
+<path d="M587 348L134 358" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="303.5" y="328.7" width="113" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="342" font-size="14" fill="#0f1c14" text-anchor="middle">... 18 more ...</text>
+<path d="M587 394L134 404" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="267.8" y="374.7" width="184.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="388" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_callback#3.done(0)</text>
+<rect x="35" y="422" width="190" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="130" y="443" font-size="14" fill="#0f1c14" text-anchor="middle">All answers to</text>
+<text x="130" y="462" font-size="14" fill="#0f1c14" text-anchor="middle">get_registry are here.</text>
+<path d="M133 508L586 518" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="141.8" y="488.7" width="436.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="502" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_registry#2.bind(1, &quot;wl_compositor&quot;, 4, new id 4)</text>
+<rect x="75" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="130" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">App</text>
+<rect x="525" y="14" width="130" height="36" rx="5" fill="#14201a"/>
+<text x="590" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Compositor</text>
+</svg>

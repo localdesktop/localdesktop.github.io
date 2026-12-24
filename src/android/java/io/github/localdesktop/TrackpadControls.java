@@ -16,7 +16,6 @@ import android.graphics.drawable.Drawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -26,7 +25,6 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
@@ -40,12 +38,10 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     private final Activity activity;
     private final boolean wireless;
     private final Pad pad;
-    private final Badge badge;
     private LinearLayout bar;
     private KeyboardButton keyboard;
     /** A mouse is plugged in, so this window keeps focus to capture it. */
     private boolean mouseAttached;
-    private boolean keyboardAttached;
     private boolean keyboardShown;
     /** Waiting for the window to take focus before the keyboard can come up. */
     private boolean keyboardPending;
@@ -57,14 +53,12 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         this.activity = activity;
         this.wireless = wireless;
         pad = new Pad(activity);
-        badge = new Badge(activity);
     }
 
     @Override
     public void show() {
         // Under the buttons.
         pad.show();
-        badge.show();
         super.show();
     }
 
@@ -80,7 +74,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         // Touches elsewhere reach the trackpad, and keys the activity, until the keyboard is up.
         window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-        placeInCorner(window, Gravity.RIGHT);
+        placeInCorner(window);
 
         bar = new LinearLayout(getContext());
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -130,7 +124,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             InputManager inputManager = (InputManager) getContext().getSystemService(Context.INPUT_SERVICE);
             inputManager.registerInputDeviceListener(this, null);
             updateMouse();
-            updateKeyboard();
+            KeyboardShortcutsPrompt.show(activity, false);
         }
 
         if (Build.VERSION.SDK_INT >= 30) {
@@ -182,7 +176,6 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         }
         setKeyboardShown(false);
         pad.dismiss();
-        badge.dismiss();
         super.dismiss();
     }
 
@@ -199,45 +192,18 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     @Override
     public void onInputDeviceAdded(int deviceId) {
         updateMouse();
-        updateKeyboard();
+        // Not just when the app opens.
+        KeyboardShortcutsPrompt.show(activity, false);
     }
 
     @Override
     public void onInputDeviceRemoved(int deviceId) {
         updateMouse();
-        updateKeyboard();
     }
 
     @Override
     public void onInputDeviceChanged(int deviceId) {
         updateMouse();
-        updateKeyboard();
-    }
-
-    /**
-     * Android keeps shortcuts such as Alt+Tab for itself; only the keyboard accessibility service
-     * passes them on. Offer it as soon as a keyboard connects, not just when the app opens.
-     */
-    private void updateKeyboard() {
-        boolean attached = false;
-        for (int id : InputDevice.getDeviceIds()) {
-            InputDevice device = InputDevice.getDevice(id);
-            if (device != null && !device.isVirtual()
-                    && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
-                attached = true;
-            }
-        }
-        if (attached && !keyboardAttached) {
-            // By name: Google Play builds leave the service and its prompt out.
-            try {
-                Class.forName(getClass().getPackage().getName() + ".KeyboardShortcutsPrompt")
-                        .getMethod("showIfNeeded", Activity.class)
-                        .invoke(null, activity);
-            } catch (ReflectiveOperationException e) {
-                // Not in this build.
-            }
-        }
-        keyboardAttached = attached;
     }
 
     /**
@@ -285,13 +251,8 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
             scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
         }
-        nativeOnMouse(dx, dy, event.getButtonState(), scrollX, scrollY, event.getEventTime());
+        ExternalDisplay.nativeOnPointer(dx, dy, true, event.getButtonState(), scrollX, scrollY);
         return true;
-    }
-
-    /** A text field on the desktop took focus. */
-    void showKeyboard() {
-        setKeyboardShown(true);
     }
 
     /**
@@ -319,7 +280,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         activity.setRequestedOrientation(orientations[(rotation + 3) % 4]);
     }
 
-    private void setKeyboardShown(boolean shown) {
+    void setKeyboardShown(boolean shown) {
         if (keyboard == null || shown == keyboardShown) {
             return;
         }
@@ -337,6 +298,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         } else {
             keyboardPending = false;
             imm.hideSoftInputFromWindow(keyboard.getWindowToken(), 0);
+            PhoneKeyboard.nativeOnInset(0, 0);
             keyboard.setFocusableInTouchMode(false);
             if (mouseAttached) {
                 bar.requestFocus();
@@ -349,12 +311,12 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     }
 
     /**
-     * The buttons' corner of the trackpad, mirrored by the badge's: `Pad.GAP` inside the border
+     * The buttons' corner of the trackpad, mirrored by the logo's: `Pad.GAP` inside the border
      * from the top and the side. Measured from the screen's edges, like the pad, rather than from
      * below the status bar and camera cutout.
      */
-    private static void placeInCorner(Window window, int side) {
-        window.setGravity(Gravity.TOP | side);
+    private static void placeInCorner(Window window) {
+        window.setGravity(Gravity.TOP | Gravity.RIGHT);
         window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
         WindowManager.LayoutParams attributes = window.getAttributes();
@@ -381,7 +343,8 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     }
 
     /**
-     * The trackpad itself, drawn like Samsung DeX: a border and a cross through the middle.
+     * The trackpad itself, drawn like Samsung DeX: a border and a cross through the middle. The
+     * app's logo is in the top left corner, across from the buttons, so the right way up is clear.
      * Touches go through it to the activity.
      */
     private static final class Pad extends Dialog {
@@ -418,10 +381,26 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
 
     private static final class PadView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Drawable logo;
+        /** `logo` is an adaptive icon layer, with the art in its middle two thirds. */
+        private final boolean logoIsLayer;
+        private Bitmap art;
 
         PadView(Context context) {
             super(context);
             paint.setStyle(Paint.Style.STROKE);
+            Drawable icon = context.getApplicationInfo().loadIcon(context.getPackageManager());
+            if (Build.VERSION.SDK_INT >= 33 && icon instanceof AdaptiveIconDrawable
+                    && ((AdaptiveIconDrawable) icon).getMonochrome() != null) {
+                // The silhouette, in the pad's grey.
+                logo = ((AdaptiveIconDrawable) icon).getMonochrome().mutate();
+                logo.setColorFilter(0xFF8A8A8A, PorterDuff.Mode.SRC_IN);
+                logoIsLayer = true;
+            } else {
+                // An icon without one (a full-bleed picture) as the launcher shows it.
+                logo = icon;
+                logoIsLayer = false;
+            }
         }
 
         @Override
@@ -439,70 +418,13 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             paint.setStrokeWidth(1.5f * density);
             paint.setColor(0xFF4A4A4A);
             canvas.drawRoundRect(border, 16 * density, 16 * density, paint);
-        }
-    }
 
-    /**
-     * The app's logo in the top left corner, across from the buttons, so the right way up is
-     * clear. Touches go through it to the activity.
-     */
-    private final class Badge extends Dialog {
-        Badge(Activity activity) {
-            super(activity);
-        }
-
-        @Override
-        protected void onCreate(Bundle savedInstanceState) {
-            requestWindowFeature(Window.FEATURE_NO_TITLE);
-            super.onCreate(savedInstanceState);
-            setCancelable(false);
-            Window window = getWindow();
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-            placeInCorner(window, Gravity.LEFT);
-            LinearLayout frame = new LinearLayout(getContext());
-            View logo = new LogoView(getContext());
-            style(logo, null);
-            frame.addView(logo);
-            setContentView(frame);
-        }
-    }
-
-    private static final class LogoView extends View {
-        private final Drawable logo;
-        /** `logo` is an adaptive icon layer, with the art in its middle two thirds. */
-        private final boolean logoIsLayer;
-        private Bitmap art;
-
-        LogoView(Context context) {
-            super(context);
-            Drawable icon = context.getApplicationInfo().loadIcon(context.getPackageManager());
-            if (Build.VERSION.SDK_INT >= 33 && icon instanceof AdaptiveIconDrawable
-                    && ((AdaptiveIconDrawable) icon).getMonochrome() != null) {
-                // The silhouette, in the pad's grey.
-                logo = ((AdaptiveIconDrawable) icon).getMonochrome().mutate();
-                logo.setColorFilter(0xFF8A8A8A, PorterDuff.Mode.SRC_IN);
-                logoIsLayer = true;
-            } else {
-                // An icon without one (a full-bleed picture) as the launcher shows it.
-                logo = icon;
-                logoIsLayer = false;
-            }
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int size = Math.min(getWidth(), getHeight());
-            if (size <= 0) {
-                return;
-            }
-            if (art == null || art.getWidth() > size || art.getHeight() > size) {
-                art = render(size);
+            if (art == null) {
+                art = render(Math.round(44 * density));
             }
             // The art itself in the corner, so its gaps to the border match the buttons'.
-            canvas.drawBitmap(art, 0, 0, null);
+            float corner = (Pad.INSET + Pad.GAP) * density;
+            canvas.drawBitmap(art, corner, corner, null);
         }
 
         /** The logo at `size`, trimmed to what it actually draws. */
@@ -593,7 +515,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         }
     }
 
-    /** Takes what the Android keyboard types and passes it on as key presses. */
+    /** Takes what the Android keyboard types. */
     private static final class KeyboardButton extends IconButton {
         KeyboardButton(Context context) {
             super(context, KEYBOARD);
@@ -606,14 +528,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
 
         @Override
         public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-            // No suggestions, so each character arrives as soon as it is typed.
-            outAttrs.inputType = InputType.TYPE_CLASS_TEXT
-                    | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
-            outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN
-                    | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                    | EditorInfo.IME_ACTION_NONE;
-            return new BaseInputConnection(this, false);
+            return PhoneKeyboard.connect(this, outAttrs);
         }
     }
 
@@ -624,12 +539,11 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             return;
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
-            nativeOnKey(event.getAction() == KeyEvent.ACTION_DOWN, event.getKeyCode(), event.getEventTime());
+            nativeOnKey(event.getAction() == KeyEvent.ACTION_DOWN, event.getKeyCode(),
+                    event.getScanCode(), event.getEventTime());
         }
     }
 
-    private static native void nativeOnKey(boolean down, int keyCode, long eventTimeMs);
-
-    private static native void nativeOnMouse(
-        float dx, float dy, int buttons, float scrollX, float scrollY, long eventTimeMs);
+    private static native void nativeOnKey(
+            boolean down, int keyCode, int scanCode, long time);
 }

@@ -18,171 +18,306 @@
         overflow: hidden;
       }
 
-      /* The user manual fills the screen; the log takes its place when asked for */
+      /* The questions, then the user manual; the log covers them when asked for */
       .view {
         position: relative;
         flex: 1;
         min-height: 0;
       }
-      .docs,
-      .logpanel {
+      #docs,
+      .panel {
         position: absolute;
         inset: 0;
         width: 100%;
         height: 100%;
       }
-      .docs {
+      #docs {
         border: 0;
-        background: var(--ink);
       }
-      .logpanel {
+      .panel {
         display: none;
         flex-direction: column;
-        background: var(--black);
+        overflow: auto;
+        background: var(--ground);
       }
-      .is-log-open .logpanel {
+      [data-question="desktop"] #desktop-panel,
+      [data-question="account"] #account-panel,
+      [data-question="apps"] #apps-panel,
+      .is-log-open #log-panel {
         display: flex;
       }
-      .logpanel__bar {
-        display: flex;
-        gap: 6px;
-        padding: 10px 14px;
-        background: var(--panel-raised);
-        border-bottom: 3px solid var(--black);
+      .question {
+        display: grid;
+        flex: 1 0 auto;
+        gap: 18px;
+        align-content: center;
+        justify-content: center;
+        grid-template-columns: minmax(0, 420px);
+        padding: 24px clamp(18px, 4vw, 44px);
+        background: var(--paper);
       }
-      .logpanel__bar i {
-        width: 9px;
-        height: 9px;
-        background: var(--red);
+      #back {
+        width: 46px;
+        height: 46px;
+        margin-left: -20px;
+        border: 0;
+        background: none;
+        color: inherit;
+        font: 400 30px/1 "Saira", sans-serif;
       }
-      .logpanel__bar i:nth-child(2) {
-        background: var(--yellow);
+      .choices {
+        display: grid;
+        gap: 10px;
       }
-      .logpanel__bar i:nth-child(3) {
-        background: var(--green);
+      .choices + .button {
+        position: sticky;
+        bottom: 14px;
       }
+      .choice {
+        display: grid;
+        grid-template-columns: auto auto 1fr auto;
+        align-items: center;
+        gap: 12px;
+        min-height: 50px;
+        padding: 0 16px;
+        border: 2px solid #c3c7d4;
+        border-radius: 6px;
+        background: #fff;
+      }
+      @media (max-width: 380px) {
+        .choice {
+          gap: 8px;
+          padding: 0 12px;
+        }
+      }
+      .choice:has(:checked) {
+        border-color: var(--ink);
+      }
+      .choice input {
+        width: 20px;
+        height: 20px;
+        margin: 0;
+        border: 2px solid #c3c7d4;
+        border-radius: 5px;
+        appearance: none;
+      }
+      .choice [type="radio"] {
+        border-radius: 50%;
+      }
+      .choice input:checked {
+        border: 6px solid var(--ink);
+        background: var(--accent);
+      }
+      .choice strong {
+        white-space: nowrap;
+      }
+      .choice small {
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .choice span {
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+      }
+      .field {
+        position: relative;
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 6px 12px;
+        align-items: baseline;
+        font-weight: 600;
+      }
+      .problem {
+        color: #b3261e;
+        font-size: 15px;
+        line-height: 26px;
+        text-align: right;
+      }
+      .field input {
+        grid-column: 1 / -1;
+        width: 100%;
+        height: 52px;
+        padding: 0 16px;
+        border: 2px solid #c3c7d4;
+        border-radius: 6px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+        font-weight: 400;
+      }
+      .field input:focus {
+        border-color: var(--ink);
+        outline: none;
+      }
+      #username {
+        text-transform: lowercase;
+      }
+      #password {
+        padding-right: 76px;
+      }
+      .field button {
+        position: absolute;
+        right: 2px;
+        bottom: 2px;
+        width: 70px;
+        height: 48px;
+        border: 0;
+        background: none;
+        color: var(--muted);
+        font: inherit;
+        font-size: 15px;
+      }
+      /* From the bottom up, so it keeps showing its end */
       .log {
+        display: flex;
         flex: 1;
+        flex-direction: column-reverse;
         min-height: 0;
         overflow: auto;
-        padding: 10px 14px;
-        font: 400 12px/1.5 var(--mono);
+        padding: 14px 20px;
+        background: #0c1417;
+        color: #dbe6ea;
+        font: 400 13px/1.5 var(--mono);
         overscroll-behavior: contain;
       }
-      .log div {
+      #log {
+        margin-bottom: auto;
+      }
+      #log div {
         display: grid;
         grid-template-columns: 64px 1fr;
-        gap: 10px;
+        gap: 12px;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
       .log time {
-        color: #5d6070;
+        color: #7d8f96;
       }
       .log .is-error {
-        color: #ff7b72;
+        color: var(--red);
       }
 
-      /* Progress along the bottom. Every line is one line, so nothing moves as the text changes. */
+      /* The front bar of the stack fills up with the progress. Its texts never wrap, so nothing moves as they change. */
       .status {
-        flex: none;
-        padding: 12px 14px max(12px, env(safe-area-inset-bottom));
-        background: var(--panel);
-        border-top: 3px solid var(--black);
-        box-shadow: 0 -1px 0 var(--line);
-      }
-      .status__inner {
-        max-width: 760px;
-        margin: 0 auto;
+        position: relative;
         display: grid;
-        gap: 9px;
-      }
-      .row {
-        display: flex;
+        flex: none;
+        grid-template: "title detail percent buttons" minmax(40px, auto) / auto 1fr auto auto;
         align-items: center;
-        gap: 10px;
-        min-width: 0;
+        gap: 0 16px;
+        width: calc(100% - 16px);
+        margin: 0 auto;
+        padding: 6px 6px max(6px, env(safe-area-inset-bottom)) 18px;
+        border: 2px solid var(--edge);
+        border-bottom: 0;
+        border-radius: 8px 8px 0 0;
+        background: linear-gradient(#0009, #0009), linear-gradient(var(--edge), var(--edge)), var(--dark);
+        background-repeat: no-repeat;
+        background-size: var(--done, 0%) 100%;
+        color: #f4fff6;
+        filter: drop-shadow(0 -2px 5px rgb(6 20 12 / 0.28));
+        transition: background-size 0.4s;
+        --edge: var(--accent);
+      }
+      .status.is-failed {
+        --edge: var(--red);
       }
       .title,
       .detail {
-        flex: 1;
-        min-width: 0;
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
       }
       .title {
-        font-weight: 600;
-        font-size: 15px;
+        grid-area: title;
+        font: var(--display);
+        line-height: 1.5;
+        letter-spacing: -0.02em;
       }
       .detail {
-        color: var(--muted);
-        font-size: 13px;
+        grid-area: detail;
+        color: #d3e3d8;
+        font-size: 15px;
         font-variant-numeric: tabular-nums;
       }
       .percent {
-        flex: none;
-        font-weight: 700;
-        font-size: 15px;
+        grid-area: percent;
+        font-weight: 600;
         font-variant-numeric: tabular-nums;
-        color: var(--green);
       }
-      .is-failed .title,
-      .is-failed .percent {
-        color: #ff7b72;
-      }
-
-      /* One square per step */
-      .steps {
-        flex: none;
-        display: flex;
-        gap: 3px;
-        margin: 0;
-        padding: 0;
-        list-style: none;
-      }
-      .steps li {
-        width: 10px;
-        height: 10px;
-        background: var(--line);
-      }
-      .steps .is-done {
-        background: var(--green);
-      }
-      .steps .is-active {
-        background: var(--green);
-        animation: blink 1s steps(2, start) infinite;
-      }
-      .steps .is-failed {
-        background: var(--red);
-      }
-
-      /* Blocky bar: green cells on black */
-      .meter {
-        height: 16px;
-        padding: 3px;
-        background: var(--black);
-        box-shadow: inset 0 0 0 1px var(--line);
-      }
-      .meter__fill {
-        height: 100%;
-        width: 0;
-        background: repeating-linear-gradient(90deg, var(--green) 0 10px, transparent 10px 13px);
-        transition: width 0.4s steps(6, end);
-      }
-      .is-failed .meter__fill {
-        background: repeating-linear-gradient(90deg, var(--red) 0 10px, transparent 10px 13px);
-      }
-
       .status .button {
-        min-height: 34px;
-        padding: 0 12px;
-        border-width: 2px;
-        box-shadow: 3px 3px 0 var(--black);
+        grid-area: buttons;
+        min-height: 40px;
+        padding: 0 14px;
         font-size: 13px;
       }
-      .button[hidden] {
+      .status .button--dark {
+        box-shadow: inset 0 0 0 1px #5d7a68;
+      }
+      .status:not(.is-failed) #retry,
+      .is-failed .percent,
+      .is-failed #toggle-log {
         display: none;
+      }
+
+      /* A phone on its side, or the keyboard is up */
+      @media (max-height: 440px) {
+        [data-question] .top {
+          display: none;
+        }
+        .question {
+          gap: 12px;
+          padding-block: 14px;
+        }
+      }
+      @media (max-height: 440px) and (min-width: 600px) {
+        #account {
+          grid-template-columns: 1fr 1fr auto;
+          align-items: end;
+        }
+        #desktop,
+        #apps {
+          grid-template-columns: minmax(0, 720px);
+        }
+        .choices {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+      @media (max-height: 440px) and (min-width: 600px) and (max-width: 759px) {
+        .field:has(.problem:not(:empty)) .name {
+          display: none;
+        }
+        .problem {
+          grid-column: 1 / -1;
+          text-align: left;
+        }
+      }
+      @media (max-height: 260px) {
+        [data-question] :is(.lid, .status) {
+          display: none;
+        }
+      }
+
+      @media (max-width: 759px) {
+        .status {
+          grid-template: "title percent buttons" "detail detail buttons" / 1fr auto auto;
+          gap: 0 10px;
+          padding-left: 14px;
+        }
+        .title {
+          font-size: 14px;
+        }
+        .detail {
+          font-size: 13px;
+          line-height: 1.4;
+        }
+      }
+      @media (max-width: 600px), (max-width: 996px) and (orientation: portrait) {
+        .status {
+          width: 100%;
+          padding-left: 16px;
+          border-inline: 0;
+        }
       }
     </style>
   </head>
@@ -190,52 +325,78 @@
   <body>
     <main class="view">
       <iframe
-        class="docs"
+        id="docs"
         title="User manual"
         sandbox="allow-scripts allow-same-origin allow-popups allow-top-navigation-by-user-activation"
-        src="https://localdesktop.github.io/docs/user/getting-started"
       ></iframe>
-      <section class="logpanel" aria-label="Setup log">
-        <div class="logpanel__bar"><i></i><i></i><i></i></div>
-        <div class="log" id="log"></div>
+      <section class="panel" id="desktop-panel">
+        <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
+        <h1 class="lid">Choose your desktop</h1>
+        <form class="question sheet" id="desktop">
+          <div class="choices"></div>
+          <button class="button">Continue</button>
+        </form>
+      </section>
+      <section class="panel" id="account-panel">
+        <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
+        <h1 class="lid"><button id="back" aria-label="Back">&lsaquo;</button>Create your account</h1>
+        <form class="question sheet" id="account" novalidate autocomplete="off">
+          <label class="field">
+            <span class="name">Username</span>
+            <span class="problem" id="username-error" role="alert"></span>
+            <input id="username" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" />
+          </label>
+          <label class="field">
+            <span class="name">Password</span>
+            <span class="problem" id="password-error" role="alert"></span>
+            <input id="password" type="password" maxlength="128" autocomplete="new-password" enterkeyhint="done" />
+            <button type="button" id="show">Show</button>
+          </label>
+          <button class="button">Create</button>
+        </form>
+      </section>
+      <section class="panel" id="apps-panel">
+        <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
+        <h1 class="lid">Add apps</h1>
+        <form class="question sheet" id="apps">
+          <div class="choices"></div>
+          <button class="button"></button>
+        </form>
+      </section>
+      <section class="panel" id="log-panel" aria-label="Setup log">
+        <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
+        <div class="lid">Setup log</div>
+        <div class="log sheet"><div id="log"></div></div>
       </section>
     </main>
 
     <footer class="status" id="progress">
-      <div class="status__inner">
-        <div class="row">
-          <ol class="steps" id="steps"></ol>
-          <span class="title" id="step">Connecting</span>
-          <span class="percent" id="percent">0%</span>
-        </div>
-        <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="meter">
-          <div class="meter__fill" id="fill"></div>
-        </div>
-        <div class="row">
-          <span class="detail" id="detail"></span>
-          <button class="button button--red" id="retry" hidden>Try again</button>
-          <button class="button button--ghost" id="toggle-log">Log</button>
-        </div>
-      </div>
+      <span class="title" id="step">Getting ready</span>
+      <span class="detail" id="detail"></span>
+      <span class="percent" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="percent">0%</span>
+      <button class="button" id="retry">Try again</button>
+      <button class="button button--dark" id="toggle-log">Log</button>
     </footer>
 
     <script>
       const $ = (id) => document.getElementById(id);
+      const query = new URLSearchParams(location.search);
+      for (const color of ["accent", "on-accent"]) document.documentElement.style.setProperty(`--${color}`, `#${query.get(color)}`);
 
       let state = null;
-      let socket = null;
+      let port = null;
+      let form = null;
+      let goesBack = false;
 
       function render() {
-        if (!state) return;
-        const stick = atBottom();
         const percent = Math.floor(state.progress * 100);
         const active = state.steps.find((s) => s.status === "active" || s.status === "failed");
         const failed = !!state.error;
 
         $("progress").classList.toggle("is-failed", failed);
         $("percent").textContent = `${percent}%`;
-        $("fill").style.width = `${state.progress * 100}%`;
-        $("meter").setAttribute("aria-valuenow", percent);
+        $("percent").setAttribute("aria-valuenow", percent);
+        $("progress").style.setProperty("--done", `${state.progress * 100}%`);
 
         if (state.finished) {
           $("step").textContent = "Starting the desktop";
@@ -244,72 +405,134 @@
           $("step").textContent = "Setup stopped";
           $("detail").textContent = state.error;
         } else {
-          $("step").textContent = active ? active.title : "Getting ready";
-          $("detail").textContent = active ? active.detail : "";
+          const waits = !active && (state.form !== null || state.apps) && state.steps.some((s) => s.status === "done");
+          $("step").textContent = active ? active.title : waits ? "Installed" : "Getting ready";
+          $("detail").textContent = active ? active.detail : waits ? "Waiting for you" : "";
         }
-        $("retry").hidden = !failed;
-        if (failed && !logOpen()) toggleLog();
-
-        $("steps").innerHTML = state.steps
-          .map((s) => `<li class="is-${s.status}" title="${escape(s.title)}"></li>`)
-          .join("");
-        if (stick) $("log").scrollTop = $("log").scrollHeight;
+        if (state.form !== form) {
+          form = state.form;
+          $("username-error").textContent = form;
+          if (form === null) $("account").reset();
+        }
+        // Another desktop may install where this one failed
+        const other = state.desktop && state.desktop !== state.desktops[0].id;
+        const chooses = form === null ? failed && other : goesBack || !state.desktop;
+        ask(chooses ? "desktop" : form !== null ? "account" : state.apps ? "apps" : "");
+        if (failed && !document.body.dataset.question && !logOpen()) toggleLog();
       }
 
-      function escape(text) {
-        return text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      function ask(question) {
+        const { dataset } = document.body;
+        if (question === (dataset.question || "")) return;
+        if (question) dataset.question = question;
+        else delete dataset.question;
+        if (question === "account") $("username").focus();
+        if (question === "desktop") offer(question, "radio", state.desktops, state.desktop || state.desktops[0].id);
+        if (question === "apps") {
+          offer(question, "checkbox", state.apps, "paru");
+          showPicks();
+        }
+      }
+
+      function offer(question, type, choices, chosen) {
+        document.querySelector(`#${question} .choices`).innerHTML = choices
+          .map(
+            ({ id, name, about, download }) => `<label class="choice">
+              <input type="${type}" name="choice" value="${id}" ${id === chosen ? "checked" : ""} />
+              <strong>${name}</strong><small>${about}</small><span>+${download} MB</span>
+            </label>`
+          )
+          .join("");
       }
 
       function addLines(newLines) {
         const log = $("log");
-        const stick = atBottom();
         for (const line of newLines) {
           const row = document.createElement("div");
           if (line.error) row.className = "is-error";
-          const time = new Date(line.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
-          row.innerHTML = `<time>${time}</time><span>${escape(line.text)}</span>`;
+          const [time, text] = ["time", "span"].map((tag) => row.appendChild(document.createElement(tag)));
+          time.textContent = new Date(line.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+          text.textContent = line.text;
           log.appendChild(row);
         }
         while (log.childElementCount > 600) log.removeChild(log.firstChild);
-        if (stick) log.scrollTop = log.scrollHeight;
-      }
-
-      function atBottom() {
-        const log = $("log");
-        return !logOpen() || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
       }
 
       const logOpen = () => document.body.classList.contains("is-log-open");
 
       function toggleLog() {
         const open = document.body.classList.toggle("is-log-open");
-        $("toggle-log").textContent = open ? "Manual" : "Log";
-        if (open) $("log").scrollTop = $("log").scrollHeight;
+        $("toggle-log").textContent = open ? "Close" : "Log";
       }
+
+      function send(message) {
+        port.postMessage(JSON.stringify(message));
+      }
+
+      $("desktop").addEventListener("submit", (event) => {
+        event.preventDefault();
+        goesBack = false;
+        send({ desktop: event.target.elements.choice.value });
+      });
+      const picks = () => new FormData($("apps")).getAll("choice");
+      const showPicks = () => ($("apps").lastElementChild.textContent = picks().length ? "Continue" : "Skip");
+      $("apps").addEventListener("change", showPicks);
+      $("apps").addEventListener("submit", (event) => {
+        event.preventDefault();
+        send({ apps: picks() });
+      });
+      $("back").addEventListener("click", () => {
+        goesBack = true;
+        render();
+      });
+
+      // The same rules as in account.rs, which also knows the taken names
+      $("account").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const username = $("username").value.toLowerCase();
+        const password = $("password").value;
+        const nameError = !/^[a-z_]/.test(username) ? "Start with a letter" : /[^a-z0-9_-]/.test(username) ? "Only a-z, 0-9, _ and -" : "";
+        const goesOn = document.activeElement === $("username") && !password;
+        $("username-error").textContent = nameError;
+        $("password-error").textContent = nameError || password || goesOn ? "" : "Choose a password";
+        if (nameError) return $("username").focus();
+        if (!password) return $("password").focus();
+        form = undefined;
+        send({ account: { username, password } });
+      });
+      $("show").addEventListener("mousedown", (event) => event.preventDefault());
+      $("show").addEventListener("click", () => {
+        const password = $("password");
+        const shown = password.type === "text";
+        const caret = password.selectionEnd;
+        password.type = shown ? "password" : "text";
+        password.setSelectionRange(caret, caret);
+        $("show").textContent = shown ? "Show" : "Hide";
+      });
 
       $("toggle-log").addEventListener("click", toggleLog);
       $("retry").addEventListener("click", () => {
-        if (socket && socket.readyState === WebSocket.OPEN) socket.send("retry");
+        send("retry");
+        if (logOpen()) toggleLog();
       });
 
-      function connect() {
-        const port = new URLSearchParams(location.search).get("port");
-        socket = new WebSocket(`ws://127.0.0.1:${port}`, "rust-websocket");
-        socket.onopen = () => {
-          $("log").textContent = "";
+      const showManual = () => ($("docs").src = "https://localdesktop.github.io/docs/user/getting-started");
+
+      // The app sends its end of the channel once the page is loaded. The manual could send one
+      // too, so it loads after that.
+      const connect = ({ ports }) => {
+        [port] = ports;
+        port.onmessage = ({ data }) => {
+          const message = JSON.parse(data);
+          if (message.lines) return addLines(message.lines);
+          state = message;
+          render();
         };
-        socket.onmessage = (event) => {
-          const message = JSON.parse(event.data);
-          if (message.type === "state") {
-            state = message;
-            render();
-          } else if (message.type === "log") {
-            addLines(message.lines);
-          }
-        };
-        socket.onclose = () => setTimeout(connect, 1000);
-      }
-      connect();
+        send("open");
+        if (navigator.onLine) showManual();
+        else addEventListener("online", showManual, { once: true });
+      };
+      addEventListener("message", connect, { once: true });
     </script>
   </body>
 </html>

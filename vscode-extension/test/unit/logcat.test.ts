@@ -8,7 +8,7 @@ const LOG = `--------- beginning of main
 2026-10-20 10:00:00.200 12345 12361 E RustStdoutStderr: thread 'main' panicked at src/android/main.rs:42:5:
 2026-10-20 10:00:00.201 12345 12361 E RustStdoutStderr: called \`Option::unwrap()\` on a \`None\` value
 2026-10-20 10:00:01.000 12400 12400 W pipewire: [PipeWireAAudio] underrun
-2026-10-20 10:00:02.000 12345 12345 D LocalDesktopA11y: key event 66
+2026-10-20 10:00:02.000 12345 12345 D NativeActivity: key event 66
 `;
 
 describe("parseLogLine", () => {
@@ -32,7 +32,7 @@ describe("filterLogText", () => {
     const r = filterLogText(LOG, { minLevel: "W" });
     expect(r.lineCount).toBe(3);
     expect(filterLogText(LOG, { grep: "panicked|underrun" }).lineCount).toBe(2);
-    expect(filterLogText(LOG, { lines: 1 }).text).toContain("LocalDesktopA11y");
+    expect(filterLogText(LOG, { lines: 1 }).text).toContain("NativeActivity");
   });
   it("truncates to maxBytes", () => {
     const r = filterLogText(LOG, { maxBytes: 120 });
@@ -45,7 +45,7 @@ describe("consoleFilter", () => {
   it("mirrors stdout and warnings in rust mode", () => {
     const f = consoleFilter("rust");
     const lines = LOG.split("\n").map(parseLogLine).filter((e) => e !== undefined);
-    expect(lines.filter(f).map((e) => e.tag)).toEqual(["RustStdoutStderr", "RustStdoutStderr", "pipewire", "LocalDesktopA11y"]);
+    expect(lines.filter(f).map((e) => e.tag)).toEqual(["RustStdoutStderr", "RustStdoutStderr", "pipewire"]);
   });
 });
 

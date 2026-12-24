@@ -251,8 +251,8 @@
         "icon": "$(rocket)"
       },
       {
-        "command": "localdesktop.ci.buildApkWithOptions",
-        "title": "Build APK on CI (Options)…",
+        "command": "localdesktop.ci.buildDebugApk",
+        "title": "Build APK on CI, with a Debug APK",
         "category": "Local Desktop"
       },
       {
@@ -322,7 +322,7 @@
       },
       {
         "command": "localdesktop.release.uploadToPlay",
-        "title": "Upload to Google Play (alpha)…",
+        "title": "Upload to Google Play…",
         "category": "Local Desktop",
         "icon": "$(cloud-upload)"
       },
@@ -528,7 +528,7 @@
           "when": "localdesktop.canWrite && localdesktop.workflows.build"
         },
         {
-          "command": "localdesktop.ci.buildApkWithOptions",
+          "command": "localdesktop.ci.buildDebugApk",
           "when": "localdesktop.canWrite && localdesktop.workflows.build"
         },
         {
@@ -600,7 +600,7 @@
           "command": "localdesktop.ci.buildApk",
           "when": "view == localdesktop.releases && localdesktop.canWrite && localdesktop.workflows.build",
           "group": "navigation@1",
-          "alt": "localdesktop.ci.buildApkWithOptions"
+          "alt": "localdesktop.ci.buildDebugApk"
         },
         {
           "command": "localdesktop.releases.refresh",

@@ -3,7 +3,7 @@ title: "Local Desktop: Pantheon"
 description: "Local Desktop: Pantheon runs elementary OS on Android, offline, with the whole OS inside the APK. How it differs from Local Desktop, what works, and its limits."
 ---
 
-**Local Desktop: Pantheon** is a sister app of Local Desktop. It uses the same engine, but instead of downloading Arch Linux and installing Xfce, it ships **elementary OS** with its Pantheon desktop inside the APK. Install it, tap the icon, and you get the desktop without a download or an internet connection.
+**Local Desktop: Pantheon** is a sister app of Local Desktop. It uses the same engine, but instead of downloading Arch Linux and a desktop, it ships **elementary OS** with its Pantheon desktop inside the APK. Install it, tap the icon, and you get the desktop without a download or an internet connection.
 
 Its source code is in a separate repository, [elementary-mobile](https://github.com/localdesktop/elementary-mobile).
 
@@ -14,10 +14,10 @@ Its source code is in a separate repository, [elementary-mobile](https://github.
 | | Local Desktop | Local Desktop: Pantheon |
 |---|---|---|
 | Linux | Arch Linux ARM | elementary OS 8 (based on Ubuntu 24.04) |
-| Desktop | Xfce | Pantheon |
-| First start | Downloads about 150 MB, then installs the desktop | Unpacks the OS from the APK, offline |
+| Desktop | Its own, or [five others](/docs/user/choosing-a-desktop) | Pantheon |
+| First start | Downloads Arch Linux and the desktop | Unpacks the OS from the APK, offline |
 | APK size | Small | About 210 MB |
-| Default user | `root` | `elementary` |
+| User | The one you create | `elementary` |
 | Updates | `pacman -Syu`, whenever you want | A newer APK replaces the whole OS |
 | Install more apps | `pacman` and the AUR | `apt`, but see below |
 | GPU acceleration | On Qualcomm Adreno GPUs | No, everything is drawn by the CPU |
@@ -32,7 +32,7 @@ Apps you install yourself with `apt` live inside the OS, so **they are gone afte
 
 ## Settings
 
-Like in Local Desktop, the commands are in a config file, `/etc/localdesktop/localdesktop.toml`. There is no **Check** or **Install** command, since there is nothing to install. You can change the user and the **Launch** command, to start something else instead of the elementary session.
+The settings are in a config file, `/etc/localdesktop/localdesktop.toml`. You can change the user and the **Launch** command there, to start something else instead of the elementary session.
 
 ## External displays
 

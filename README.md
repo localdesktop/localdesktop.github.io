@@ -9,10 +9,10 @@ Local Desktop helps you run a desktop Linux environment on your Android device.
 1. An Arch Linux ARM64 filesystem is set up inside the app's internal storage.
 2. Proot mounts the filesystem and provides a chroot-like environment.
 3. A minimal built-in Wayland compositor runs in Android NDK.
-4. An Xfce Wayland session launches inside the chroot and renders back to the Android native activity.
+4. The desktop is part of the app. Linux apps run in Proot and show up in it as Wayland or X11 windows.
 
-![POC](./gh-pages/static/img/proof-of-concept.png)
-_Proof of Concept: A Pixel Tablet running the XFCE desktop environment inside a Proot-based ARM64 Linux. No configuration is required; just install and go._
+![Three windows on the desktop of Local Desktop](./gh-pages/static/img/blog/own-desktop.webp)
+_RS Code with the source code of Local Desktop, Settings, and the Android folders in Files. No configuration is required; just install and go._
 
 ## Getting Started
 
@@ -37,7 +37,7 @@ pkg i rust
 cargo apk --release
 ```
 
-`bash scripts/build-termux.sh` does the same. Install the APK with `termux-open target/apk/release/localdesktop.apk`, but in some cases you may need to `mv` it to `~/storage/downloads` and install it from there. Make sure you have run `termux-setup-storage` before moving it outside Termux.
+Install the APK with `termux-open target/apk/release/localdesktop.apk`, but in some cases you may need to `mv` it to `~/storage/downloads` and install it from there. Make sure you have run `termux-setup-storage` before moving it outside Termux.
 
 #### Linux/Mac/Windows
 
@@ -100,3 +100,7 @@ Recommended setup:
 > **Tip**: You can debug the app on either a physical device or a virtual device.
 
 For more instructions on how to work on this project, please visit the [Developer Manual](https://localdesktop.github.io/docs/developer/understanding-the-architecture).
+
+## License
+
+Local Desktop is under the [GNU GPL, version 3](./LICENSE).

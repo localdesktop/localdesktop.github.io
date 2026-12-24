@@ -19,16 +19,6 @@ suite("Local Desktop Dev", () => {
     assert.deepStrictEqual(missing, []);
   });
 
-  test("provides a dynamic Local Desktop debug configuration", async () => {
-    const ext = vscode.extensions.getExtension(EXTENSION_ID)!;
-    const debuggers: { type: string; initialConfigurations: { request: string }[] }[] = ext.packageJSON.contributes.debuggers;
-    assert.strictEqual(debuggers[0]!.type, "localdesktop");
-    assert.deepStrictEqual(
-      debuggers[0]!.initialConfigurations.map((c) => c.request),
-      ["launch", "attach"],
-    );
-  });
-
   test("finds the repository and its package name", async () => {
     const ext = vscode.extensions.getExtension(EXTENSION_ID)!;
     const services = ext.exports as { root?: string; app(): { packageName: string } };

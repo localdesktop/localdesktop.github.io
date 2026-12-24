@@ -20,8 +20,8 @@ Debugging with F5 is described in [Running and debugging](/docs/developer/runnin
 ## Releases & CI
 
 - See the latest release, its downloads, and whether the Google Play upload succeeded.
-- The 🚀 button builds a signed APK on GitHub Actions for the current branch, then offers to install it on your device. Push your branch first. **Build APK on CI (Options)…** also lets you build a debug APK or an AAB.
-- **Upload to Google Play (alpha)…** sends a release's AAB to the Google Play closed testing track.
+- The 🚀 button builds a signed APK on GitHub Actions for the current branch, then offers to install it on your device. Push your branch first. **Build APK on CI, with a Debug APK** also uploads a debug APK.
+- **Upload to Google Play…** sends a release's AAB to production.
 - For your branch's pull request you can set the `release:*` label (it shows the version it will produce) and edit the release notes, which are the PR description.
 
 ## Website
@@ -56,7 +56,7 @@ The same tools work from a shell, without an editor or an agent:
 ```sh
 node vscode-extension/bin/localdesktop.cjs help                        # every command and its options
 node vscode-extension/bin/localdesktop.cjs app_start --restart
-node vscode-extension/bin/localdesktop.cjs logcat --since launch --level W
+node vscode-extension/bin/localdesktop.cjs logcat --since launch
 node vscode-extension/bin/localdesktop.cjs screenshot
 node vscode-extension/bin/localdesktop.cjs tap --x 300 --y 500
 ```

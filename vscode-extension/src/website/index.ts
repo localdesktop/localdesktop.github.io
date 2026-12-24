@@ -9,7 +9,6 @@ import { websiteChanges } from "./changes";
 import { readWebsite, SITE_URL, urlForFile } from "./model";
 import { newDocCategory, newDocPage } from "./newDoc";
 import { copyBlogImage, newBlogPost } from "./newPost";
-import { readPdfFolders } from "./pdfCoverage";
 import { WebsitePreview } from "./preview";
 import { publishWebsite } from "./publish";
 import { WebsiteTree, type DeployRun, type WebsiteNode, type WebsiteTreeState } from "./websiteTree";
@@ -34,7 +33,6 @@ export function activateWebsite(s: Services): void {
   async function load(): Promise<void> {
     try {
       state.model = readWebsite(root!);
-      state.pdfFolders = readPdfFolders(root!);
       state.changes = await websiteChanges(root!).catch(() => []);
       view.badge = state.changes.length ? { value: state.changes.length, tooltip: `${state.changes.length} unpublished website change(s)` } : undefined;
     } catch (e) {

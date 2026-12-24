@@ -1,10 +1,10 @@
 /**
  * Paths that don't affect the Android app. PRs touching only these need no release label and build
- * no APK. Keep in sync with build.yml and auto-bump-version.yml (a unit test checks it).
+ * no APK. .github/actions/release-label imports this file too, see versioning.ts.
  */
-export const NON_APP_PREFIXES: readonly string[] = ["gh-pages/", "vscode-extension/", ".vscode/"];
+const NON_APP_PREFIXES: readonly string[] = ["gh-pages/", "vscode-extension/", ".vscode/"];
 
-export const NON_APP_FILES: ReadonlySet<string> = new Set([
+const NON_APP_FILES: ReadonlySet<string> = new Set([
   ".mcp.json",
   ".cursor/mcp.json",
   "AGENTS.md",
@@ -13,7 +13,7 @@ export const NON_APP_FILES: ReadonlySet<string> = new Set([
   ".github/workflows/vscode-extension.yml",
 ]);
 
-export function isNonApp(path: string): boolean {
+function isNonApp(path: string): boolean {
   return NON_APP_PREFIXES.some((prefix) => path.startsWith(prefix)) || NON_APP_FILES.has(path);
 }
 

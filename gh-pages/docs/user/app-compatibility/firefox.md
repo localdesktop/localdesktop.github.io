@@ -1,28 +1,28 @@
 ---
 title: Firefox
-description: Firefox comes preinstalled in Local Desktop. What works, which settings Local Desktop changes and why, and what that means for security.
+description: Firefox comes with Local Desktop. What works, which settings Local Desktop changes and why, and what that means for security.
 ---
 
-Firefox works well on Local Desktop, and it comes preinstalled. It's the real desktop Firefox, not the Android one, so you get the full developer tools, desktop extensions and desktop websites. It's one of the easiest ways to use browser DevTools on your phone.
+Firefox comes with Local Desktop. It's the real desktop Firefox, not the Android one, so you get the full developer tools, desktop extensions and desktop websites.
 
-![Firefox on Local Desktop](/img/firefox.webp)
+![A website in Firefox, with the developer tools open](/img/firefox.webp)
 
-Open it from the panel, or from **Applications** > **Internet** > **Firefox**. To update it with the rest of the system:
+Open it from the dock. It gets its updates with the rest of the system:
 
 ```bash
-pacman -Syu
+sudo pacman -Syu
 ```
 
 ## What works
 
 - Websites, extensions, developer tools and responsive design mode.
 - Video and audio, including YouTube. Sound goes to your phone's speaker or headphones.
-- WebGL and GPU rendering, on phones with [Using the GPU](/docs/user/using-the-gpu). On other phones, Firefox renders on the CPU, which is fine for most websites but slower for 3D.
-- Files you download go to `~/Downloads`. To save them to your phone instead, use your [Android storage](/docs/user/sharing-files-with-android), for example `/android/Download`.
+- WebGL and drawing with the GPU, on phones with [GPU acceleration](/docs/user/using-the-gpu). On other phones, Firefox draws with the CPU, which is fine for most websites but slower for 3D.
+- Files you download go to `~/Downloads`. To save them to your phone instead, choose a folder in your [Android storage](/docs/user/sharing-files-with-android), for example `~/Android/Download`.
 
 ## Compatibility note
 
-Firefox runs each website in a separate, locked-down process (a "sandbox"), and plays audio in another one. Both sandboxes use Linux kernel features that Android doesn't give to apps, and that PRoot can't fake. With the sandboxes on, tabs crash and there's no sound (see [termux/proot#139](https://github.com/termux/proot/issues/139)).
+Firefox runs each website in a separate, locked-down process (a "sandbox"), and plays audio in another one. Both sandboxes use Linux kernel features that Android doesn't give to apps. With the sandboxes on, tabs crash and there's no sound (see [termux/proot#139](https://github.com/termux/proot/issues/139)).
 
 So, following [@ZhymabekRoman's solution](https://github.com/termux/proot/issues/139#issuecomment-751988264), Local Desktop sets these defaults:
 
@@ -31,13 +31,11 @@ So, following [@ZhymabekRoman's solution](https://github.com/termux/proot/issues
 | `security.sandbox.content.level` | `0` | Turns off the content sandbox, so tabs don't crash |
 | `media.cubeb.sandbox` | `false` | Plays audio outside of the sandbox, so you get sound |
 | `media.allow-audio-non-utility` | `true` | Lets audio play outside of Firefox's utility process, so you get sound |
-| `media.rdd-process.enabled` | `false` | Decodes video without the separate media process, which can't start in PRoot, so videos play |
+| `media.rdd-process.enabled` | `false` | Decodes video without the separate media process, which can't start here, so videos play |
 
-They are applied with [Firefox AutoConfig](https://support.mozilla.org/en-US/kb/customizing-firefox-using-autoconfig), through `/usr/lib/firefox/localdesktop.cfg`. Local Desktop writes that file again each time it starts, so the settings survive Firefox updates. Local Desktop also hides the "content sandbox disabled" warning, since there's nothing you can do about it.
+You can change them in `about:config`, though tabs may crash if you do. They are in `/usr/lib/firefox/localdesktop.cfg`, which Local Desktop writes again each time it starts, so Firefox updates don't undo them.
 
-Local Desktop also sets `MOZ_SHM_NO_SEALS=1` in the Linux environment. Android blocks reopening anonymous memory (`memfd`) read-only through `/proc/self/fd`, so Firefox's main process falls back to `/dev/shm`, while its content processes still expect `memfd` seals and crash every tab unless seal checks are disabled.
-
-These are defaults, not locked settings, so you can change any of them in `about:config`, though tabs may crash if you do.
+Local Desktop also sets `MOZ_SHM_NO_SEALS=1`. Without it, every tab crashes, because Android blocks a way of sharing memory that Firefox checks for.
 
 ## What this means for security
 
@@ -45,7 +43,6 @@ A sandbox is a second wall. If a malicious website found a bug in Firefox, the s
 
 In Local Desktop, "everything" is still limited. It's your Linux files, and your Android storage if you gave Local Desktop [access to it](/docs/user/sharing-files-with-android), but not your other Android apps, which Android keeps separate. Still, a few habits are a good idea:
 
-- Keep Firefox up to date with `pacman -Syu`. Security fixes matter more without a sandbox.
+- Keep Firefox up to date with `sudo pacman -Syu`. Security fixes matter more without a sandbox.
 - Use Local Desktop's Firefox for development and normal browsing, and your Android browser for banking and other sensitive accounts.
 - Install extensions only from [addons.mozilla.org](https://addons.mozilla.org/).
-- Run Firefox as a [normal user](/docs/user/creating-a-normal-user) instead of root, so a bad website can't change system files.

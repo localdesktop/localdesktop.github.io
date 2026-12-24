@@ -1,11 +1,11 @@
 //! Android SDK locations. Only `cargo apk run` (adb) and `cargo apk dex` (d8, android.jar) need
-//! the SDK; building a package needs just the NDK.
+//! the SDK; building a package needs just the NDK, which is often in the SDK too.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 
-pub fn sdk_dirs() -> Vec<PathBuf> {
+fn sdk_dirs() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     ["ANDROID_HOME", "ANDROID_SDK_ROOT"]
         .into_iter()

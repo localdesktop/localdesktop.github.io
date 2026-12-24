@@ -341,14 +341,14 @@
   display: none;
 }
 
-.xfce {
+.wall {
   --f: #08303a;
   --l: #2b7183;
   overflow: visible;
   background: radial-gradient(90% 120% at 72% 100%, #1f7084, #0e4552);
 }
 
-.xfce > svg {
+.wall > svg {
   position: absolute;
   right: 0;
   bottom: 0;

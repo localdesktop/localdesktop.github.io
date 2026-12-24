@@ -18,15 +18,15 @@
 //! pacman prints no byte counts there, so download progress comes from the size of its cache
 //! folder instead (see [`cache_size`]).
 
-use super::progress::transfer;
-use std::fs;
-use std::path::Path;
+use super::progress::Meter;
+use std::{cmp::Ordering, fs, path::Path};
 
 const MIB: f64 = 1024.0 * 1024.0;
 const DATABASES: usize = 4;
 
-#[derive(Clone, Copy, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
 enum Phase {
+    #[default]
     Start,
     Sync,
     Download,
@@ -36,55 +36,34 @@ enum Phase {
     Done,
 }
 
+#[derive(Default)]
 pub struct Pacman {
     phase: Phase,
     databases: usize,
     packages: usize,
     download_size: u64,
     installed_size: u64,
+    /// The size of its cache when it began to download.
+    cached: Option<u64>,
+    downloaded: Meter,
     checks: usize,
     changed: usize,
     current: String,
     hooks: (usize, usize),
-    /// The last line, shown when the command isn't pacman or says nothing we know.
-    last: String,
-}
-
-/// Seconds each part is expected to take, so the bar moves at a steady pace.
-struct Plan {
-    sync: f64,
-    download: f64,
-    check: f64,
-    install: f64,
-    hooks: f64,
-}
-
-impl Default for Pacman {
-    fn default() -> Self {
-        Self {
-            phase: Phase::Start,
-            databases: 0,
-            packages: 0,
-            download_size: 0,
-            installed_size: 0,
-            checks: 0,
-            changed: 0,
-            current: String::new(),
-            hooks: (0, 0),
-            last: String::new(),
-        }
-    }
+    /// It couldn't reach the servers.
+    pub is_offline: bool,
+    /// The last one it printed.
+    pub error: Option<String>,
 }
 
 impl Pacman {
     pub fn line(&mut self, line: &str) {
         let text = line.trim();
-        if text.is_empty() {
-            return;
-        }
-        self.last = text.to_string();
-
-        if text.starts_with(":: Synchronizing package databases") {
+        if let Some(error) = text.strip_prefix("error: ") {
+            self.is_offline |= error.starts_with("failed retrieving file")
+                && !error.contains("URL returned error");
+            self.error = Some(error.to_string());
+        } else if text.starts_with(":: Synchronizing package databases") {
             self.phase = Phase::Sync;
         } else if text.starts_with(":: Retrieving packages") {
             self.phase = Phase::Download;
@@ -115,7 +94,13 @@ impl Pacman {
                 self.hooks = (done, total);
             }
         } else if self.phase == Phase::Install {
-            for verb in ["installing ", "upgrading ", "reinstalling ", "downgrading ", "removing "] {
+            for verb in [
+                "installing ",
+                "upgrading ",
+                "reinstalling ",
+                "downgrading ",
+                "removing ",
+            ] {
                 if let Some(name) = text.strip_prefix(verb) {
                     self.changed += 1;
                     self.current = name.trim_end_matches("...").to_string();
@@ -125,75 +110,64 @@ impl Pacman {
         }
     }
 
-    pub fn downloading(&self) -> bool {
+    pub fn is_downloading(&self) -> bool {
         self.phase == Phase::Download
     }
 
-    fn plan(&self) -> Plan {
-        let packages = self.packages.max(1) as f64;
-        Plan {
-            sync: 6.0,
-            download: self.download_size as f64 / MIB / 2.5,
-            check: 4.0 + packages * 0.08,
-            install: 10.0 + packages * 0.5 + self.installed_size as f64 / MIB / 25.0,
-            hooks: 25.0,
-        }
+    pub fn has_changed_packages(&self) -> bool {
+        self.phase >= Phase::Install
+    }
+
+    /// Tell it how large its cache is by now, while it downloads.
+    pub fn set_cache_size(&mut self, size: u64) {
+        let before = *self.cached.get_or_insert(size);
+        self.downloaded.set(size.saturating_sub(before));
+    }
+
+    /// The seconds each phase is expected to take, so the bar moves at a steady pace, and how much
+    /// of it is done if that is where pacman is.
+    fn plan(&self) -> [(Phase, f64, f64); 5] {
+        let part = |done: usize, of: usize| (done as f64 / of.max(1) as f64).min(1.0);
+        let packages = self.packages as f64;
+        let download = self.download_size as f64 / MIB / 2.5;
+        let install = 10.0 + packages * 0.5 + self.installed_size as f64 / MIB / 25.0;
+        let downloaded = part(self.downloaded.done as usize, self.download_size as usize);
+        [
+            (Phase::Sync, 6.0, part(self.databases, DATABASES)),
+            (Phase::Download, download, downloaded),
+            (Phase::Check, 4.0 + packages * 0.08, part(self.checks, 5)),
+            (Phase::Install, install, part(self.changed, self.packages)),
+            (Phase::Hooks, 25.0, part(self.hooks.0, self.hooks.1)),
+        ]
     }
 
     /// Expected seconds for the whole transaction, once pacman has said what it will do.
     pub fn weight(&self) -> Option<f64> {
-        (self.packages > 0).then(|| {
-            let p = self.plan();
-            p.sync + p.download + p.check + p.install + p.hooks
-        })
+        let seconds = self.plan().iter().map(|(_, seconds, _)| seconds).sum();
+        (self.packages > 0).then_some(seconds)
     }
 
-    pub fn fraction(&self, downloaded: u64) -> f64 {
-        let p = self.plan();
-        let total = p.sync + p.download + p.check + p.install + p.hooks;
-        if self.phase == Phase::Done {
-            return 1.0;
-        }
-        let part = |done: f64, of: f64| if of > 0.0 { (done / of).clamp(0.0, 1.0) } else { 0.0 };
-        let done = match self.phase {
-            Phase::Start => 0.0,
-            Phase::Sync => p.sync * part(self.databases as f64, DATABASES as f64),
-            Phase::Download => {
-                p.sync + p.download * part(downloaded as f64, self.download_size as f64)
-            }
-            Phase::Check => p.sync + p.download + p.check * part(self.checks as f64, 5.0),
-            Phase::Install => {
-                p.sync
-                    + p.download
-                    + p.check
-                    + p.install * part(self.changed as f64, self.packages as f64)
-            }
-            Phase::Hooks => {
-                p.sync
-                    + p.download
-                    + p.check
-                    + p.install
-                    + p.hooks * part(self.hooks.0 as f64, self.hooks.1 as f64)
-            }
-            Phase::Done => total,
-        };
-        if self.packages == 0 && self.phase > Phase::Sync {
-            // No plan yet means pacman's output looks different; don't guess.
+    pub fn fraction(&self) -> f64 {
+        let Some(total) = self.weight() else {
             return 0.0;
-        }
-        done / total
+        };
+        let done = self
+            .plan()
+            .map(|(phase, seconds, part)| match phase.cmp(&self.phase) {
+                Ordering::Less => seconds,
+                Ordering::Equal => seconds * part,
+                Ordering::Greater => 0.0,
+            });
+        done.iter().sum::<f64>() / total
     }
 
-    pub fn detail(&self, downloaded: u64, speed: f64) -> String {
+    pub fn detail(&self) -> String {
         match self.phase {
             Phase::Sync => format!(
                 "Updating the package lists ({} of {DATABASES})",
                 self.databases.min(DATABASES)
             ),
-            Phase::Download => format!(
-                "Downloading packages: {}",
-                transfer(downloaded, self.download_size, speed)
-            ),
+            Phase::Download => self.downloaded.describe(self.download_size),
             Phase::Check => "Checking the packages".to_string(),
             Phase::Install if !self.current.is_empty() => format!(
                 "Installing {} of {}: {}",
@@ -207,7 +181,7 @@ impl Pacman {
             }
             Phase::Hooks => "Finishing up".to_string(),
             Phase::Done => "Everything is already installed".to_string(),
-            Phase::Start => self.last.clone(),
+            Phase::Start => String::new(),
         }
     }
 }
@@ -249,4 +223,3 @@ pub fn cache_size(dir: &Path) -> u64 {
     }
     walk(dir, 1)
 }
-

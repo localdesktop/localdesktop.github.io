@@ -1,0 +1,355 @@
+//! All open windows side by side, and Alt+Tab.
+
+use std::time::{Duration, Instant};
+
+use egui::{
+    emath::{easing, TSTransform},
+    pos2, vec2, Align2, Area, Context, Id, Key, Order, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
+    Vec2,
+};
+
+use super::{frame::glide, icons, theme, widgets, Action, Shared};
+use crate::android::desktop::{
+    server::Server,
+    windows::{Window, WindowId, NARROW},
+};
+
+/// Seconds for all windows to move to their places.
+const ANIMATION: f32 = 0.18;
+const GAP: f32 = 28.0;
+/// The height of the title below a window.
+const LABEL: f32 = 36.0;
+/// Windows aren't shown larger than this, even if there is just one.
+const LARGEST: f32 = 0.8;
+/// Someone who presses Alt+Tab only briefly doesn't want to see the panel.
+const PATIENCE: Duration = Duration::from_millis(140);
+/// An app in the panel of Alt+Tab.
+const TILE: f32 = 92.0;
+
+#[derive(Default)]
+pub struct Switcher {
+    pub open: bool,
+    /// How far the windows are on the way to their places, from 0 to 1.
+    pub part: f32,
+    places: Vec<(WindowId, Rect)>,
+    columns: usize,
+    /// The one the arrow keys or the pointer went to.
+    chosen: Option<WindowId>,
+    /// The one a finger pushes up, and how far.
+    pushed: Option<(WindowId, f32)>,
+    recent: Option<Recent>,
+}
+
+/// While Alt is held after Alt+Tab.
+struct Recent {
+    windows: Vec<WindowId>,
+    chosen: usize,
+    since: Instant,
+}
+
+impl Switcher {
+    /// Whether it needs the keys.
+    pub fn takes_keys(&self) -> bool {
+        self.open || self.recent.is_some()
+    }
+
+    /// Find a place for each window. Comes before the windows are drawn.
+    pub fn arrange(&mut self, ctx: &Context, server: &Server) {
+        let opens = self.part == 0.0;
+        let part = ctx.animate_bool_with_time(Id::unique("overview"), self.open, ANIMATION);
+        self.part = easing::cubic_out(part);
+        if !self.open {
+            (self.chosen, self.pushed) = (None, None);
+        }
+        if part == 0.0 {
+            return self.places.clear();
+        }
+        let windows = server.main_windows();
+        let sizes = windows.iter().map(|it| family_rect(server, it.id).size());
+        let (columns, places) = grid(server.work_area(), &sizes.collect::<Vec<_>>());
+        self.columns = columns;
+        let seconds = if opens { 0.0 } else { ANIMATION };
+        let places = windows.iter().zip(places).map(|(window, place)| {
+            let place = glide(ctx, Id::unique(("place", window.id)), place, seconds);
+            (window.id, place)
+        });
+        self.places = places.collect();
+    }
+
+    /// From where the window is on the desktop to its place among all windows.
+    pub fn moves(&self, server: &Server, window: WindowId) -> Option<TSTransform> {
+        let main = server.main_window(window);
+        let (_, place) = self.places.iter().find(|(id, _)| *id == main)?;
+        let frame = family_rect(server, main);
+        let up = self
+            .pushed
+            .filter(|(id, _)| *id == main)
+            .map_or(0.0, |(_, by)| by);
+        let scale = place.width() / frame.width();
+        let to = place.min.to_vec2() + vec2(0.0, up) - frame.min.to_vec2() * scale;
+        Some(TSTransform::new(to, scale))
+    }
+
+    pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
+        self.show_recent(ctx, server, shared);
+        if self.part == 0.0 {
+            return;
+        }
+        if self.open {
+            self.read_keys(ctx, server, shared);
+        }
+        let area = server.work_area();
+        Area::new(Id::unique("overview"))
+            .order(Order::Foreground)
+            .fixed_pos(area.min)
+            .interactable(self.open)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(self.part);
+                if ui.allocate_rect(area, Sense::click()).clicked() {
+                    self.open = false;
+                }
+                if self.places.is_empty() {
+                    let color = theme::LIGHT;
+                    let font = theme::font();
+                    let center = area.center();
+                    ui.painter().text(
+                        center,
+                        Align2::CENTER_CENTER,
+                        "No open windows",
+                        font,
+                        color,
+                    );
+                }
+                for (id, place) in self.places.clone() {
+                    if let Some(window) = server.windows.iter().find(|it| it.id == id) {
+                        self.window(ui, shared, window, place);
+                    }
+                }
+            });
+    }
+
+    /// What is around the picture of a window.
+    fn window(&mut self, ui: &mut Ui, shared: &mut Shared, window: &Window, place: Rect) {
+        let id = window.id;
+        let widget = Id::unique(("overview", id));
+        let response = ui.interact(place, widget, Sense::click_and_drag());
+        let button = Rect::from_center_size(place.right_top(), Vec2::splat(40.0));
+        let close = ui.interact(button, widget.with("close"), Sense::click());
+        if response.clicked() {
+            shared.actions.push(Action::Raise(id));
+            self.open = false;
+        }
+        if response.dragged() {
+            let up = self.pushed.map_or(0.0, |(_, by)| by) + response.drag_delta().y;
+            self.pushed = Some((id, up));
+        }
+        let gone = response.drag_stopped() && self.pushed.is_some_and(|(_, by)| by < -80.0);
+        if response.drag_stopped() {
+            self.pushed = None;
+        }
+        if gone || close.clicked() || response.middle_clicked() {
+            shared.actions.push(Action::Close(id));
+        }
+
+        let up = self
+            .pushed
+            .filter(|(it, _)| *it == id)
+            .map_or(0.0, |(_, by)| by);
+        let place = place.translate(vec2(0.0, up));
+        if response.hovered() && ui.input(|it| it.pointer.is_moving()) {
+            self.chosen = Some(id);
+        }
+        if self.chosen == Some(id) {
+            let line = Stroke::new(3.0, theme::LIGHT);
+            let around = place.expand(5.0);
+            let corner = theme::CORNER + 2;
+            ui.painter()
+                .rect_stroke(around, corner, line, StrokeKind::Inside);
+        }
+        let center = place.right_top();
+        let color = theme::LIGHT;
+        let fill = if close.hovered() {
+            theme::RED
+        } else {
+            theme::PANEL
+        };
+        ui.painter().circle_filled(center, 14.0, fill);
+        icons::paint(ui, "close", center, 14.0, color);
+
+        let room = place.width().max(120.0) - 24.0;
+        let title = widgets::line(ui, window.title(), theme::bold_font(), color, room);
+        let left = place.center().x - (title.size().x + 24.0) / 2.0;
+        let middle = place.bottom() + 5.0 + LABEL / 2.0;
+        let icon = Rect::from_center_size(pos2(left + 9.0, middle), Vec2::splat(18.0));
+        widgets::window_icon(ui, shared, window, icon);
+        let at = pos2(left + 24.0, middle - title.size().y / 2.0);
+        ui.painter().galley(at, title, color);
+    }
+
+    fn read_keys(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
+        let pressed = |key: Key| ctx.input(|it| it.key_pressed(key));
+        if pressed(Key::Escape) {
+            self.open = false;
+        }
+        if pressed(Key::Enter) {
+            if let Some(id) = self.chosen {
+                shared.actions.push(Action::Raise(id));
+            }
+            self.open = false;
+        }
+        let columns = self.columns as isize;
+        let steps = [
+            (Key::ArrowLeft, -1),
+            (Key::ArrowRight, 1),
+            (Key::ArrowUp, -columns),
+            (Key::ArrowDown, columns),
+        ];
+        for (_, step) in steps.into_iter().filter(|(key, _)| pressed(*key)) {
+            let now = self
+                .chosen
+                .or(server.focus.map(|it| server.main_window(it)));
+            let now = self.places.iter().position(|(id, _)| Some(*id) == now);
+            let now = now.unwrap_or(0);
+            let next = now
+                .checked_add_signed(step)
+                .and_then(|it| self.places.get(it));
+            self.chosen = next.or(self.places.get(now)).map(|(id, _)| *id);
+        }
+    }
+
+    /// Alt+Tab, or with Shift.
+    pub fn step(&mut self, server: &Server, back: bool) {
+        self.open = false;
+        let first = self.recent.is_none();
+        let recent = self.recent.get_or_insert_with(|| {
+            let windows = server.windows.iter().rev().filter(|it| server.is_main(it));
+            Recent {
+                windows: windows.map(|it| it.id).collect(),
+                chosen: 0,
+                since: Instant::now(),
+            }
+        });
+        let count = recent.windows.len();
+        // The first step leads away from the window with the focus.
+        if count > 0 && !(first && server.focus.is_none()) {
+            recent.chosen = (recent.chosen + if back { count - 1 } else { 1 }) % count;
+        }
+    }
+
+    /// Alt was released, or Escape pressed. Returns the window that was chosen.
+    pub fn finish(&mut self) -> Option<WindowId> {
+        let recent = self.recent.take()?;
+        recent.windows.get(recent.chosen).copied()
+    }
+
+    /// The panel of Alt+Tab.
+    fn show_recent(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
+        let Some(recent) = &mut self.recent else {
+            return;
+        };
+        let find = |id: &WindowId| server.find(*id);
+        // Some may have closed since.
+        let before = recent.windows[..recent.chosen].iter().filter_map(find);
+        recent.chosen = before.count();
+        recent.windows.retain(|it| find(it).is_some());
+        recent.chosen = recent.chosen.min(recent.windows.len().saturating_sub(1));
+        if let Some(wait) = PATIENCE.checked_sub(recent.since.elapsed()) {
+            return ctx.request_repaint_after(wait);
+        }
+        let windows: Vec<_> = recent.windows.iter().filter_map(find).collect();
+        if windows.is_empty() {
+            return;
+        }
+        let screen = server.screen.rect();
+        let columns = ((screen.width() - 48.0) / TILE) as usize;
+        let columns = windows.len().min(columns.max(1));
+        let rows = windows.len().div_ceil(columns);
+        let size = vec2(columns as f32, rows as f32) * TILE;
+        let around = vec2(size.x.max(240.0) + 24.0, size.y + 24.0 + LABEL);
+        let panel = Rect::from_center_size(screen.center(), around);
+        let panel = Rect::from_min_size(server.screen.snap(panel.min), panel.size());
+        let first = panel.center_top() + vec2(-size.x / 2.0, 12.0);
+        let mut clicked = None;
+        Area::new(Id::unique("recent windows"))
+            .order(Order::Foreground)
+            .fixed_pos(panel.min)
+            .fade_in(false)
+            .show(ctx, |ui| {
+                ui.allocate_rect(panel, Sense::hover());
+                let shadow = theme::SHADOW.as_shape(panel, theme::CORNER);
+                ui.painter().add(Shape::from(shadow));
+                let line = Stroke::new(1.0, theme::LIGHT.gamma_multiply(0.15));
+                ui.painter()
+                    .rect(panel, theme::CORNER, theme::PANEL, line, StrokeKind::Inside);
+                for (index, window) in windows.iter().enumerate() {
+                    let cell = vec2((index % columns) as f32, (index / columns) as f32);
+                    let tile = Rect::from_min_size(first + cell * TILE, Vec2::splat(TILE));
+                    let tile = tile.shrink(4.0);
+                    let widget = Id::unique(("recent window", window.id));
+                    let response = ui.interact(tile, widget, Sense::click());
+                    if response.clicked() {
+                        clicked = Some(window.id);
+                    }
+                    let chosen = index == recent.chosen;
+                    widgets::ground(ui, &response, tile, theme::LIGHT, chosen);
+                    let icon = Rect::from_center_size(tile.center(), Vec2::splat(48.0));
+                    widgets::window_icon(ui, shared, window, icon);
+                }
+                if let Some(window) = windows.get(recent.chosen) {
+                    let bottom = panel.bottom() - 8.0;
+                    let room = panel.with_min_y(bottom - LABEL).with_max_y(bottom);
+                    let room = room.shrink2(vec2(16.0, 0.0));
+                    let (align, font) = (Align2::CENTER_CENTER, theme::bold_font());
+                    widgets::text(ui, room, align, window.title(), font, theme::LIGHT);
+                }
+            });
+        if let Some(id) = clicked {
+            shared.actions.push(Action::Raise(id));
+            self.recent = None;
+        }
+    }
+}
+
+/// Around a window and its dialogs.
+fn family_rect(server: &Server, main: WindowId) -> Rect {
+    let family = server
+        .windows
+        .iter()
+        .filter(|it| it.mapped && server.main_window(it.id) == main);
+    family.fold(Rect::NOTHING, |all, it| all.union(it.frame_rect(server)))
+}
+
+/// The columns and the places that show windows of these sizes as large as possible.
+fn grid(area: Rect, sizes: &[Vec2]) -> (usize, Vec<Rect>) {
+    let gap = if area.width() < NARROW { 20.0 } else { GAP };
+    let area = area.shrink(gap);
+    let count = sizes.len();
+    let shape = |columns: usize| {
+        let cells = vec2(columns as f32, count.div_ceil(columns) as f32);
+        let room = area.size() - (cells - Vec2::splat(1.0)) * gap - vec2(0.0, cells.y * LABEL);
+        room / cells
+    };
+    let fit = |size: Vec2, cell: Vec2| (cell / size).min_elem().min(LARGEST);
+    let total = |columns: &usize| {
+        let cell = shape(*columns);
+        sizes.iter().map(|size| fit(*size, cell)).sum::<f32>()
+    };
+    let best = (1..=count).max_by(|a, b| total(a).total_cmp(&total(b)));
+    let columns = best.unwrap_or(1);
+    let cell = shape(columns);
+    let step = cell + vec2(gap, gap + LABEL);
+    let places = sizes.iter().enumerate().map(|(index, size)| {
+        let (row, column) = (index / columns, index % columns);
+        // The last row can have fewer.
+        let in_row = columns.min(count - row * columns);
+        let left = area.center().x - (in_row as f32 * step.x - gap) / 2.0;
+        let min = pos2(
+            left + column as f32 * step.x,
+            area.top() + row as f32 * step.y,
+        );
+        let center = Rect::from_min_size(min, cell).center();
+        Rect::from_center_size(center, *size * fit(*size, cell))
+    });
+    (columns, places.collect())
+}

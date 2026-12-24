@@ -1,7 +1,6 @@
 name: Build APK & AAB
 run-name: >-
-  ${{ github.event_name == 'workflow_dispatch'
-      && format('Build APK · {0}{1}', github.ref_name, inputs.dispatch_id && format(' · {0}', inputs.dispatch_id) || '')
+  ${{ github.event_name == 'workflow_dispatch' && format('Build APK · {0}', github.ref_name)
       || github.event_name == 'pull_request' && github.event.pull_request.title
       || format('Release {0}', github.ref_name) }}
 
@@ -12,15 +11,6 @@ on:
         description: "Also upload the debug APK as an artifact"
         type: boolean
         default: false
-      include_aab:
-        description: "Also build and upload the AAB as an artifact"
-        type: boolean
-        default: false
-      dispatch_id:
-        description: "Correlation id (set by the Local Desktop VS Code extension)"
-        type: string
-        required: false
-        default: ""
   pull_request:
     types:
       - opened
@@ -28,7 +18,6 @@ on:
       - synchronize
       - labeled
       - unlabeled
-      - ready_for_review
     branches:
       - main
   push:
@@ -51,89 +40,26 @@ env:
 jobs:
   validate-release-label:
     name: Validate Release Label
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     outputs:
-      should_build: ${{ steps.classify.outputs.should_build }}
+      level: ${{ steps.release.outputs.level }}
 
     steps:
-      - name: Classify PR
-        id: classify
-        uses: actions/github-script@v7
-        with:
-          script: |
-            if (context.eventName !== "pull_request") {
-              core.setOutput("should_build", "true");
-              return;
-            }
+      - uses: actions/checkout@v4
 
-            const pr = context.payload.pull_request;
-            const files = await github.paginate(github.rest.pulls.listFiles, {
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pr.number,
-              per_page: 100,
-            });
-
-            // Keep in sync with auto-bump-version.yml and vscode-extension/src/release/exemptPaths.ts
-            const NON_APP_PREFIXES = ["gh-pages/", "vscode-extension/", ".vscode/"];
-            const NON_APP_FILES = new Set([
-              ".mcp.json",
-              ".cursor/mcp.json",
-              "AGENTS.md",
-              "CLAUDE.md",
-              ".github/localdesktop-dev.json",
-              ".github/workflows/vscode-extension.yml",
-            ]);
-            const isNonApp = (path) =>
-              NON_APP_PREFIXES.some((prefix) => path.startsWith(prefix)) || NON_APP_FILES.has(path);
-            const nonAppOnly =
-              files.length > 0 &&
-              files.every((file) =>
-                isNonApp(file.filename) &&
-                (!file.previous_filename || isNonApp(file.previous_filename))
-              );
-
-            if (nonAppOnly) {
-              core.info("Skipping release label validation and APK build for website/tooling-only PR.");
-              core.setOutput("should_build", "false");
-              return;
-            }
-
-            const appReleaseLabels = new Set([
-              "release:breaking",
-              "release:feature",
-              "release:bugfix",
-              "release:patch",
-              "release:improvement",
-              "release:optimisation",
-            ]);
-            const releaseLabels = new Set([...appReleaseLabels, "release:docs"]);
-            const labels = pr.labels.map((label) => label.name);
-            const selected = labels.filter((label) => releaseLabels.has(label));
-            const sameRepo = pr.head.repo.full_name === `${context.repo.owner}/${context.repo.repo}`;
-            if (selected.length !== 1) {
-              core.setFailed(
-                `PRs to main must have exactly one release label. Found: ${
-                  selected.join(", ") || "none"
-                }`
-              );
-              return;
-            }
-
-            const shouldBuild =
-              sameRepo &&
-              appReleaseLabels.has(selected[0]);
-
-            core.info(`same-repo PR: ${sameRepo}`);
-            core.info(`release label: ${selected[0]}`);
-            core.info(`build signed APK: ${shouldBuild}`);
-            core.setOutput("should_build", shouldBuild ? "true" : "false");
+      - id: release
+        uses: ./.github/actions/release-label
 
   build:
     needs: validate-release-label
-    if: github.event_name != 'pull_request' || needs.validate-release-label.outputs.should_build == 'true'
+    # Pull requests from forks don't get the signing key.
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' ||
+      needs.validate-release-label.outputs.level != '' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
 
     steps:
@@ -142,50 +68,16 @@ jobs:
       - name: Add the Android Rust target
         run: rustup target add aarch64-linux-android
 
-      - name: Extract version
-        id: extract_version
-        run: echo "version=$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].version')" >> "$GITHUB_OUTPUT"
-
-      - name: Extract release notes
-        if: github.ref_type == 'tag'
-        id: release_notes
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require("fs");
-            const path = require("path");
-
-            const tag = process.env.GITHUB_REF_NAME || context.ref.replace(/^refs\/tags\//, "");
-            let notes = "";
-
-            try {
-              const ref = await github.rest.git.getRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: `tags/${tag}`,
-              });
-
-              if (ref.data.object.type === "tag") {
-                const tagObject = await github.rest.git.getTag({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  tag_sha: ref.data.object.sha,
-                });
-                notes = (tagObject.data.message || "").trim();
-              }
-            } catch (error) {
-              core.warning(`Could not load release notes from tag ${tag}: ${error.message}`);
-            }
-
-            const notesPath = path.join(process.env.RUNNER_TEMP, "release-notes.md");
-            fs.writeFileSync(notesPath, notes ? `${notes}\n` : "", "utf8");
-            core.setOutput("found", notes ? "true" : "false");
-            core.setOutput("path", notesPath);
-
-      - name: Fallback release notes to commit message
-        if: github.ref_type == 'tag' && steps.release_notes.outputs.found != 'true'
+      - name: Name the packages
+        env:
+          REF: ${{ github.head_ref || github.ref_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          git log -1 --pretty=%B > "${{ steps.release_notes.outputs.path }}"
+          NAME="Local-Desktop-v$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].version')"
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            NAME="$NAME-$(printf '%s' "$REF" | tr -cs 'A-Za-z0-9._-' '-' | cut -c1-60)-${SHA:0:7}"
+          fi
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
 
       - name: Setup signing keystore
         run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release-key.jks"
@@ -197,120 +89,62 @@ jobs:
           rm "$RUNNER_TEMP/android-ndk-r28-linux.zip"
           echo "ANDROID_NDK_HOME=$RUNNER_TEMP/android-ndk-r28" >> "$GITHUB_ENV"
 
-      - name: Build APK
-        env:
-          VERSION: ${{ steps.extract_version.outputs.version }}
-        run: |
-          cargo apk --release --keystore "$RUNNER_TEMP/release-key.jks" -o "target/localdesktop-$VERSION.apk"
-          cargo apk --release --debuggable -o "target/localdesktop-$VERSION-debug.apk"
+      - name: Build release APK
+        run: cargo apk --release --keystore "$RUNNER_TEMP/release-key.jks" -o "target/$NAME.apk"
 
-      - name: Prepare APK artifacts
-        id: apk_artifact
-        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-        env:
-          HEAD_REF: ${{ github.head_ref || github.ref_name }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          FALLBACK_REF: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_number) }}
-          INCLUDE_DEBUG: ${{ inputs.include_debug_apk && 'true' || 'false' }}
-          VERSION: ${{ steps.extract_version.outputs.version }}
-        run: |
-          SAFE_REF=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+//; s/-+$//; s/-+/-/g' | cut -c1-60)
-          if [ -z "$SAFE_REF" ]; then
-            SAFE_REF="$FALLBACK_REF"
-          fi
-          SHORT_SHA="${HEAD_SHA:0:7}"
-          BASE="localdesktop-${VERSION}-${SAFE_REF}-${SHORT_SHA}"
-          ARTIFACT_PATH="target/${BASE}-release.apk"
-          cp "target/localdesktop-${VERSION}.apk" "$ARTIFACT_PATH"
-          echo "base=${BASE}" >> "$GITHUB_OUTPUT"
-          echo "path=${ARTIFACT_PATH}" >> "$GITHUB_OUTPUT"
-          if [ "$INCLUDE_DEBUG" = "true" ]; then
-            DEBUG_PATH="target/${BASE}-debug.apk"
-            cp "target/localdesktop-${VERSION}-debug.apk" "$DEBUG_PATH"
-            echo "debug_path=${DEBUG_PATH}" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Build debug APK
+        if: github.ref_type == 'tag' || inputs.include_debug_apk
+        run: cargo apk --release --debuggable -o "target/$NAME-Debug.apk"
 
       - name: Upload release APK
-        if: steps.apk_artifact.outputs.path != ''
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.apk_artifact.outputs.path }}
+          path: target/${{ env.NAME }}.apk
           if-no-files-found: error
           archive: false
 
       - name: Upload debug APK
-        if: steps.apk_artifact.outputs.debug_path != ''
+        if: github.ref_type != 'tag' && inputs.include_debug_apk
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.apk_artifact.outputs.debug_path }}
+          path: target/${{ env.NAME }}-Debug.apk
           if-no-files-found: error
           archive: false
 
       - name: Build AAB
-        if: github.ref_type == 'tag' || inputs.include_aab
-        env:
-          VERSION: ${{ steps.extract_version.outputs.version }}
-        run: |
-          cargo apk --release --aab --keystore "$RUNNER_TEMP/release-key.jks" -o "target/localdesktop-$VERSION.aab"
-          cargo apk --release --aab --debuggable -o "target/localdesktop-$VERSION-debug.aab"
+        if: github.ref_type == 'tag'
+        run: cargo apk --release --aab --keystore "$RUNNER_TEMP/release-key.jks" -o "target/$NAME.aab"
 
-      - name: Prepare AAB artifact
-        id: aab_artifact
-        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag' && inputs.include_aab
-        env:
-          BASE: ${{ steps.apk_artifact.outputs.base }}
-          VERSION: ${{ steps.extract_version.outputs.version }}
-        run: |
-          AAB_PATH="target/${BASE}-release.aab"
-          cp "target/localdesktop-${VERSION}.aab" "$AAB_PATH"
-          echo "path=${AAB_PATH}" >> "$GITHUB_OUTPUT"
-
-      - name: Upload AAB
-        if: steps.aab_artifact.outputs.path != ''
+      # google-play-console.yml takes it from here.
+      - name: Upload AAB for Google Play
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ steps.aab_artifact.outputs.path }}
+          name: aab
+          path: target/*.aab
           if-no-files-found: error
-          archive: false
+          overwrite: true
 
-      - name: Build User Manual PDFs
+      - name: Build User Manual PDF
+        if: github.ref_type == 'tag'
+        run: cargo run --release --bin build_docs -- user
+
+      # The tag's message, which auto-bump-version.yml takes from the pull request. actions/checkout
+      # leaves the message out: it fetches the tag as a plain pointer to the commit.
+      - name: Get the release notes
         if: github.ref_type == 'tag'
         run: |
-          # All-Rust: Typst renders the PDF, the image crate handles webp — no
-          # pandoc/LaTeX/Python, no apt packages needed. Six variants: every
-          # size (desktop/fold/phone) × theme (light/dark).
-          V="${{ steps.extract_version.outputs.version }}"
-          for size in desktop fold phone; do
-            for theme in light dark; do
-              cargo run --release --bin build_docs -- user "$size" "$theme"
-            done
-          done
-          # Rename build_docs' display names to versioned, dot-free release names
-          # (GitHub turns spaces into dots in asset download URLs).
-          cd manuals
-          mv "Local Desktop - User Manual.pdf"               "Local-Desktop-v$V-User-Manual.pdf"
-          mv "Local Desktop - User Manual (Dark).pdf"        "Local-Desktop-v$V-User-Manual-Dark.pdf"
-          mv "Local Desktop - User Manual (Fold).pdf"        "Local-Desktop-v$V-User-Manual-Fold.pdf"
-          mv "Local Desktop - User Manual (Fold, Dark).pdf"  "Local-Desktop-v$V-User-Manual-Fold-Dark.pdf"
-          mv "Local Desktop - User Manual (Phone).pdf"       "Local-Desktop-v$V-User-Manual-Phone.pdf"
-          mv "Local Desktop - User Manual (Phone, Dark).pdf" "Local-Desktop-v$V-User-Manual-Phone-Dark.pdf"
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
 
       - name: Create GitHub Release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.PAT }}
-          name: Local Desktop v${{ steps.extract_version.outputs.version }}
-          tag_name: v${{ steps.extract_version.outputs.version }}
-          body_path: ${{ steps.release_notes.outputs.path }}
+          name: Local Desktop ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
-            target/localdesktop-${{ steps.extract_version.outputs.version }}.apk
-            target/localdesktop-${{ steps.extract_version.outputs.version }}-debug.apk
-            target/localdesktop-${{ steps.extract_version.outputs.version }}.aab
-            target/localdesktop-${{ steps.extract_version.outputs.version }}-debug.aab
-            manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual.pdf
-            manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Dark.pdf
-            manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Fold.pdf
-            manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Fold-Dark.pdf
-            manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Phone.pdf
-            manuals/Local-Desktop-v${{ steps.extract_version.outputs.version }}-User-Manual-Phone-Dark.pdf
+            target/Local-Desktop-*.apk
+            manuals/*.pdf

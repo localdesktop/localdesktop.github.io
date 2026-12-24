@@ -1,143 +1,108 @@
 ---
 title: Reading the code
-description: A map of the Local Desktop repository, what each Rust module and Java class does, and how the app starts from the icon tap to the Xfce desktop.
+description: How to find your way in the Local Desktop repository, with a map of the folders, an order to read them in, the conventions, and where to start with a hang or a crash.
 ---
 
-The whole project (the app, its patches, this website and the editor extension) lives in one repository. This page is a map, so you know where to look.
+This page is for your first hour with the code. It helps you to get from something you see on the screen to the line that does it. What the parts do and why is in [Understanding the architecture](/docs/developer/understanding-the-architecture).
 
-## Top level structure
+## The repository
 
-The `src` folder is the most important one. It contains all the Rust code, and the few Java classes that Android needs.
+| Folder | What is in it |
+|---|---|
+| `src/android/` | The app |
+| `src/core/` | What doesn't need Android: a few constants, and the server of the wireless display |
+| `proot/` | PRoot, a package of its own, published as [`proot-rs`](https://github.com/localdesktop/proot-rs): the tracer watches the Linux programs, `src/bin/proot-rs-loader.rs` starts them |
+| `apk/` | `cargo apk`, which builds the package |
+| `assets/` | What the app brings along: the setup page, fonts, icons |
+| `src/bin/` | `build_docs`, which makes the [PDF manuals](/docs/developer/building-the-offline-manuals) |
+| `gh-pages/` | This website |
+| `vscode-extension/` | The [editor extension](/docs/developer/using-the-maintainer-tools) and the command-line tools for the phone |
 
-Other important files and folders:
+To the compiler, `src/android/` only exists when it builds for Android: it is behind `#[cfg(target_os = "android")]` in `src/lib.rs`. The settings for VS Code and Helix in the repository tell rust-analyzer to look at the project that way. In another editor, set its cargo target to `aarch64-linux-android`, or it will show nothing useful in most files.
 
-- `apk`: `cargo apk`, our APK builder. It cross-compiles the crate with the NDK, compiles the Android manifest and resources, then packages and signs the APK. What it packages (assets, prebuilt libraries, PRoot) is set in `[package.metadata.android]` in `Cargo.toml`. See [Building the app](/docs/developer/building-the-app).
-- `assets`: The app icon, the HTML pages for the installer and the "Device Unsupported" page, and the prebuilt native libraries (libxkbcommon, PipeWire, the guest's GPU drivers) for the APK to pick up.
-- `patches`: Our patched copies of upstream projects, like `smithay` and `winit`. These let us fix things without waiting, and we send the good changes back upstream. See [Patching dependencies](/docs/developer/patching-dependencies).
-- `proot` (at the root): Our PRoot, written in Rust. `cargo apk` builds it and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`.
-- `scripts`: The 16 KB ELF alignment check, the [Termux build script](/docs/developer/building-the-app#can-i-build-on-termux), and the PipeWire AAudio sink build.
-- `build.rs`: Tells Cargo where the prebuilt native libraries are, so the crate can link against them.
-- `Makefile`, `Dockerfile`: Build shortcuts, see [Building the app](/docs/developer/building-the-app).
-- `docs/architecture.md`: A short architecture overview that goes into the [PDF manuals](/docs/developer/building-the-offline-manuals).
-- `gh-pages`: This website (Docusaurus), and the Bear War game on the home page.
-- `vscode-extension`: The [Local Desktop Dev extension](/docs/developer/using-the-maintainer-tools), and its MCP server and CLI.
-- `target`: Your build artifacts go here.
+`src/core/` also compiles on your computer, and is the only Rust code with unit tests: `cargo test --lib`. To try the rest, you need a phone or an arm64 emulator.
 
-## Source code structure
+## The app
 
-```mermaid
-flowchart TD
-    Src["📁 src/"]
-    Src --> Lib["📄 lib.rs"]
-    Src --> Core["📁 core/"]
-    Src --> Bin["📁 bin/"]
-    Src --> Android["📁 android/"]
-    Android --> Main["📄 main.rs"]
-    Android --> App["📁 app/"]
-    Android --> Backend["📁 backend/"]
-    Android --> Proot["📁 proot/"]
-    Android --> Utils["📁 utils/"]
-    Android --> Java["📁 java/"]
-    Backend --> Wayland["📁 wayland/"]
-    Backend --> Webview["📄 webview.rs"]
-    Backend --> PipeWire["📄 pipewire_standalone_aaudio.rs"]
+| In `src/android/` | What is in it |
+|---|---|
+| `main.rs`, `app/` | The start, the main loop, and what happens on each event |
+| `desktop/` | The desktop. The files directly in it serve both the Linux apps and our own shell, such as windows, input and drawing |
+| `desktop/server/` | What Linux apps see of us: one file per topic of Wayland |
+| `desktop/shell/` | What the user sees around the windows: bar, dock, launcher, title bars |
+| `desktop/apps/` | Files, Terminal and Settings |
+| `desktop/dbus/` | What Linux apps ask for over D-Bus: notifications, menus |
+| `proot/` | Installing Linux, its user, and the command line of PRoot (PRoot itself is in the other `proot/`) |
+| `java/` | The few things Android only offers to Java |
+| `dex/` | That Java code, compiled. Never edit it by hand |
+| `AndroidManifest.xml`, `res/` | What Android knows about the app before it runs |
+
+The first line of most files, the one that starts with `//!`, says what the file is for. This prints a table of contents:
+
+```sh
+grep -rm1 '^//!' src/android proot/src
 ```
 
-- `lib.rs`: This file behaves more like a contact book. You only register the modules here, no actual logic goes here.
-- `core/config.rs`: Default values: where the Arch filesystem lives, the rootfs download URL, and the default **Check**, **Install** and **Launch** commands.
-- `android/main.rs`: Did you see that `#[no_mangle] fn android_main` function? Android apps do not have a `main` function, instead:
-  - When you open an Android app (by tapping the app icon), Android launches an activity.
-  - An activity is a Java class that extends `android.app.Activity`. Most of Local Desktop is written in Rust, so we register a special `NativeActivity`.
-  - The `NativeActivity` loads the `android_main` inside `liblocaldesktop.so` (the library into which all of our Rust code is compiled). That's why we need the `#[no_mangle]` annotation, to prevent the Rust compiler from changing the function name.
+## Where to start reading
 
-So `android/main.rs` is the genesis of all the spaghetti code. In case you get lost, just put a breakpoint at the beginning of this function and follow the execution flow. It also sets up logging and Sentry, and keeps the screen on.
+You don't need all of it. Pick what you want to change, but take the first two in any case. Paths are in `src/android/`, except for the last one.
 
-### `android/`
+1. **The skeleton.** `main.rs`, then `app/build.rs`, `app/run.rs`, and `EventLoop::run` in `app/event_loop.rs`. After that you know everything that can wake the app.
+2. **One turn of the desktop.** `Desktop::idle` in `desktop/mod.rs`. It accepts apps, reads their messages, draws, and says how long to sleep. Nearly all other code in `desktop/` is called from here or from `Desktop::handle`, which gets the input.
+3. **A click.** `on_mouse` in `event_loop.rs`, `Desktop::handle` and `Desktop::button` in `desktop/mod.rs`, then `send_button` in `desktop/server/seat.rs` for a Linux app. For something of ours it becomes an egui event instead.
+4. **A window.** An app asks for one in `desktop/server/toplevel.rs`, it gets a place in `desktop/windows.rs`, a title bar in `desktop/shell/frame.rs`, and reaches the GPU in `desktop/render.rs`.
+5. **An app of ours.** The `App` trait in `desktop/apps/mod.rs`, then `desktop/apps/settings.rs`, the simplest one.
+6. **The installation.** `setup` and `run_steps` in `proot/setup.rs`.
+7. **PRoot.** `src/supervisor.rs` in the `proot/` folder of the repository. Read [Running Linux programs](/docs/developer/inside/running-linux-programs) before, or it will look like magic.
 
-| Path | What it does |
+## Habits of the code
+
+- **Points and pixels.** Android counts in pixels, the desktop in points, which are scaled up to a readable size (`Screen::scale`). Types from egui, like `Pos2` and `Rect`, are nearly always in points. The exceptions are the input that comes from Android and the drawing in `render.rs`.
+- **Two kinds of paths.** `/etc/passwd` in Linux is `files/arch/etc/passwd` in the app's folder. Code that opens files of Linux puts `arch_fs_root()` in front. Links are the trap: a link to `/usr/share/x` would lead out of Linux, to Android's own root folder. `host_path` in `desktop/pictures.rs` gets this right if the file itself is a link, and `Linux::real` in `desktop/apps/files/linux.rs` also if a folder on the way is one. If a file is "not found" although you see it in the terminal, look here first.
+- **Change now, draw later.** Code that changes what is on the screen doesn't draw. It sets `stale_layout` or `stale_pictures` on the `Server`, and the next `idle` does the rest.
+- **Ask now, act later.** While the shell draws, it goes through the list of windows, so it can't close one at the same time. It pushes an `Action` (`desktop/shell/mod.rs`) instead, and `Shell::act` carries them out after everything is drawn.
+- **Locks survive a panic.** `lock().unwrap_or_else(PoisonError::into_inner)` takes a lock even if a thread panicked while it held it. One broken worker shouldn't end the desktop.
+- **`log::error!` sends a report to the maintainers.** For things that can go wrong on a healthy phone, use `log::warn!`.
+- **Shell scripts live in strings.** What runs in Linux at the start is in `desktop/session.rs`, `proot/setup.rs` and `proot/desktops.rs`. Test such a line in the terminal before you put it there.
+- **Old names.** `PolarBearApp` and `PolarBearBackend` come from the first name of the project. And *guest* has two meanings: mostly it is all of Linux, but `Server::is_guest` means that another desktop, such as Xfce, runs in place of ours.
+
+## Who calls this?
+
+Rust code is easy to follow with your editor. It loses the trail where the call goes through something else:
+
+| You are looking at | Search for |
 |---|---|
-| `app/build.rs` | Builds `PolarBearApp` and decides between the installer and the desktop |
-| `app/run.rs` | The winit event loop: resume, suspend, resize, and user events |
-| `backend/webview.rs` | The installer and "Device Unsupported" pages, and the WebSocket that sends them progress |
-| `backend/wayland/compositor.rs` | The Smithay compositor state: surfaces, seats, the clipboard, xdg-shell |
-| `backend/wayland/event_centralizer.rs` | Turns winit events (touch, mouse, keys) into one input type, and decides between tap, scroll, long press and drag |
-| `backend/wayland/event_handler.rs` | Sends that input to the Wayland clients, and draws frames |
-| `backend/wayland/winit_backend.rs` | EGL setup and rendering to the Android window |
-| `backend/wayland/hardware_buffer.rs` | Fast `AHardwareBuffer` uploads for `wl_shm` clients |
-| `backend/wayland/frame_clock.rs`, `watcher.rs` | The vsync-driven frame loop, and the thread that wakes it when a client writes |
-| `backend/wayland/output_state.rs` | Writes the screen size and scale to `/tmp/localdesktop-output` for the guest |
-| `backend/wayland/keymap.rs` | Maps winit's physical keys to Linux scan codes |
-| `backend/wayland/input.rs` | The winit input types, wrapped for Smithay |
-| `backend/wayland/bind.rs` | Creates the `wayland-0` socket in the guest's `/tmp` |
-| `backend/pipewire_standalone_aaudio.rs` | Starts and watches PipeWire, WirePlumber and pipewire-pulse on the Android side |
-| `proot/setup.rs`, `proot/setup/` | The first-run setup and the fixes applied on every start, see [Understanding the architecture](/docs/developer/understanding-the-architecture#the-first-run) |
-| `proot/process.rs` | Builds the `proot` command line: binds, environment, user |
-| `proot/launch.rs` | Runs the **Launch** command once the compositor is ready |
-| `AndroidManifest.xml`, `res/` | The Android manifest (package name, permissions, activities, services) and resources (strings, icons). **The package name comes from here**, so don't hard-code it anywhere else |
-| `accessibility.rs` | The bridge to the keyboard accessibility service |
-| `clipboard.rs` | Shares text and images between the Android clipboard and the Linux one (with `ClipboardProvider.java` and `localdesktop-clipboard` in the guest) |
-| `external_display.rs` | The bridge to `ExternalDisplay.java`, for monitors |
-| `utils/settings.rs` | Reads the settings saved by `SettingsActivity` |
-| `utils/application_context.rs` | Paths, permissions and other facts about the app, read once at start |
-| `utils/ndk.rs` | Screen density and other values from Android |
+| A Java method that nobody calls | Its name in quotes. Rust calls it with `call_java(app, "Speaker", "play", ...)` |
+| A Rust function named `Java_io_github_localdesktop_...` | The end of its name, such as `nativeOnMessage`, in `java/` |
+| A Java class that nobody uses | `AndroidManifest.xml`. Android starts activities, services and the clipboard provider |
+| An event such as `AppUserEvent::Typed` | The same words. They lead to the `send_event` that sends it, and to `PolarBearApp::user_event`, which handles it |
+| A Wayland request, such as `set_title` | `Request::SetTitle` in `desktop/server/`. The `Dispatch` trait calls that code when the message arrives |
+| A text or a button on the screen | The text itself. It is in the code, in English |
+| A system call, such as `openat` | Its name in capitals, in `proot/src/syscall/translate.rs` |
 
-### `android/java/`
+## When it crashes or hangs
 
-Some things are much easier in Java than through JNI, so a few small classes live in `src/android/java/io/github/localdesktop/`:
+**The whole app is gone.** Run `crash_report`. It finds panics of our Rust code, crashes in native code with the lines they happened in, and exceptions in Java. After a panic on `android_main` the app ends itself, so there may be a native crash for the same moment: the panic is the one to read. If it finds nothing, Android probably stopped the app, see [Random crashes](/docs/developer/bug-cheat-sheet/random-crashes).
 
-| Class | What it does |
-|---|---|
-| `SettingsActivity` | The settings page in App info |
-| `PhoneKeyboard` | Shows and hides the Android keyboard, and resizes the desktop above it |
-| `KeyboardAccessibilityService`, `KeyboardShortcutsPrompt` | The [physical keyboard service](/docs/user/using-a-physical-keyboard), and the prompt that suggests it |
-| `ExternalDisplay`, `TrackpadControls` | The desktop on a monitor, and the trackpad on the phone |
-
-They are compiled into the committed `src/android/dex/classes.dex`, which `cargo apk` packages. It recompiles it when the Java code changes, see [Changing the Java code](/docs/developer/building-the-app#changing-the-java-code).
-
-### `bin/`
-
-| File | What it does |
-|---|---|
-| `build_docs.rs` | Builds the [PDF manuals](/docs/developer/building-the-offline-manuals) |
-| `localdesktop_pipewire_aaudio_sink.rs` | The PipeWire sink that plays through AAudio |
-
-## Execution flow
-
-```mermaid
-flowchart TD
-    Start["🚀 User taps the app icon"]
-    Native["📱 NativeActivity is started"]
-    Load["📦 liblocaldesktop.so is loaded"]
-    Main["▶️ android_main() is executed"]
-
-    subgraph App
-        PolarBearApp["🐻‍❄️ PolarBearApp"]
-
-        PolarBearApp --> Frontend["❄️ PolarBearFrontend"]
-        PolarBearApp --> Backend["🐻 PolarBearBackend"]
-
-        Backend --> Webview["🌐 WebviewBackend"]
-        Backend --> Wayland["🎨 WaylandBackend"]
-
-        WebviewTasks["📘 Show setup-progress.html"]
-        WebviewProgress["⏳ Send progress over a local WebSocket"]
-        WebviewBg["⚙️ Download, unpack and install in the background"]
-
-        WaylandStart["🖼️ Start the Smithay compositor with EGL, listen on /tmp/wayland-0"]
-        Audio["🔊 Start PipeWire and the AAudio sink"]
-        GuestLaunch["🐧 PRoot runs the Launch command inside Arch"]
-        XfceWayland["🧩 startxfce4-localdesktop: labwc connects to wayland-0"]
-    end
-
-    Start --> Native --> Load --> Main --> PolarBearApp
-
-    Webview --> WebviewTasks
-    Webview --> WebviewProgress
-    Webview --> WebviewBg
-
-    Wayland --> WaylandStart
-    WaylandStart --> Audio
-    WaylandStart --> GuestLaunch --> XfceWayland
+```sh
+node vscode-extension/bin/localdesktop.cjs crash_report
+node vscode-extension/bin/localdesktop.cjs logcat --since launch
 ```
 
-The names `PolarBearApp`, `PolarBearFrontend` and `PolarBearBackend` are from the project's first name, Polar Bear 🐻‍❄️, which is also why the app icon is a bear.
+**The whole desktop stands still**, even the clock and the dock. Then `android_main` waits for something. In VS Code, attach the debugger with the launch configuration **Local Desktop: Attach to Running App**, pause the app, and look for the thread that has `android_main` in its stack. The innermost calls show what it waits for: mostly a lock, a file, or a program that it started. If it sits in `poll_events`, it isn't stuck but sleeps, and nobody told it that there is something to do.
+
+**One Linux app stands still**, and the rest works. Start it from the terminal with [`WAYLAND_DEBUG=1`](/docs/developer/wayland/reading-protocols-and-logs#listening-in) and look at the last lines. If it waits for an answer from us, search for the request in `desktop/server/`. If it says nothing at all, it waits for something in Linux, and [PRoot can tell](/docs/developer/inside/running-linux-programs#looking-inside) which system call was the last.
+
+**A Linux app doesn't start.** Start it from the terminal and read what it prints. What apps print when you start them from the dock is in the logs too: errors under the tag `RustStdoutStderr`, normal output only in debug builds.
+
+**The setup fails.** Its log is on the setup page, in logcat with `Setup:` in front of each line, and in a file:
+
+```sh
+adb shell run-as io.github.localdesktop cat files/setup.log
+```
+
+`run-as` only works with debug builds.
+
+**Something that Java should do doesn't happen.** Search the logs for `Java failed at`. A misspelled name of a class or method shows up there and nowhere else.
+
+[Running and debugging](/docs/developer/running-and-debugging) explains the debugger, and [Reading the logs](/docs/developer/reading-the-logs) the logs. When you have changed something and want to send it, continue with [Contributing](/docs/developer/contributing).

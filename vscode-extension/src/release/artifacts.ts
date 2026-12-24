@@ -3,7 +3,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { LdError } from "../core/errors";
 import type { Artifact, ReleaseAsset } from "./types";
-import { extractZipEntry } from "./zip";
 
 /**
  * `digest` fields look like "sha256:<hex>". Returns "verified", "mismatch" or "unverified" (no
@@ -16,23 +15,32 @@ export function checkDigest(expected: string | null | undefined, actualSha256Hex
   return m[1]!.toLowerCase() === actualSha256Hex.toLowerCase() ? "verified" : "mismatch";
 }
 
-/** Artifacts uploaded with `archive: false` are named after the file itself and download unzipped. */
-export function isUnzippedArtifact(name: string): boolean {
-  return /\.(apk|aab|vsix)$/i.test(name);
-}
-
 export function sha256Of(file: string): string {
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+interface RemoteFile {
+  name: string;
+  size: number;
+  digest?: string | null;
+  url: string;
+  accept: string;
+}
+
+/** build.yml uploads its artifacts with `archive: false`, so they download as the file itself, not as a zip. */
+export function artifactFile(a: Artifact): RemoteFile {
+  return { name: a.name, size: a.size_in_bytes, digest: a.digest, url: a.archive_download_url, accept: "application/vnd.github+json" };
+}
+
+export function assetFile(a: ReleaseAsset): RemoteFile {
+  return { name: a.name, size: a.size, digest: a.digest, url: a.url, accept: "application/octet-stream" };
 }
 
 interface DownloadOptions {
   token: string;
   destDir: string;
-  fileName: string;
-  expectedDigest?: string | null;
-  expectedSize?: number;
-  onProgress?: (received: number, total?: number) => void;
-  signal?: AbortSignal;
+  onProgress: (received: number, total: number) => void;
+  signal: AbortSignal;
 }
 
 const API_HEADERS = { "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "localdesktop-vscode" };
@@ -41,7 +49,7 @@ const API_HEADERS = { "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "local
  * Follows GitHub's 302 to the storage URL by hand: the signed blob URL must be fetched WITHOUT the
  * Authorization header (it's only valid for a minute and rejects extra credentials).
  */
-async function fetchViaRedirect(apiUrl: string, accept: string, token: string, signal?: AbortSignal): Promise<Response> {
+async function fetchViaRedirect(apiUrl: string, accept: string, token: string, signal: AbortSignal): Promise<Response> {
   const first = await fetch(apiUrl, {
     headers: { ...API_HEADERS, Accept: accept, Authorization: `Bearer ${token}` },
     redirect: "manual",
@@ -59,14 +67,16 @@ async function fetchViaRedirect(apiUrl: string, accept: string, token: string, s
   return first;
 }
 
-/** Streams a response to disk while hashing it; returns the file path and sha256. */
-async function saveResponse(res: Response, opts: DownloadOptions): Promise<{ file: string; sha256: string }> {
+/** Downloads a file, or reuses the copy from an earlier download, and returns its path. */
+export async function download(remote: RemoteFile, opts: DownloadOptions): Promise<string> {
+  const file = path.join(opts.destDir, remote.name);
+  if (fs.existsSync(file) && checkDigest(remote.digest, sha256Of(file)) === "verified") return file;
+  const res = await fetchViaRedirect(remote.url, remote.accept, opts.token, opts.signal);
   fs.mkdirSync(opts.destDir, { recursive: true });
-  const file = path.join(opts.destDir, opts.fileName);
   const tmp = `${file}.part`;
   const hash = createHash("sha256");
   const out = fs.createWriteStream(tmp);
-  const total = Number(res.headers.get("content-length")) || opts.expectedSize;
+  const total = Number(res.headers.get("content-length")) || remote.size;
   let received = 0;
   try {
     const reader = res.body!.getReader();
@@ -75,7 +85,7 @@ async function saveResponse(res: Response, opts: DownloadOptions): Promise<{ fil
       if (done) break;
       hash.update(value);
       received += value.length;
-      opts.onProgress?.(received, total);
+      opts.onProgress(received, total);
       if (!out.write(value)) await new Promise<void>((r) => out.once("drain", () => r()));
     }
     await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
@@ -84,61 +94,11 @@ async function saveResponse(res: Response, opts: DownloadOptions): Promise<{ fil
     fs.rmSync(tmp, { force: true });
     throw e;
   }
-  const sha256 = hash.digest("hex");
-  if (checkDigest(opts.expectedDigest, sha256) === "mismatch") {
+  if (checkDigest(remote.digest, hash.digest("hex")) === "mismatch") {
     fs.rmSync(tmp, { force: true });
-    throw new LdError("COMMAND_FAILED", `Checksum mismatch for ${opts.fileName}; the download was discarded.`);
+    throw new LdError("COMMAND_FAILED", `Checksum mismatch for ${remote.name}; the download was discarded.`);
   }
   fs.renameSync(tmp, file);
-  return { file, sha256 };
-}
-
-function reuseIfPresent(file: string, digest: string | null | undefined): boolean {
-  if (!fs.existsSync(file) || !digest) return false;
-  return checkDigest(digest, sha256Of(file)) === "verified";
-}
-
-/**
- * Downloads a workflow artifact. Unzipped (`archive: false`) artifacts arrive as the file itself;
- * older zipped ones are unwrapped to their first .apk/.aab entry.
- */
-export async function downloadArtifact(
-  repo: { owner: string; repo: string },
-  artifact: Artifact,
-  opts: Omit<DownloadOptions, "fileName" | "expectedDigest" | "expectedSize">,
-): Promise<string> {
-  if (artifact.expired) throw new LdError("COMMAND_FAILED", `Artifact ${artifact.name} has expired.`, "Rebuild it with “Build APK on CI”.");
-  const unzipped = isUnzippedArtifact(artifact.name);
-  const target = path.join(opts.destDir, unzipped ? artifact.name : `${artifact.name}.zip`);
-  if (unzipped && reuseIfPresent(target, artifact.digest)) return target;
-  const url = `https://api.github.com/repos/${repo.owner}/${repo.repo}/actions/artifacts/${artifact.id}/zip`;
-  const res = await fetchViaRedirect(url, "application/vnd.github+json", opts.token, opts.signal);
-  const { file } = await saveResponse(res, {
-    ...opts,
-    fileName: path.basename(target),
-    expectedDigest: artifact.digest,
-    expectedSize: artifact.size_in_bytes,
-  });
-  if (unzipped) return file;
-  const entry = extractZipEntry(fs.readFileSync(file), (name) => /\.(apk|aab)$/i.test(name));
-  if (!entry) return file;
-  const extracted = path.join(opts.destDir, path.basename(entry.name));
-  fs.writeFileSync(extracted, entry.data);
-  fs.rmSync(file, { force: true });
-  return extracted;
-}
-
-/** Downloads a release asset through the API URL (works for private repos too). */
-export async function downloadReleaseAsset(
-  repo: { owner: string; repo: string },
-  asset: ReleaseAsset,
-  opts: Omit<DownloadOptions, "fileName" | "expectedDigest" | "expectedSize">,
-): Promise<string> {
-  const target = path.join(opts.destDir, asset.name);
-  if (reuseIfPresent(target, asset.digest)) return target;
-  const url = asset.url || `https://api.github.com/repos/${repo.owner}/${repo.repo}/releases/assets/${asset.id}`;
-  const res = await fetchViaRedirect(url, "application/octet-stream", opts.token, opts.signal);
-  const { file } = await saveResponse(res, { ...opts, fileName: asset.name, expectedDigest: asset.digest, expectedSize: asset.size });
   return file;
 }
 

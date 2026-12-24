@@ -167,7 +167,7 @@ export const TOOLS: ToolDef<any>[] = [
   tool({
     name: "app_status",
     title: "App status",
-    description: "Whether Local Desktop is installed and running: version, debuggable, uid, processes (app, proot, pipewire, sink) with memory.",
+    description: "Whether Local Desktop is installed and running: version, debuggable, uid, processes (app, proot, guest programs) with memory.",
     input: { serial },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
@@ -265,7 +265,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: "logcat",
     title: "Read logs",
     description:
-      "Recent log lines from Local Desktop only (filtered by the app's uid, so it includes proot/pipewire children). Tags: RustStdoutStderr = stdout/stderr/panics, localdesktop::* = Rust log crate, LocalDesktopA11y = keyboard service.",
+      "Recent log lines from Local Desktop only (filtered by the app's uid, so it includes proot children). Tags: RustStdoutStderr = stdout/stderr/panics, localdesktop::* = Rust log crate.",
     input: {
       serial,
       lines: z.number().int().min(1).max(5000).default(200),
@@ -418,15 +418,14 @@ export const TOOLS: ToolDef<any>[] = [
   tool({
     name: "audio_status",
     title: "Audio status",
-    description: "What the app's audio pipeline is doing (PipeWire → AAudio sink): running processes, active players, MMAP use, AudioFlinger/AAudio excerpts.",
+    description: "What the app's sound is doing (PulseAudio → pipe → AudioTrack): the server process, active players, AudioFlinger excerpts.",
     input: { serial },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
       const { adb, pkg } = await app(rt, args.serial);
       const uid = await requireUid(adb, pkg);
-      const info = await getDeviceInfo(adb).catch(() => undefined);
-      const st = await audioStatus(adb, uid, info?.sdk);
-      const text = [st.summary, ...(st.players.length ? ["Players:", ...st.players.map((p) => `  ${p.type} pid ${p.pid} ${p.state} ${p.usage ?? ""}`)] : []), ...(st.audioFlinger.length ? ["AudioFlinger:", ...st.audioFlinger.map((l) => `  ${l}`)] : []), ...(st.aaudioService.length ? ["AAudio service:", ...st.aaudioService.map((l) => `  ${l}`)] : [])].join("\n");
+      const st = await audioStatus(adb, uid);
+      const text = [st.summary, ...(st.players.length ? ["Players:", ...st.players.map((p) => `  ${p.type} pid ${p.pid} ${p.state} ${p.usage ?? ""}`)] : []), ...(st.audioFlinger.length ? ["AudioFlinger:", ...st.audioFlinger.map((l) => `  ${l}`)] : [])].join("\n");
       return { text, structured: { ...st } };
     },
   }),

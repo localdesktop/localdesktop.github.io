@@ -69,13 +69,8 @@ export async function gitRepository(root: string | undefined): Promise<GitReposi
   });
 }
 
-/** The remote that points at `fullName` on GitHub (handles renamed repos by matching the name loosely). */
+/** The remote of `owner`'s repository on GitHub. Only the owner counts: the repository may have been renamed. */
 export function githubRemote(repo: GitRepository, owner: string): GitRemote | undefined {
-  const remotes = repo.state.remotes ?? [];
-  const isGitHub = (r: GitRemote) => /github\.com[:/]/.test(r.fetchUrl ?? r.pushUrl ?? "");
-  return (
-    remotes.find((r) => isGitHub(r) && new RegExp(`github\\.com[:/]${owner}/`, "i").test(r.fetchUrl ?? "") && r.name === "origin") ??
-    remotes.find((r) => isGitHub(r) && new RegExp(`github\\.com[:/]${owner}/`, "i").test(r.fetchUrl ?? "")) ??
-    remotes.find((r) => r.name === "origin")
-  );
+  const ours = (repo.state.remotes ?? []).filter((r) => new RegExp(`github\\.com[:/]${owner}/`, "i").test(r.fetchUrl ?? ""));
+  return ours.find((r) => r.name === "origin") ?? ours[0];
 }

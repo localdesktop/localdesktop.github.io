@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 306" width="720" height="306" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>How the desktop reaches a monitor or a browser</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="306" rx="8" fill="#e4e6ee"/>
+<rect x="20" y="22" width="200" height="50" rx="5" fill="#14201a"/>
+<text x="120" y="42.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">The desktop</text>
+<text x="120" y="62" font-size="13.5" fill="#fff" text-anchor="middle">draws to one surface</text>
+<rect x="260" y="22" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="42.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Presentation</text>
+<text x="360" y="62" font-size="13.5" fill="#4f5b62" text-anchor="middle">a window on another screen</text>
+<rect x="500" y="22" width="200" height="50" rx="5" fill="#55e06c"/>
+<text x="600" y="42.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Monitor</text>
+<text x="600" y="62" font-size="13.5" fill="#0f1c14" text-anchor="middle">cable, dock or Miracast</text>
+<rect x="260" y="128" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="148.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Virtual display</text>
+<text x="360" y="168" font-size="13.5" fill="#4f5b62" text-anchor="middle">a screen the app made up</text>
+<rect x="500" y="128" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="600" y="148.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Video encoder</text>
+<text x="600" y="168" font-size="13.5" fill="#4f5b62" text-anchor="middle">MediaCodec, H.264</text>
+<rect x="260" y="234" width="200" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="360" y="254.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">WebRTC session</text>
+<text x="360" y="274" font-size="13.5" fill="#4f5b62" text-anchor="middle">a thread with a UDP socket</text>
+<rect x="20" y="234" width="200" height="50" rx="5" fill="#55e06c"/>
+<text x="120" y="254.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Browser</text>
+<text x="120" y="274" font-size="13.5" fill="#0f1c14" text-anchor="middle">on another device</text>
+<path d="M222 47H256" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M462 47H496" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M360 74V124" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M462 153H496" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M600 180V259H464" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M258 259H224" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M120 232V76" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="134" y="150" font-size="14" fill="#0a5f2a">mouse</text>
+<text x="134" y="169" font-size="14" fill="#0a5f2a">and keys</text>
+<text x="590" y="284" font-size="14" fill="#4f5b62" text-anchor="middle">and the sound, as Opus</text>
+</svg>

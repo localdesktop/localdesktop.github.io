@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 330" width="720" height="330" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The threads of Local Desktop and what they send each other</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="330" rx="8" fill="#e4e6ee"/>
+<rect x="30" y="40" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="120" y="60.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Android's main thread</text>
+<text x="120" y="80" font-size="13.5" fill="#4f5b62" text-anchor="middle">activity, Java, WebView</text>
+<rect x="270" y="130" width="180" height="50" rx="5" fill="#14201a"/>
+<text x="360" y="150.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">android_main</text>
+<text x="360" y="170" font-size="13.5" fill="#fff" text-anchor="middle">sleeps, reads, draws</text>
+<rect x="30" y="220" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="120" y="240.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Workers</text>
+<text x="120" y="260" font-size="13.5" fill="#4f5b62" text-anchor="middle">setup, sound, D-Bus</text>
+<rect x="510" y="40" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="600" y="60.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Setup page</text>
+<text x="600" y="80" font-size="13.5" fill="#4f5b62" text-anchor="middle">while Linux is missing</text>
+<rect x="510" y="220" width="180" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="600" y="240.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Desktop</text>
+<text x="600" y="260" font-size="13.5" fill="#4f5b62" text-anchor="middle">compositor and shell</text>
+<path d="M212 55H400V126" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="306" y="45" font-size="14" fill="#4f5b62" text-anchor="middle">window, input, events</text>
+<path d="M320 128V78H216" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="267" y="97" font-size="14" fill="#0a5f2a" text-anchor="middle">runOnUiThread</text>
+<path d="M212 245H360V184" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="286" y="235" font-size="14" fill="#4f5b62" text-anchor="middle">send_event, repaint</text>
+<path d="M452 145H480V65H506" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M452 165H480V245H506" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M600 92V216" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="592" y="159" font-size="14" fill="#0a5f2a" text-anchor="end">SetupFinished</text>
+<text x="360" y="304" font-size="14" fill="#4f5b62" text-anchor="middle">Also wakes android_main: a Wayland socket, the next refresh, a deadline</text>
+</svg>

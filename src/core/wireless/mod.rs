@@ -1,10 +1,11 @@
 pub mod http;
 pub mod input;
 pub mod pairing;
-pub mod spa_pod;
 pub mod webrtc;
 
-use std::net::Ipv4Addr;
+use std::error::Error;
+use std::io;
+use std::net::{IpAddr, TcpListener};
 use std::sync::{Arc, Mutex};
 
 use http::HttpServer;
@@ -12,13 +13,6 @@ use pairing::PairingState;
 use webrtc::{AudioPacket, VideoFrame, WebRtcSession};
 
 pub use pairing::generate_qr_matrix;
-
-#[derive(Debug, Clone)]
-pub struct WirelessConfig {
-    pub port: u16,
-    pub audio_enabled: bool,
-    pub version: String,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClientResolution {
@@ -53,10 +47,25 @@ impl ClientResolution {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RemoteInputEvent {
-    PointerMoveAbs { x_norm: f64, y_norm: f64, buttons: i32 },
-    PointerMoveRel { dx: f64, dy: f64, buttons: i32 },
-    PointerWheel { scroll_x: f64, scroll_y: f64 },
-    Key { scancode: u32, pressed: bool },
+    PointerMoveAbs {
+        x_norm: f32,
+        y_norm: f32,
+        buttons: i32,
+    },
+    PointerMoveRel {
+        dx: f32,
+        dy: f32,
+        buttons: i32,
+    },
+    PointerWheel {
+        scroll_x: f32,
+        scroll_y: f32,
+        buttons: i32,
+    },
+    Key {
+        scancode: u32,
+        pressed: bool,
+    },
     ReleaseAll,
 }
 
@@ -64,8 +73,8 @@ pub enum RemoteInputEvent {
 pub struct WirelessStatus {
     pub running: bool,
     pub port: u16,
+    /// As it is shown, in two groups of three digits.
     pub pin: String,
-    pub qr_token: String,
     pub connected: bool,
     pub width: u32,
     pub height: u32,
@@ -73,7 +82,6 @@ pub struct WirelessStatus {
 }
 
 pub trait WirelessCallbacks: Send + Sync + 'static {
-    fn local_ips(&self) -> Vec<Ipv4Addr>;
     fn on_client_connected(&self, res: ClientResolution, audio: bool);
     fn on_client_resized(&self, res: ClientResolution);
     fn on_client_disconnected(&self);
@@ -82,119 +90,52 @@ pub trait WirelessCallbacks: Send + Sync + 'static {
     fn on_status_changed(&self, status: WirelessStatus);
 }
 
-#[derive(Default)]
-struct ConnectionSnapshot {
-    connected: bool,
-    width: u32,
-    height: u32,
-    audio_active: bool,
-}
-
 pub(crate) struct WirelessInner {
-    pub config: WirelessConfig,
+    pub audio_enabled: bool,
     pub pairing: Mutex<PairingState>,
     callbacks: Arc<dyn WirelessCallbacks>,
     active_session: Mutex<Option<Arc<WebRtcSession>>>,
-    snapshot: Mutex<ConnectionSnapshot>,
-    actual_port: Mutex<u16>,
-}
-
-/// Wrapper callbacks that keep `WirelessInner`'s connection snapshot in sync before forwarding.
-struct TrackedCallbacks {
-    inner: std::sync::Weak<WirelessInner>,
-    outer: Arc<dyn WirelessCallbacks>,
-}
-
-impl WirelessCallbacks for TrackedCallbacks {
-    fn local_ips(&self) -> Vec<Ipv4Addr> {
-        self.outer.local_ips()
-    }
-
-    fn on_client_connected(&self, res: ClientResolution, audio: bool) {
-        if let Some(inner) = self.inner.upgrade() {
-            {
-                let mut snap = inner.snapshot.lock().unwrap();
-                snap.connected = true;
-                snap.width = res.width;
-                snap.height = res.height;
-                snap.audio_active = audio;
-            }
-            self.outer.on_client_connected(res, audio);
-            self.outer.on_status_changed(inner.status());
-        }
-    }
-
-    fn on_client_resized(&self, res: ClientResolution) {
-        if let Some(inner) = self.inner.upgrade() {
-            {
-                let mut snap = inner.snapshot.lock().unwrap();
-                snap.width = res.width;
-                snap.height = res.height;
-            }
-            self.outer.on_client_resized(res);
-            self.outer.on_status_changed(inner.status());
-        }
-    }
-
-    fn on_client_disconnected(&self) {
-        if let Some(inner) = self.inner.upgrade() {
-            {
-                let mut snap = inner.snapshot.lock().unwrap();
-                snap.connected = false;
-                snap.audio_active = false;
-            }
-            self.outer.on_client_disconnected();
-            self.outer.on_status_changed(inner.status());
-        }
-    }
-
-    fn on_request_keyframe(&self) {
-        self.outer.on_request_keyframe();
-    }
-
-    fn on_input(&self, event: RemoteInputEvent) {
-        self.outer.on_input(event);
-    }
-
-    fn on_status_changed(&self, status: WirelessStatus) {
-        self.outer.on_status_changed(status);
-    }
+    status: Mutex<WirelessStatus>,
 }
 
 impl WirelessInner {
-    pub fn status(&self) -> WirelessStatus {
-        let pairing = self.pairing.lock().unwrap();
-        let snap = self.snapshot.lock().unwrap();
-        let port = *self.actual_port.lock().unwrap();
-        WirelessStatus {
-            running: true,
-            port,
-            pin: pairing.formatted_pin(),
-            qr_token: pairing.qr_token().to_string(),
-            connected: snap.connected,
-            width: snap.width,
-            height: snap.height,
-            audio_active: snap.audio_active,
-        }
+    fn update_status(&self, update: impl FnOnce(&mut WirelessStatus)) {
+        let status = {
+            let mut status = self.status.lock().unwrap();
+            update(&mut status);
+            status.clone()
+        };
+        self.callbacks.on_status_changed(status);
     }
 
+    fn connected(&self, res: ClientResolution) {
+        self.callbacks.on_client_connected(res, self.audio_enabled);
+        self.update_status(|status| {
+            status.connected = true;
+            status.audio_active = self.audio_enabled;
+        });
+    }
+
+    fn disconnected(&self) {
+        self.callbacks.on_client_disconnected();
+        self.update_status(|status| {
+            status.connected = false;
+            status.audio_active = false;
+        });
+    }
+
+    /// `local_ip` is the address of this device that the browser reached.
     pub fn accept_offer(
         self: &Arc<Self>,
         offer_sdp: &str,
+        local_ip: IpAddr,
         res: ClientResolution,
-        audio_requested: bool,
-    ) -> Result<String, String> {
+    ) -> Result<String, Box<dyn Error>> {
         // Stop any previous client cleanly before accepting the new one.
         self.disconnect_active_session();
 
-        let ips = self.callbacks.local_ips();
-        let tracked: Arc<dyn WirelessCallbacks> = Arc::new(TrackedCallbacks {
-            inner: Arc::downgrade(self),
-            outer: Arc::clone(&self.callbacks),
-        });
-
         let (session, answer_sdp) =
-            WebRtcSession::start(offer_sdp, ips, res, audio_requested, tracked)?;
+            WebRtcSession::start(offer_sdp, local_ip, res, Arc::downgrade(self))?;
         *self.active_session.lock().unwrap() = Some(session);
         Ok(answer_sdp)
     }
@@ -215,40 +156,46 @@ pub struct WirelessServer {
 
 impl WirelessServer {
     pub fn start(
-        config: WirelessConfig,
+        port: u16,
+        audio_enabled: bool,
         callbacks: Arc<dyn WirelessCallbacks>,
-    ) -> Result<Arc<Self>, String> {
-        let requested_port = config.port;
+    ) -> io::Result<Self> {
+        let listener = TcpListener::bind(("0.0.0.0", port))?;
+        let port = listener.local_addr()?.port();
+        let pairing = PairingState::new();
+        let status = WirelessStatus {
+            running: true,
+            port,
+            pin: pairing.formatted_pin(),
+            connected: false,
+            width: 0,
+            height: 0,
+            audio_active: false,
+        };
         let inner = Arc::new(WirelessInner {
-            config,
-            pairing: Mutex::new(PairingState::new()),
-            callbacks: Arc::clone(&callbacks),
+            audio_enabled,
+            pairing: Mutex::new(pairing),
+            callbacks,
             active_session: Mutex::new(None),
-            snapshot: Mutex::new(ConnectionSnapshot::default()),
-            actual_port: Mutex::new(requested_port),
+            status: Mutex::new(status),
         });
-
-        let http = HttpServer::start(requested_port, Arc::clone(&inner))?;
-        *inner.actual_port.lock().unwrap() = http.port();
-
-        let server = Arc::new(Self { inner, http });
-        callbacks.on_status_changed(server.status());
-        Ok(server)
-    }
-
-    pub fn port(&self) -> u16 {
-        self.http.port()
+        let http = HttpServer::start(listener, port, Arc::clone(&inner))?;
+        inner.update_status(|_| {});
+        Ok(Self { inner, http })
     }
 
     pub fn status(&self) -> WirelessStatus {
-        self.inner.status()
+        self.inner.status.lock().unwrap().clone()
     }
 
-    pub fn regenerate_pin(&self) -> (String, String) {
+    pub fn regenerate_pin(&self) {
         self.inner.disconnect_active_session();
-        let pair = self.inner.pairing.lock().unwrap().regenerate();
-        self.inner.callbacks.on_status_changed(self.status());
-        pair
+        let pin = {
+            let mut pairing = self.inner.pairing.lock().unwrap();
+            *pairing = PairingState::new();
+            pairing.formatted_pin()
+        };
+        self.inner.update_status(|status| status.pin = pin);
     }
 
     pub fn push_video_frame(&self, data: Vec<u8>, pts_us: u64, keyframe: bool) {
@@ -268,15 +215,10 @@ impl WirelessServer {
     }
 
     pub fn notify_actual_resolution(&self, width: u32, height: u32) {
-        {
-            let mut snap = self.inner.snapshot.lock().unwrap();
-            snap.width = width;
-            snap.height = height;
-        }
-        if let Some(session) = self.inner.active_session.lock().unwrap().as_ref() {
-            session.send_control(format!(r#"{{"t":"res","w":{width},"h":{height}}}"#));
-        }
-        self.inner.callbacks.on_status_changed(self.status());
+        self.inner.update_status(|status| {
+            status.width = width;
+            status.height = height;
+        });
     }
 
     pub fn disconnect_client(&self) {
@@ -286,11 +228,7 @@ impl WirelessServer {
     pub fn stop(&self) {
         self.http.stop();
         self.inner.disconnect_active_session();
-        let mut status = self.status();
-        status.running = false;
-        status.connected = false;
-        status.audio_active = false;
-        self.inner.callbacks.on_status_changed(status);
+        self.inner.update_status(|status| status.running = false);
     }
 }
 
@@ -327,9 +265,6 @@ mod tests {
     }
 
     impl WirelessCallbacks for TestCallbacks {
-        fn local_ips(&self) -> Vec<Ipv4Addr> {
-            vec![Ipv4Addr::LOCALHOST]
-        }
         fn on_client_connected(&self, _res: ClientResolution, _audio: bool) {
             self.connected.store(true, Ordering::SeqCst);
         }
@@ -385,17 +320,9 @@ mod tests {
     #[test]
     fn full_http_pairing_and_webrtc_media_and_input_roundtrip() {
         let cb = Arc::new(TestCallbacks::new());
-        let server = WirelessServer::start(
-            WirelessConfig {
-                port: 0,
-                audio_enabled: true,
-                version: "test".into(),
-            },
-            cb.clone(),
-        )
-        .unwrap();
-        let port = server.port();
+        let server = WirelessServer::start(0, true, cb.clone()).unwrap();
         let status = server.status();
+        let port = status.port;
 
         // 1. Viewer HTML is served at GET /
         let (code, html) = http_request(port, "GET", "/", None, None);
@@ -434,8 +361,7 @@ mod tests {
             "sdp": offer.to_sdp_string(),
             "width": 1280,
             "height": 720,
-            "dpr": 1.0,
-            "audio": true
+            "dpr": 1.0
         })
         .to_string();
         let (code, ans_resp) = http_request(
@@ -454,19 +380,18 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut channel_opened = false;
         let mut sent_inputs = false;
-        let mut got_pong = false;
+        let got_resize = || !cb.resizes.lock().unwrap().is_empty();
         let mut got_video = false;
         let mut got_audio = false;
         let mut buf = vec![0u8; 65536];
 
-        while Instant::now() < deadline && !(got_pong && got_video && got_audio) {
+        while Instant::now() < deadline && !(got_resize() && got_video && got_audio) {
             if channel_opened && !sent_inputs {
                 sent_inputs = true;
                 if let Some(mut ch) = client.channel(client_cid) {
                     let _ = ch.write(false, br#"{"t":"m","x":0.5,"y":0.5,"b":1}"#);
                     let _ = ch.write(false, br#"{"t":"k","c":"KeyA","d":true}"#);
                     let _ = ch.write(false, br#"{"t":"r","w":1920,"h":1080,"dpr":1.5}"#);
-                    let _ = ch.write(false, br#"{"t":"ping","ts":42.5}"#);
                 }
                 // Push a synthetic Annex-B H.264 IDR frame (SPS+PPS+IDR) and a dummy Opus frame
                 let h264_idr = vec![
@@ -487,13 +412,6 @@ mod tests {
                     Output::Event(ev) => match ev {
                         Event::ChannelOpen(_, _) => {
                             channel_opened = true;
-                        }
-                        Event::ChannelData(data) => {
-                            if let Ok(s) = std::str::from_utf8(&data.data) {
-                                if s.contains("pong") {
-                                    got_pong = true;
-                                }
-                            }
                         }
                         Event::MediaData(md) => {
                             if md.params.spec().codec == str0m::format::Codec::H264 {
@@ -522,19 +440,45 @@ mod tests {
             }
         }
 
-        assert!(cb.connected.load(Ordering::SeqCst), "server should detect ICE connect");
-        assert!(got_pong, "client should receive pong over DataChannel");
-        assert!(got_video, "client should receive encrypted H.264 SRTP video frame");
-        assert!(got_audio, "client should receive encrypted Opus SRTP audio packet");
-        assert!(cb.keyframes.load(Ordering::SeqCst) >= 1, "server should request initial keyframe");
+        assert!(
+            cb.connected.load(Ordering::SeqCst),
+            "server should detect ICE connect"
+        );
+        assert!(
+            got_video,
+            "client should receive encrypted H.264 SRTP video frame"
+        );
+        assert!(
+            got_audio,
+            "client should receive encrypted Opus SRTP audio packet"
+        );
+        assert!(
+            cb.keyframes.load(Ordering::SeqCst) >= 1,
+            "server should request initial keyframe"
+        );
 
         let inputs = cb.inputs.lock().unwrap();
-        assert!(inputs.iter().any(|e| matches!(e, RemoteInputEvent::PointerMoveAbs { .. })));
-        assert!(inputs.iter().any(|e| matches!(e, RemoteInputEvent::Key { scancode: 30, pressed: true })));
+        assert!(inputs
+            .iter()
+            .any(|e| matches!(e, RemoteInputEvent::PointerMoveAbs { .. })));
+        assert!(inputs.iter().any(|e| matches!(
+            e,
+            RemoteInputEvent::Key {
+                scancode: 30,
+                pressed: true
+            }
+        )));
         drop(inputs);
 
         let resizes = cb.resizes.lock().unwrap();
-        assert_eq!(resizes.as_slice(), &[ClientResolution { width: 1920, height: 1080, dpr: 1.5 }]);
+        assert_eq!(
+            resizes.as_slice(),
+            &[ClientResolution {
+                width: 1920,
+                height: 1080,
+                dpr: 1.5
+            }]
+        );
         drop(resizes);
 
         server.stop();

@@ -3,8 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseNameStatus } from "../../src/website/changes";
-import { blogUrl, docUrl, parseBlogPost, parseFrontMatter, readWebsite, slugify, sortDocItems, stripNumberPrefix, urlForFile } from "../../src/website/model";
-import { isInPdf, parsePdfFolders, readPdfFolders } from "../../src/website/pdfCoverage";
+import { blogUrl, docUrl, parseBlogPost, parseFrontMatter, slugify, sortDocItems, stripNumberPrefix } from "../../src/website/model";
 import { nextDocName, renderBlogPost, renderCategory, renderDoc, todayIso } from "../../src/website/templates";
 import { branchNameFor, defaultTitle, validateSiteFile } from "../../src/website/validate";
 
@@ -31,53 +30,6 @@ describe("URLs", () => {
   it("orders positioned items first, numerically", () => {
     const items = [{ rel: "b.md" }, { rel: "10-z.md", position: 10 }, { rel: "2-y.md", position: 2 }, { rel: "a.md" }];
     expect(sortDocItems(items).map((i) => i.rel)).toEqual(["2-y.md", "10-z.md", "a.md", "b.md"]);
-  });
-});
-
-describe("the real site", () => {
-  const site = readWebsite(REPO);
-  it("lists blog posts newest first with URLs and tags", () => {
-    expect(site.blog.length).toBeGreaterThan(5);
-    for (let i = 1; i < site.blog.length; i++) expect(site.blog[i - 1]!.date >= site.blog[i]!.date).toBe(true);
-    for (const p of site.blog) expect(p.url).toMatch(/^\/blog\/\d{4}\/\d{2}\/\d{2}\/[a-z0-9-]+\/$/);
-    expect(site.tags.find((t) => t.tag === "for-user")?.count).toBeGreaterThan(1);
-    expect(site.authors.teddy?.name).toBeTruthy();
-  });
-  it("handles inline author objects", () => {
-    const post = site.blog.find((p) => p.fileName.startsWith("2025-07-29-built-in-gui"));
-    expect(post?.inlineAuthors).toBe(true);
-    expect(post?.authors).toEqual(["Mister Teddy"]);
-  });
-  it("builds the docs trees in sidebar order", () => {
-    const user = site.manuals.user;
-    expect(user.children[0]).toMatchObject({ kind: "page", url: "/docs/user/getting-started/", title: "Getting Started" });
-    const compat = user.children.find((c) => c.kind === "folder");
-    expect(compat).toMatchObject({ kind: "folder", label: "App Compatibility", rel: "user/app-compatibility" });
-    const dev = site.manuals.developer;
-    const positions = dev.children.filter((c) => c.kind === "page").map((c) => c.position);
-    expect(positions.slice(0, 9)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-    const pipewire = dev.children.find((c) => c.kind === "page" && c.rel.includes("pipewire"));
-    expect(pipewire?.kind === "page" && pipewire.title).toBeTruthy();
-  });
-  it("maps files to URLs", () => {
-    expect(urlForFile(REPO, path.join(REPO, "gh-pages", "docs", "developer", "3-how-to-logcat.md"))).toBe("/docs/developer/how-to-logcat/");
-    expect(urlForFile(REPO, path.join(REPO, "gh-pages", "blog", "2026-10-16-elementary-mobile.md"))).toBe("/blog/2026/10/16/elementary-mobile/");
-    expect(urlForFile(REPO, path.join(REPO, "README.md"))).toBeUndefined();
-  });
-});
-
-describe("PDF coverage", () => {
-  it("reads the folders build_docs.rs includes", () => {
-    const folders = readPdfFolders(REPO)!;
-    expect([...folders].sort()).toEqual(
-      ["gh-pages/blog", "gh-pages/docs/developer", "gh-pages/docs/developer/bug-cheat-sheet", "gh-pages/docs/user", "gh-pages/docs/user/app-compatibility"].sort(),
-    );
-    expect(isInPdf(folders, "developer/bug-cheat-sheet")).toBe(true);
-    expect(isInPdf(folders, "developer/new-category")).toBe(false);
-    expect(isInPdf(undefined, "anything")).toBe(true);
-  });
-  it("parses glob_sorted calls", () => {
-    expect([...parsePdfFolders('glob_sorted("gh-pages/docs/x", "md"); glob_sorted( "a/b/" , "md" ); glob_sorted("c", "png")')]).toEqual(["gh-pages/docs/x", "a/b"]);
   });
 });
 

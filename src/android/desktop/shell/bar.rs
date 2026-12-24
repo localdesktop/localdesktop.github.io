@@ -1,0 +1,268 @@
+//! The bar at the top of the screen: the menus of the app in front, and the status. It lies on the
+//! wallpaper, whose upper end is dark enough for light text.
+
+use egui::{
+    vec2, Align, Area, AsIdSalt, Context, FontId, Id, Image, Layout, Order, Popup, Rect, Response,
+    ScrollArea, Sense, SetOpenCommand, Ui, UiBuilder,
+};
+use wayland_server::Resource;
+
+use super::{
+    frame, icons,
+    launcher::{app_menu, window_list},
+    status, theme, widgets, Action, Shell,
+};
+use crate::android::desktop::{
+    apps::OurApp,
+    dbus::{menus::Source, Bus},
+    menus::{self, Command, Item, Menu},
+    server::Server,
+    system,
+    windows::{Content, Window},
+};
+
+const HEIGHT: f32 = 36.0;
+const BEAR: f32 = 52.0;
+/// Around what is lit, also at the edge of the screen.
+const EDGE: f32 = 4.0;
+
+#[derive(Default)]
+pub struct Bar {
+    /// The menu that is open. While one is, the pointer opens the others.
+    open: Option<Id>,
+    /// A window is below it in this pass, not only the wallpaper.
+    pub covered: bool,
+}
+
+/// Of the space it takes from the windows.
+pub fn height(server: &Server) -> f32 {
+    if server.is_fullscreen() {
+        0.0
+    } else {
+        HEIGHT
+    }
+}
+
+impl Bar {
+    fn menu(&mut self, title: &Response, content: impl FnOnce(&mut Ui)) {
+        let id = Popup::default_response_id(title);
+        let switches = title.hovered() && self.open.is_some_and(|it| it != id);
+        let below = title.rect.with_min_x(title.rect.left().max(EDGE));
+        let popup = Popup::menu(title).anchor(below).gap(2.0);
+        let popup = match switches {
+            true => popup.open_memory(Some(SetOpenCommand::Bool(true))),
+            false => popup,
+        };
+        if popup.show(content).is_some() {
+            self.open = Some(id);
+        } else if self.open == Some(id) {
+            self.open = None;
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn bar(&mut self, ctx: &Context, server: &mut Server) {
+        let bottom = server.in_sight().top();
+        if bottom == 0.0 {
+            return;
+        }
+        let covered = std::mem::take(&mut self.bar.covered);
+        let solid = ctx.animate_bool(Id::unique("solid bar"), covered);
+        let bar = server.screen.rect().with_max_y(HEIGHT);
+        let bar = bar.translate(vec2(0.0, bottom - HEIGHT));
+        Area::new(Id::unique("bar"))
+            .order(Order::Foreground)
+            .default_size(bar.size())
+            .fixed_pos(bar.min)
+            .constrain(false)
+            .show(ctx, |ui| {
+                ui.allocate_rect(bar, Sense::click());
+                let ground = theme::PANEL.gamma_multiply(solid);
+                ui.painter().rect_filled(bar, 0.0, ground);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let layout = Layout::right_to_left(Align::Center);
+                let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(layout));
+                status::button(&mut right, &mut self.shared, &mut self.notices);
+                let left = right.available_rect_before_wrap();
+                let layout = Layout::left_to_right(Align::Center);
+                let mut ui = ui.new_child(UiBuilder::new().max_rect(left).layout(layout));
+                self.bear(&mut ui, server);
+                if let Some(window) = server.front_window() {
+                    self.menus(&mut ui, server, window);
+                }
+            });
+    }
+
+    /// What isn't about an app.
+    fn bear(&mut self, ui: &mut Ui, server: &mut Server) {
+        let bear = button(ui, "bear", BEAR);
+        let size = vec2(24.0, 24.0);
+        let picture = icons::bear(ui.ctx(), size.x);
+        let center = bear.rect.center() + vec2(EDGE / 2.0, 0.0);
+        let rect = Rect::from_center_size(center, size);
+        Image::new(&picture).paint_at(ui, rect);
+        let mut overview = false;
+        self.bar.menu(&bear, |ui| {
+            if widgets::menu_item(ui, "Applications") {
+                self.launcher.open = true;
+            }
+            overview = widgets::menu_item(ui, "All windows");
+            if widgets::menu_item(ui, "Settings") {
+                self.shared.actions.push(Action::Open(OurApp::Settings));
+            }
+            widgets::menu_gap(ui);
+            if widgets::menu_item(ui, "Restart desktop") {
+                system::restart(&self.shared.android_app);
+            }
+            if widgets::menu_item(ui, "Quit") {
+                system::quit(&self.shared.android_app);
+            }
+        });
+        if overview {
+            self.overview(server);
+        }
+    }
+
+    fn menus(&mut self, ui: &mut Ui, server: &Server, window: &Window) {
+        let shared = &mut self.shared;
+        let bus = &mut self.notices.bus;
+        let (id, entry) = shared.entries.app_of(window);
+        let entry = entry.cloned();
+        let mut windows = server.main_windows();
+        windows.retain(|it| shared.entries.app_of(it).0 == id);
+        let (source, mut menus) = match &window.content {
+            Content::App(app) => (None, app.borrow().menus(shared)),
+            Content::Client(client) => {
+                let surface = server.surfaces.get(&client.surface.id());
+                let source = surface.and_then(|it| it.menus.as_ref());
+                let menus = source.map(|it| bus.menus(it)).unwrap_or_default();
+                let terminal = entry.as_ref().is_some_and(|it| it.is_terminal);
+                match menus.is_empty() {
+                    true => (source, menus::usual(terminal)),
+                    false => (source, menus),
+                }
+            }
+        };
+        // Some apps have one of their own. Ours goes with it.
+        let is_theirs = |it: &Menu| matches!(&*it.title, "Window" | "Windows");
+        let theirs = menus.iter().position(is_theirs);
+        let theirs = theirs.map(|at| menus.remove(at));
+        let name = match &entry {
+            Some(entry) => entry.name.clone(),
+            None if window.app_id.is_empty() => window.title(),
+            None => window.app_id.clone(),
+        };
+        let room = ui.available_width();
+        let bold = theme::bold_font();
+        let titles = menus.iter().map(|it| it.title.as_str());
+        let widths = titles
+            .chain(["Window"])
+            .map(|it| title_width(ui, it, theme::font()));
+        let widths: f32 = widths.sum();
+        // On a phone they are in the first menu.
+        let fits = title_width(ui, &name, bold.clone()) + widths <= room;
+
+        let mut chosen = Vec::new();
+        let window_menu = |ui: &mut Ui, chosen: &mut _, actions: &mut _| {
+            ui.spacing_mut().indent = theme::SYMBOL_INDENT;
+            frame::menu_items(ui, window, actions);
+            widgets::menu_gap(ui);
+            // Theirs has a list of windows too.
+            match &theirs {
+                Some(menu) => items(ui, menu, source, bus, chosen),
+                None => window_list(ui, &windows, Some(window.id), actions),
+            }
+        };
+        let app = title(ui, "app", &name, bold, room);
+        self.bar.menu(&app, |ui| {
+            if !fits {
+                for menu in &menus {
+                    widgets::submenu(ui, None, &menu.title, |ui| {
+                        items(ui, menu, source, bus, &mut chosen);
+                    });
+                }
+                widgets::submenu(ui, None, "Window", |ui| {
+                    window_menu(ui, &mut chosen, &mut shared.actions);
+                });
+                widgets::menu_gap(ui);
+            }
+            app_menu(ui, entry.as_deref(), &windows, shared);
+        });
+        if fits {
+            for (index, menu) in menus.iter().enumerate() {
+                let title = title(ui, index, &menu.title, theme::font(), room);
+                self.bar.menu(&title, |ui| {
+                    items(ui, menu, source, bus, &mut chosen);
+                });
+            }
+            let title = title(ui, "window", "Window", theme::font(), room);
+            self.bar.menu(&title, |ui| {
+                window_menu(ui, &mut chosen, &mut shared.actions);
+            });
+        }
+        for command in chosen {
+            match (command.remote, source) {
+                (Some(remote), Some(source)) => bus.choose(source, &remote),
+                _ => shared.actions.push(Action::Press(command.keys)),
+            }
+        }
+    }
+}
+
+fn items(ui: &mut Ui, menu: &Menu, source: Option<&Source>, bus: &Bus, chosen: &mut Vec<Command>) {
+    // In the first pass after it opened.
+    if let (Some(source), Some(remote), true) = (source, &menu.remote, ui.is_sizing_pass()) {
+        bus.open_menu(source, remote);
+    }
+    let is_checked = |it: &Item| matches!(it, Item::Command(it) if it.checked);
+    let symbol = menu.items.iter().any(is_checked).then_some("");
+    let room = ui.ctx().content_rect().height() - HEIGHT - 24.0;
+    let area = ScrollArea::vertical().max_height(room);
+    // Or egui's size for new areas would cut long menus off.
+    area.min_scrolled_height(room).show(ui, |ui| {
+        for item in &menu.items {
+            match item {
+                Item::Line => {
+                    widgets::menu_gap(ui);
+                }
+                Item::Menu(menu) => widgets::submenu(ui, symbol, &menu.title, |ui| {
+                    items(ui, menu, source, bus, chosen);
+                }),
+                Item::Command(it) => {
+                    let symbol = if it.checked { Some("check") } else { symbol };
+                    let add = |ui: &mut Ui| widgets::menu_line(ui, symbol, &it.title, &it.keys);
+                    if ui.add_enabled_ui(!it.disabled, add).inner {
+                        chosen.push(it.clone());
+                    }
+                }
+            }
+        }
+    });
+}
+
+const PADDING: f32 = 11.0;
+
+fn title_width(ui: &Ui, text: &str, font: FontId) -> f32 {
+    let text = widgets::line(ui, text.into(), font, theme::LIGHT, f32::INFINITY);
+    text.size().x + 2.0 * PADDING
+}
+
+fn title(ui: &mut Ui, id: impl AsIdSalt, text: &str, font: FontId, room: f32) -> Response {
+    let text = widgets::line(ui, text.into(), font, theme::LIGHT, room - 2.0 * PADDING);
+    let response = button(ui, id, text.size().x + 2.0 * PADDING);
+    let at = response.rect.center() - text.size() / 2.0;
+    ui.painter().galley(at, text, theme::LIGHT);
+    response
+}
+
+/// A part of the bar, still without anything on it.
+fn button(ui: &mut Ui, id: impl AsIdSalt, width: f32) -> Response {
+    let (_, rect) = ui.allocate_space(vec2(width, HEIGHT));
+    let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+    let left = rect.left().max(EDGE);
+    let rect = rect.shrink2(vec2(0.0, EDGE)).with_min_x(left);
+    widgets::ground(ui, &response, rect, theme::LIGHT, open);
+    response
+}

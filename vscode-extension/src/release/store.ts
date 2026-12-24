@@ -23,17 +23,10 @@ export interface TrackedRun {
   id: number;
   branch: string;
   dispatchedAt: string;
-  options: { debugApk?: boolean; aab?: boolean };
+  debugApk?: boolean;
   run?: WorkflowRun;
   artifacts?: Artifact[];
   notified?: boolean;
-}
-
-export interface BranchState {
-  name?: string;
-  ahead?: number;
-  hasUpstream: boolean;
-  dirty: boolean;
 }
 
 export interface ReleasesSnapshot {
@@ -44,7 +37,7 @@ export interface ReleasesSnapshot {
   hasPlayWorkflow?: boolean;
   mainVersion?: Version;
   tags: string[];
-  branch?: BranchState;
+  branch?: string;
   pr?: PrState;
   recentRuns: WorkflowRun[];
   tracked: TrackedRun[];
@@ -99,7 +92,7 @@ export class ReleasesStore implements vscode.Disposable {
       this.subs.push(
         repo.state.onDidChange(() => {
           const next = repo.state.HEAD?.name;
-          this.snap.branch = this.branchState();
+          this.snap.branch = next;
           if (next !== head) {
             head = next;
             this.refresh("pr");
@@ -116,18 +109,6 @@ export class ReleasesStore implements vscode.Disposable {
 
   get gitRepo(): GitRepository | undefined {
     return this.git;
-  }
-
-  branchState(): BranchState | undefined {
-    const head = this.git?.state.HEAD;
-    if (!this.git || !head) return undefined;
-    const st = this.git.state;
-    return {
-      name: head.name,
-      ahead: head.ahead,
-      hasUpstream: Boolean(head.upstream),
-      dirty: st.workingTreeChanges.length + st.indexChanges.length > 0,
-    };
   }
 
   /** Requests a refresh of some parts; merged and debounced (750 ms), at most every 3 s. */
@@ -171,7 +152,7 @@ export class ReleasesStore implements vscode.Disposable {
       return;
     }
     try {
-      this.snap.branch = this.branchState();
+      this.snap.branch = this.git?.state.HEAD?.name;
       const jobs: Promise<void>[] = [];
       if (parts.has("releases") || !this.snap.loadedAt) jobs.push(this.loadReleases(c));
       if (parts.has("runs") || !this.snap.loadedAt) jobs.push(this.loadRecentRuns(c));
@@ -210,7 +191,7 @@ export class ReleasesStore implements vscode.Disposable {
   }
 
   private async loadPr(c: GitHubClient): Promise<void> {
-    const branch = this.snap.branch?.name;
+    const branch = this.snap.branch;
     if (!branch || branch === c.repo.defaultBranch) {
       this.snap.pr = undefined;
       return;
@@ -276,12 +257,6 @@ export class ReleasesStore implements vscode.Disposable {
     await this.persistTracked();
     this.changed.fire(this.snap);
     this.refresh("tracked");
-  }
-
-  async untrack(id: number): Promise<void> {
-    this.snap.tracked = this.snap.tracked.filter((t) => t.id !== id);
-    await this.persistTracked();
-    this.changed.fire(this.snap);
   }
 
   private async persistTracked(): Promise<void> {

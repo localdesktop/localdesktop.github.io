@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 330" width="720" height="330" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The programs in X11 and in Wayland</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="330" rx="8" fill="#e4e6ee"/>
+<text x="180" y="34" font-size="17" fill="#0f1c14" text-anchor="middle" font-weight="600">X11</text>
+<text x="540" y="34" font-size="17" fill="#0f1c14" text-anchor="middle" font-weight="600">Wayland</text>
+<path d="M360 20V310" fill="none" stroke="#c3c7d4" stroke-width="1.5" stroke-dasharray="4 5"/>
+<rect x="40" y="60" width="120" height="44" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="100" y="87.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">App</text>
+<rect x="200" y="60" width="120" height="44" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="260" y="87.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">App</text>
+<rect x="60" y="150" width="240" height="44" rx="5" fill="#14201a"/>
+<text x="180" y="177.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">X server</text>
+<rect x="12" y="240" width="162" height="62" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="93" y="266.8" font-size="14" fill="#0f1c14" text-anchor="middle" font-weight="600">Window manager</text>
+<text x="93" y="285" font-size="12.5" fill="#4f5b62" text-anchor="middle">places windows</text>
+<rect x="184" y="240" width="162" height="62" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="265" y="266.8" font-size="14" fill="#0f1c14" text-anchor="middle" font-weight="600">Compositing manager</text>
+<text x="265" y="285" font-size="12.5" fill="#4f5b62" text-anchor="middle">mixes pictures</text>
+<path d="M100 104L100 148" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M114 150L114 106" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M260 104L260 148" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M274 150L274 106" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M95 194L95 238" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M109 240L109 196" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M255 194L255 238" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M269 240L269 196" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="400" y="60" width="120" height="44" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="460" y="87.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">App</text>
+<rect x="560" y="60" width="120" height="44" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="620" y="87.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">App</text>
+<rect x="420" y="150" width="240" height="152" rx="5" fill="#14201a"/>
+<text x="540" y="202" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Compositor</text>
+<text x="540" y="221.5" font-size="13.5" fill="#fff" text-anchor="middle">owns screen and keyboard</text>
+<text x="540" y="241" font-size="13.5" fill="#fff" text-anchor="middle">places windows</text>
+<text x="540" y="260.5" font-size="13.5" fill="#fff" text-anchor="middle">mixes pictures</text>
+<path d="M460 104L460 148" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M474 150L474 106" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M620 104L620 148" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<path d="M634 150L634 106" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+</svg>

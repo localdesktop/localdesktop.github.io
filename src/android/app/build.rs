@@ -1,36 +1,24 @@
-use winit::event_loop::EventLoopProxy;
-use winit::platform::android::activity::AndroidApp;
+use android_activity::AndroidApp;
 
-use crate::android::{
-    accessibility::AppUserEvent,
-    backend::{wayland::WaylandBackend, webview::WebviewBackend},
-    proot::setup::setup,
-};
+use crate::android::{desktop::Desktop, proot::setup::setup};
 
 pub struct PolarBearApp {
-    pub frontend: PolarBearFrontend,
+    pub android_app: AndroidApp,
     pub backend: PolarBearBackend,
 }
 
-pub struct PolarBearFrontend {
-    pub android_app: AndroidApp,
-    pub proxy: EventLoopProxy<AppUserEvent>,
-}
-
 pub enum PolarBearBackend {
-    /// Use a webview to report setup progress to the user
-    /// The setup progress should only be done once, when the user first installed the app
-    WebView(WebviewBackend),
+    /// A page of ours: the setup screen, or why there is none.
+    WebView(String),
 
-    /// Use a wayland compositor to render Linux GUI applications back to the Android Native Activity
-    Wayland(WaylandBackend),
+    Desktop(Desktop),
 }
 
 impl PolarBearApp {
-    pub fn build(android_app: AndroidApp, proxy: EventLoopProxy<AppUserEvent>) -> Self {
+    pub fn build(android_app: AndroidApp) -> Self {
         Self {
-            backend: setup(android_app.clone(), proxy.clone()),
-            frontend: PolarBearFrontend { android_app, proxy },
+            backend: setup(android_app.clone()),
+            android_app,
         }
     }
 }

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 362" width="720" height="362" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>What is in an APK and in an AAB, and which file of apk/src writes it</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker></defs>
+<rect width="720" height="362" rx="8" fill="#e4e6ee"/>
+<text x="125" y="42" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">APK, for the phone</text>
+<text x="360" y="42" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Written by apk/src/</text>
+<text x="595" y="42" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">AAB, for Google Play</text>
+<rect x="20" y="64" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="125" y="85.9" font-size="14" fill="#0f1c14" text-anchor="middle">AndroidManifest.xml</text>
+<rect x="265" y="64" width="190" height="34" rx="5" fill="#14201a"/>
+<text x="360" y="85.9" font-size="14" fill="#fff" text-anchor="middle">res/xml.rs</text>
+<rect x="490" y="64" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="595" y="85.9" font-size="14" fill="#0f1c14" text-anchor="middle">manifest/AndroidManifest.xml</text>
+<path d="M263 81H234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M457 81H486" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="20" y="108" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="125" y="129.9" font-size="14" fill="#0f1c14" text-anchor="middle">resources.arsc, res/</text>
+<rect x="265" y="108" width="190" height="34" rx="5" fill="#14201a"/>
+<text x="360" y="129.9" font-size="14" fill="#fff" text-anchor="middle">res/arsc.rs, res/table.rs</text>
+<rect x="490" y="108" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="595" y="129.9" font-size="14" fill="#0f1c14" text-anchor="middle">resources.pb, res/</text>
+<path d="M263 125H234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M457 125H486" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="20" y="152" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="125" y="173.9" font-size="14" fill="#0f1c14" text-anchor="middle">classes.dex</text>
+<rect x="265" y="152" width="190" height="34" rx="5" fill="#14201a"/>
+<text x="360" y="173.9" font-size="14" fill="#fff" text-anchor="middle">dex.rs</text>
+<rect x="490" y="152" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="595" y="173.9" font-size="14" fill="#0f1c14" text-anchor="middle">dex/classes.dex</text>
+<path d="M263 169H234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M457 169H486" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="20" y="196" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="125" y="217.9" font-size="14" fill="#0f1c14" text-anchor="middle">lib/arm64-v8a/*.so</text>
+<rect x="265" y="196" width="190" height="34" rx="5" fill="#14201a"/>
+<text x="360" y="217.9" font-size="14" fill="#fff" text-anchor="middle">native.rs</text>
+<rect x="490" y="196" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="595" y="217.9" font-size="14" fill="#0f1c14" text-anchor="middle">lib/arm64-v8a/*.so</text>
+<path d="M263 213H234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M457 213H486" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="20" y="240" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="125" y="261.9" font-size="14" fill="#0f1c14" text-anchor="middle">assets/</text>
+<rect x="265" y="240" width="190" height="34" rx="5" fill="#14201a"/>
+<text x="360" y="261.9" font-size="14" fill="#fff" text-anchor="middle">config.rs</text>
+<rect x="490" y="240" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="595" y="261.9" font-size="14" fill="#0f1c14" text-anchor="middle">assets/</text>
+<path d="M263 257H234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M457 257H486" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="20" y="284" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="125" y="305.9" font-size="14" fill="#0f1c14" text-anchor="middle">v2 signature block</text>
+<rect x="265" y="284" width="190" height="34" rx="5" fill="#14201a"/>
+<text x="360" y="305.9" font-size="14" fill="#fff" text-anchor="middle">pack/v2.rs, pack/jar.rs</text>
+<rect x="490" y="284" width="210" height="34" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="595" y="305.9" font-size="14" fill="#0f1c14" text-anchor="middle">META-INF/, at the top</text>
+<path d="M263 301H234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M457 301H486" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="360" y="344" font-size="14" fill="#4f5b62" text-anchor="middle">In an AAB, all of it except META-INF/ is in the folder base/</text>
+</svg>

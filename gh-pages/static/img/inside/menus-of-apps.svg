@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 322" width="720" height="322" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>How the menus of a Linux app reach the bar</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="322" rx="8" fill="#e4e6ee"/>
+<rect x="20" y="24" width="120" height="274" rx="5" fill="#55e06c"/>
+<text x="80" y="138" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Linux app</text>
+<text x="80" y="157.5" font-size="13.5" fill="#0f1c14" text-anchor="middle">with menus</text>
+<rect x="300" y="24" width="130" height="58" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="365" y="48" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Wayland</text>
+<text x="365" y="67.5" font-size="13.5" fill="#4f5b62" text-anchor="middle">server/menus.rs</text>
+<rect x="300" y="112" width="130" height="186" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="365" y="168" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">D-Bus</text>
+<text x="365" y="187.5" font-size="13.5" fill="#4f5b62" text-anchor="middle">dbus/menus.rs</text>
+<text x="365" y="205.5" font-size="13.5" fill="#4f5b62" text-anchor="middle"></text>
+<text x="365" y="223.5" font-size="13.5" fill="#4f5b62" text-anchor="middle">keeps what</text>
+<text x="365" y="241.5" font-size="13.5" fill="#4f5b62" text-anchor="middle">it was told</text>
+<rect x="580" y="24" width="120" height="274" rx="5" fill="#14201a"/>
+<text x="640" y="148" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Bar</text>
+<text x="640" y="167.5" font-size="13.5" fill="#fff" text-anchor="middle">shell/bar.rs</text>
+<path d="M143 57L296 57" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="214" y="48" font-size="14" fill="#0f1c14" text-anchor="middle">where they are</text>
+<path d="M433 57L576 57" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="499" y="48" font-size="14" fill="#0f1c14" text-anchor="middle">where to ask</text>
+<path d="M577 146L434 146" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="510" y="137" font-size="14" fill="#0f1c14" text-anchor="middle">which menus?</text>
+<path d="M297 146L144 146" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="225" y="137" font-size="14" fill="#0f1c14" text-anchor="middle">tell me all</text>
+<path d="M143 190L296 190" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="214" y="181" font-size="14" fill="#0f1c14" text-anchor="middle">titles, keys, states</text>
+<path d="M433 190L576 190" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="499" y="181" font-size="14" fill="#0f1c14" text-anchor="middle">what I know so far</text>
+<path d="M143 234L296 234" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="214" y="225" font-size="14" fill="#0f1c14" text-anchor="middle">something changed</text>
+<path d="M577 278L434 278" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="510" y="269" font-size="14" fill="#0a5f2a" text-anchor="middle">choose this one</text>
+<path d="M297 278L144 278" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="225" y="269" font-size="14" fill="#0a5f2a" text-anchor="middle">it was clicked</text>
+</svg>

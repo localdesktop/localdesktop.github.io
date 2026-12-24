@@ -3,7 +3,7 @@ title: Reading the logs
 description: Capture Local Desktop's logs with adb or Logcat Reader, read its log tags, and share them in a bug report.
 ---
 
-When Local Desktop fails to start or crashes, the reason is almost always in the logs. Android keeps them in a buffer called **logcat**, and every app (Local Desktop, PRoot, and every Linux program it starts) writes to it. Please help us gather the logs using one of the methods below, and attach them to your bug report.
+When Local Desktop fails to start or crashes, the reason is almost always in the logs. Android keeps them in a buffer called **logcat**. Local Desktop writes to it, and passes on what PRoot and the Linux programs print. Please help us gather the logs using one of the methods below, and attach them to your bug report.
 
 ## Via ADB
 
@@ -39,7 +39,7 @@ Common issues:
 
 ### Logcat
 
-Local Desktop logs from several processes (the app itself, proot, PipeWire), so the most reliable filter is the app's user ID. Run the following commands to capture its logcat output:
+Local Desktop gets a new process ID at every start, so the most reliable filter is the app's user ID. Run the following commands to capture its logcat output:
 
 ```sh
 APP_UID=$(adb shell pm list packages -U io.github.localdesktop | sed 's/.*uid://' | tr -d '\r')
@@ -105,20 +105,22 @@ Local Desktop's lines use these tags:
 
 | Tag | What |
 |---|---|
-| `RustStdoutStderr` | Everything printed to stdout and stderr: Rust panics, and the output of Linux programs (pacman, the desktop session) |
-| `localdesktop::…` | Local Desktop's own logs, from the Rust `log` crate. The module path is cut to 23 characters, for example `localdesktop::android::` |
-| `LocalDesktopA11y` | The [physical keyboard service](/docs/user/using-a-physical-keyboard) |
+| `RustStdoutStderr` | Rust panics, PRoot's messages, and the errors that Linux programs print. All of it has the level Info |
+| `localdesktop::…` | Local Desktop's own logs, from the Rust `log` crate. Tags are cut to 23 characters, so most lines have `localdesktop::android..`. The output of the setup (lines with `Setup:`) and of PulseAudio is here too, and in debug builds the normal output of all Linux apps |
+| `Speaker`, `WirelessDisplay`, `WirelessDisplayService`, `WirelessAudioEncoder`, `ClipboardProvider` | The Java classes with these names |
 
-Lines that start with `[PipeWireAAudio]` come from the sound server. Debug builds log everything (Trace level), release builds log Info and above.
+Debug builds log everything (Trace level), release builds log Info and above.
 
-When you look for the cause of a crash, start from the end and look for `panicked at`, `FATAL`, `E/` lines, or the last lines from `RustStdoutStderr` before the app stopped. A black screen with no error usually means the **Launch** command exited: the desktop's own error is often a few lines above.
+When you look for the cause of a crash, start from the end and look for `panicked at`, `FATAL`, `E/` lines, or the last lines from `RustStdoutStderr` before the app stopped. If only one Linux app fails to open, its own error is in the `RustStdoutStderr` lines from that moment.
 
 If you work on the code, the repository's command-line tool does all of this in one command, including symbolicated native crashes. See [Using the maintainer tools](/docs/developer/using-the-maintainer-tools):
 
 ```sh
-node vscode-extension/bin/localdesktop.cjs logcat --since launch --level W
+node vscode-extension/bin/localdesktop.cjs logcat --since launch
 node vscode-extension/bin/localdesktop.cjs crash_report
 ```
+
+`logcat --level W` shows only warnings and errors. That hides panics and what Linux programs print, because those have the level Info.
 
 ## How to share
 

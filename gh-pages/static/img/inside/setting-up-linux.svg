@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 256" width="720" height="256" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The first start: questions on the page, work on a worker thread</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="256" rx="8" fill="#e4e6ee"/>
+<text x="20" y="28" font-size="14" fill="#4f5b62">On the page</text>
+<rect x="20" y="40" width="152" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="96" y="60.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Desktop</text>
+<text x="96" y="80" font-size="13.5" fill="#4f5b62" text-anchor="middle">ours or another</text>
+<rect x="196" y="40" width="152" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="272" y="60.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Account</text>
+<text x="272" y="80" font-size="13.5" fill="#4f5b62" text-anchor="middle">name and password</text>
+<rect x="372" y="40" width="152" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="448" y="60.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Apps</text>
+<text x="448" y="80" font-size="13.5" fill="#4f5b62" text-anchor="middle">any, or none</text>
+<rect x="548" y="40" width="152" height="50" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="624" y="60.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">User manual</text>
+<text x="624" y="80" font-size="13.5" fill="#4f5b62" text-anchor="middle">until the end</text>
+<rect x="20" y="160" width="152" height="50" rx="5" fill="#14201a"/>
+<text x="96" y="180.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Download</text>
+<text x="96" y="200" font-size="13.5" fill="#fff" text-anchor="middle">Arch Linux</text>
+<rect x="196" y="160" width="152" height="50" rx="5" fill="#14201a"/>
+<text x="272" y="180.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Unpack</text>
+<text x="272" y="200" font-size="13.5" fill="#fff" text-anchor="middle">Arch Linux</text>
+<rect x="372" y="160" width="152" height="50" rx="5" fill="#14201a"/>
+<text x="448" y="180.5" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Install</text>
+<text x="448" y="200" font-size="13.5" fill="#fff" text-anchor="middle">desktop and account</text>
+<rect x="548" y="160" width="152" height="50" rx="5" fill="#55e06c"/>
+<text x="624" y="180.5" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Start</text>
+<text x="624" y="200" font-size="13.5" fill="#0f1c14" text-anchor="middle">settings and desktop</text>
+<path d="M174 65H192" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M350 65H368" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M526 65H544" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M174 185H192" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M350 185H368" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M526 185H544" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<path d="M448 92V156" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<text x="460" y="128" font-size="14" fill="#0a5f2a">taken between two runs of pacman</text>
+<text x="20" y="236" font-size="14" fill="#4f5b62">On a worker thread, at the same time</text>
+</svg>

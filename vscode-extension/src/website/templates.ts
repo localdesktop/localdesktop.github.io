@@ -36,7 +36,7 @@ export function todayIso(d = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** Docs PDFs sort file names as strings (build_docs.rs glob_sorted), so "10-x" lands before "2-y". */
+/** Docs PDFs sort file names as strings (build_docs.rs files), so "10-x" lands before "2-y". */
 export const PDF_ORDER_LIMIT = 10;
 
 /**

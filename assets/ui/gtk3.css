@@ -1,0 +1,31 @@
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-containedVARIANT.css");
+
+@define-color theme_selected_bg_color ACCENT;
+@define-color theme_selected_fg_color TEXT;
+@define-color accent_bg_color ACCENT;
+@define-color accent_fg_color TEXT;
+
+/* As specific as what Adwaita has for windows without the focus. */
+selection,
+*:selected,
+row.activatable:selected:not(:disabled),
+menuitem:hover:not(:disabled),
+button.suggested-action:not(:disabled):not(.flat),
+switch:checked:not(:disabled),
+check:checked:not(:disabled),
+radio:checked:not(:disabled),
+check:indeterminate:not(:disabled),
+radio:indeterminate:not(:disabled),
+scale highlight:not(:disabled),
+progressbar progress:not(:disabled) {
+  background-color: ACCENT;
+  background-image: none;
+  box-shadow: none;
+  border-color: EDGE;
+  color: TEXT;
+}
+
+entry:focus {
+  border-color: ACCENT;
+  box-shadow: inset 0 0 0 1px ACCENT;
+}

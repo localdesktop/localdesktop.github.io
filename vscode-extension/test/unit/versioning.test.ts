@@ -1,7 +1,4 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parse as parseYaml } from "yaml";
 import {
   bump,
   cargoVersion,
@@ -10,18 +7,8 @@ import {
   nextLabels,
   parseVersion,
   predictVersion,
-  RELEASE_LABELS,
   releaseLabelsOf,
 } from "../../src/release/versioning";
-
-const REPO = path.resolve(__dirname, "../../..");
-
-function workflowStepScripts(file: string): string[] {
-  const doc = parseYaml(fs.readFileSync(path.join(REPO, ".github", "workflows", file), "utf8")) as {
-    jobs: Record<string, { steps?: { run?: string; with?: { script?: string } }[] }>;
-  };
-  return Object.values(doc.jobs).flatMap((job) => (job.steps ?? []).map((s) => s.run ?? s.with?.script ?? ""));
-}
 
 describe("versioning", () => {
   it("parses versions like the workflow", () => {
@@ -54,27 +41,11 @@ describe("versioning", () => {
   });
 
   it("reads the Cargo.toml version (first match)", () => {
-    expect(formatVersion(cargoVersion(fs.readFileSync(path.join(REPO, "Cargo.toml"), "utf8"))!)).toMatch(/^\d+\.\d+\.\d+$/);
     expect(cargoVersion('[package]\nname = "x"\nversion = "1.2.3"\n[dependencies]\nfoo = { version = "9.9.9" }\n')).toEqual({ major: 1, minor: 2, patch: 3 });
   });
 
   it("finds release labels and replaces them while keeping others", () => {
     expect(releaseLabelsOf(["bug", "release:feature"])).toEqual(["release:feature"]);
     expect(nextLabels(["good first issue", "release:bugfix", "release:docs"], "release:feature")).toEqual(["good first issue", "release:feature"]);
-  });
-
-  it("matches the label map in auto-bump-version.yml", () => {
-    const script = workflowStepScripts("auto-bump-version.yml").find((s) => s.includes("release_labels = {"));
-    expect(script).toBeDefined();
-    const dict = /release_labels = \{([\s\S]*?)\}/.exec(script!)![1]!;
-    const fromYaml = Object.fromEntries([...dict.matchAll(/'([^']+)':\s*'([^']*)'/g)].map((m) => [m[1], m[2]]));
-    expect(fromYaml).toEqual(RELEASE_LABELS);
-  });
-
-  it("matches the app label set in build.yml", () => {
-    const script = workflowStepScripts("build.yml").find((s) => s.includes("appReleaseLabels"))!;
-    const app = /appReleaseLabels = new Set\(\[([\s\S]*?)\]\)/.exec(script)![1]!;
-    const labels = [...app.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    expect(labels.sort()).toEqual(Object.keys(RELEASE_LABELS).filter((l) => RELEASE_LABELS[l] !== "").sort());
   });
 });

@@ -210,7 +210,7 @@ export default function Stack({ children }: { children: ReactNode }) {
                 </div>
               </>
             )}
-            <div className={`${s.slab} ${s.xfce}`}>
+            <div className={`${s.slab} ${s.wall}`}>
               <svg viewBox="238 205 563 383" preserveAspectRatio="xMaxYMax meet" fillRule="evenodd" aria-hidden="true">
                 <path d={BEAR} />
               </svg>

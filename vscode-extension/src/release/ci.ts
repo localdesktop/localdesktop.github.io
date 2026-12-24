@@ -1,77 +1,42 @@
-import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import { LdError } from "../core/errors";
-import { sleep } from "../core/exec";
 import type { Services } from "../extension/services";
 import type { GitHubClient } from "../github/client";
-import { githubRemote } from "../extension/git";
+import { githubRemote, type GitRepository } from "../extension/git";
 import type { ReleasesStore, TrackedRun } from "./store";
-import { isRunActive, type WorkflowRun } from "./types";
+import { isRunActive } from "./types";
 
-export interface BuildOptions {
-  debugApk?: boolean;
-  aab?: boolean;
-}
-
-interface DispatchResult {
-  runId?: number;
-  usedInputs: boolean;
-}
-
-function isUnexpectedInputs(e: unknown): boolean {
-  const err = e as { status?: number; message?: string; response?: { data?: { message?: string } } };
-  const msg = `${err.message ?? ""} ${err.response?.data?.message ?? ""}`;
-  return err.status === 422 && /unexpected inputs/i.test(msg);
-}
-
-/**
- * workflow_dispatch with `return_run_details: true` (GitHub returns 200 + workflow_run_id; older API
- * behaviour is 204). Branches that predate the workflow inputs reject them with 422 "Unexpected
- * inputs", so retry without inputs.
- */
+/** Starts a workflow and returns the id of its run. */
 export async function dispatchWorkflow(
   c: GitHubClient,
   workflow: string,
   ref: string,
-  inputs: Record<string, string | boolean>,
-): Promise<DispatchResult> {
-  const send = async (withInputs: boolean) => {
-    const res = await c.rest.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", {
-      ...c.params,
-      workflow_id: workflow,
-      ref,
-      ...(withInputs && Object.keys(inputs).length ? { inputs } : {}),
-      return_run_details: true,
-    } as never);
-    const data = (res as { data?: { workflow_run_id?: number } }).data;
-    return data?.workflow_run_id;
-  };
-  try {
-    return { runId: await send(true), usedInputs: true };
-  } catch (e) {
-    if (!isUnexpectedInputs(e)) throw e;
-    return { runId: await send(false), usedInputs: false };
-  }
+  inputs?: Record<string, string | boolean>,
+): Promise<number | undefined> {
+  const { data } = await c.rest.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", {
+    ...c.params,
+    workflow_id: workflow,
+    ref,
+    inputs,
+    return_run_details: true,
+  } as never);
+  return (data as { workflow_run_id?: number } | undefined)?.workflow_run_id;
 }
 
-/** Fallback when the dispatch API didn't return a run id: newest dispatch run on the branch by us. */
-export async function findDispatchedRun(c: GitHubClient, workflow: string, branch: string, since: number, signal?: AbortSignal): Promise<WorkflowRun | undefined> {
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const { data } = await c.rest.actions.listWorkflowRuns({ ...c.params, workflow_id: workflow, branch, event: "workflow_dispatch", per_page: 10 });
-    const run = (data.workflow_runs as WorkflowRun[]).find(
-      (r) => Date.parse(r.created_at) >= since - 10_000 && (!r.actor || r.actor.login === c.repo.viewerLogin),
-    );
-    if (run) return run;
-    await sleep(2000, signal);
-  }
-  return undefined;
+/** Pushes the checked out branch: to its upstream, or the first time to the repository on GitHub. */
+export async function pushBranch(c: GitHubClient, repo: GitRepository): Promise<void> {
+  const { name, upstream } = repo.state.HEAD!;
+  const remote = upstream?.remote ?? githubRemote(repo, c.repo.owner)?.name ?? "origin";
+  await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pushing ${name}…` }, () =>
+    repo.push(remote, name, !upstream),
+  );
 }
 
 /**
  * One-click CI build of the current branch: makes sure the branch is on GitHub, dispatches
  * build.yml, and tracks the run (status bar + notification with Download/Install when done).
  */
-export async function buildApkOnCi(s: Services, store: ReleasesStore, opts: BuildOptions = {}): Promise<void> {
+export async function buildApkOnCi(s: Services, store: ReleasesStore, debugApk: boolean): Promise<void> {
   const c = await s.github.client();
   const repo = store.gitRepo;
   const head = repo?.state.HEAD;
@@ -92,41 +57,23 @@ export async function buildApkOnCi(s: Services, store: ReleasesStore, opts: Buil
     const choice = await vscode.window.showWarningMessage(`${why}. Push before building?`, "Push and Build", "Build Pushed Version");
     if (!choice) return;
     if (choice === "Push and Build") {
-      const remote = head.upstream?.remote ?? githubRemote(repo, c.repo.owner)?.name ?? "origin";
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Pushing ${branch}…` }, () =>
-        repo.push(remote, branch, !head.upstream),
-      );
+      await pushBranch(c, repo);
     } else if (!head.upstream) {
       return;
     }
   }
 
-  const dispatchId = randomUUID().slice(0, 8);
-  const started = Date.now();
-  const result = await vscode.window.withProgress(
+  const dispatchedAt = new Date().toISOString();
+  const id = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: `Starting a CI build of ${branch}…` },
-    async () => {
-      const r = await dispatchWorkflow(c, "build.yml", branch, {
-        include_debug_apk: Boolean(opts.debugApk),
-        include_aab: Boolean(opts.aab),
-        dispatch_id: dispatchId,
-      });
-      if (!r.runId) r.runId = (await findDispatchedRun(c, "build.yml", branch, started))?.id;
-      return r;
-    },
+    () => dispatchWorkflow(c, "build.yml", branch, { include_debug_apk: debugApk }),
   );
-  if (!result.usedInputs) {
-    void vscode.window.showWarningMessage(
-      `${branch} predates the downloadable-build workflow, so this run won't upload an APK. Rebase on main to get artifacts.`,
-    );
-  }
-  if (!result.runId) {
-    void vscode.window.showWarningMessage("The build was started, but its run couldn't be found yet. It will show up under Recent runs.");
+  if (!id) {
     store.refresh("runs");
-    return;
+    throw new LdError("COMMAND_FAILED", "The build was started, but GitHub didn't say which run it is.", "Look for it under Recent runs.");
   }
-  await store.track({ id: result.runId, branch, dispatchedAt: new Date(started).toISOString(), options: { debugApk: opts.debugApk, aab: opts.aab } });
-  s.output.info(`Dispatched build.yml on ${branch}: run ${result.runId} (dispatch id ${dispatchId})`);
+  await store.track({ id, branch, dispatchedAt, debugApk });
+  s.output.info(`Dispatched build.yml on ${branch}: run ${id}`);
 }
 
 /** Status bar spinner while dispatched builds run; notifications when they finish. */

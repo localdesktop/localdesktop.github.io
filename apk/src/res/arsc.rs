@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use super::config::Config;
-use super::table::{Pending, Table, Value};
-use super::value::{Item, Span};
+use super::table::Table;
+use super::value::Item;
 
 fn u16le(out: &mut Vec<u8>, v: u16) {
     out.extend_from_slice(&v.to_le_bytes());
@@ -45,8 +45,8 @@ fn modified_utf8(s: &str) -> Vec<u8> {
     out
 }
 
-/// `ResStringPool`; `styles[i]` holds the spans of `strings[i]` as `(name index, first, last)`.
-pub fn string_pool(strings: &[String], styles: &[Vec<(u32, u32, u32)>], utf8: bool) -> Vec<u8> {
+/// `ResStringPool`, without styled strings.
+pub fn string_pool(strings: &[String], utf8: bool) -> Vec<u8> {
     let (mut offsets, mut data) = (vec![], vec![]);
     for s in strings {
         u32le(&mut offsets, data.len() as u32);
@@ -67,134 +67,41 @@ pub fn string_pool(strings: &[String], styles: &[Vec<(u32, u32, u32)>], utf8: bo
         }
     }
     data.resize(data.len().next_multiple_of(4), 0);
-    let mut style_data = vec![];
-    for spans in styles {
-        u32le(&mut offsets, style_data.len() as u32);
-        for &(name, first, last) in spans {
-            [name, first, last].iter().for_each(|v| u32le(&mut style_data, *v));
-        }
-        u32le(&mut style_data, u32::MAX);
-    }
-    if !styles.is_empty() {
-        style_data.extend_from_slice(&[0xff; 8]);
-    }
     let strings_start = 28 + offsets.len();
     let mut header = vec![];
     u32le(&mut header, strings.len() as u32);
-    u32le(&mut header, styles.len() as u32);
+    u32le(&mut header, 0);
     u32le(&mut header, if utf8 { 0x100 } else { 0 });
     u32le(&mut header, if strings.is_empty() { 0 } else { strings_start as u32 });
-    u32le(&mut header, if styles.is_empty() { 0 } else { (strings_start + data.len()) as u32 });
-    chunk(0x0001, &header, &[offsets, data, style_data].concat())
+    u32le(&mut header, 0);
+    chunk(0x0001, &header, &[offsets, data].concat())
 }
 
-/// Collects strings into a pool: styled strings first, as the format requires.
+/// Collects the distinct strings of a pool.
 #[derive(Default)]
-pub struct Pool {
-    styled: Vec<(String, Vec<Span>)>,
-    plain: Vec<String>,
-    index: HashMap<String, usize>,
+struct Pool {
+    strings: Vec<String>,
+    index: HashMap<String, u32>,
 }
 
 impl Pool {
-    pub fn add(&mut self, s: &str) {
+    fn add(&mut self, s: &str) {
         if !self.index.contains_key(s) {
-            self.index.insert(s.into(), self.plain.len());
-            self.plain.push(s.into());
+            self.index.insert(s.into(), self.strings.len() as u32);
+            self.strings.push(s.into());
         }
-    }
-
-    pub fn add_item(&mut self, i: &Item) {
-        match i {
-            Item::Str(s) | Item::File(s, _) => self.add(s),
-            Item::Styled(s, spans) => {
-                if !self.styled.iter().any(|(t, sp)| t == s && sp == spans) {
-                    self.styled.push((s.clone(), spans.clone()));
-                }
-                spans.iter().for_each(|sp| self.add(&sp.tag));
-            }
-            _ => {}
-        }
-    }
-
-    pub fn get(&self, s: &str) -> u32 {
-        (self.styled.len() + self.index[s]) as u32
-    }
-
-    pub fn get_item(&self, i: &Item) -> u32 {
-        match i {
-            Item::Styled(s, spans) => self.styled.iter().position(|(t, sp)| t == s && sp == spans).unwrap() as u32,
-            Item::Str(s) | Item::File(s, _) => self.get(s),
-            _ => 0,
-        }
-    }
-
-    pub fn write(&self, utf8: bool) -> Vec<u8> {
-        let strings: Vec<String> = self.styled.iter().map(|s| s.0.clone()).chain(self.plain.iter().cloned()).collect();
-        let styles: Vec<Vec<(u32, u32, u32)>> = self
-            .styled
-            .iter()
-            .map(|(_, spans)| spans.iter().map(|sp| (self.get(&sp.tag), sp.first, sp.last)).collect())
-            .collect();
-        string_pool(&strings, &styles, utf8)
     }
 }
 
-fn items(v: &Value) -> Vec<&Item> {
-    match v {
-        Value::Item(i) => vec![i],
-        Value::Array(items) => items.iter().collect(),
-        Value::Plural(items) => items.iter().map(|i| &i.2).collect(),
-        Value::Style { entries, .. } => entries
-            .iter()
-            .filter_map(|e| match &e.1 {
-                Pending::Item(i) => Some(i),
-                Pending::Raw(_) => None,
-            })
-            .collect(),
-    }
-}
-
-fn res_value(out: &mut Vec<u8>, i: &Item, pool: &Pool) {
-    let (t, d) = i.res_value(&mut |i| pool.get_item(i));
+fn entry(out: &mut Vec<u8>, key: u32, value: &Item, pool: &Pool) {
+    u16le(out, 8);
+    u16le(out, 0);
+    u32le(out, key);
+    let (ty, data) = value.res_value(|s| pool.index[s]);
     u16le(out, 8);
     out.push(0);
-    out.push(t);
-    u32le(out, d);
-}
-
-fn entry(out: &mut Vec<u8>, key: u32, v: &Value, pool: &Pool) {
-    let map = |out: &mut Vec<u8>, parent: u32, maps: Vec<(u32, &Item)>| {
-        u16le(out, 16);
-        u16le(out, 1);
-        u32le(out, key);
-        u32le(out, parent);
-        u32le(out, maps.len() as u32);
-        for (name, i) in maps {
-            u32le(out, name);
-            res_value(out, i, pool);
-        }
-    };
-    match v {
-        Value::Item(i) => {
-            u16le(out, 8);
-            u16le(out, if matches!(i, Item::Id) { 4 } else { 0 });
-            u32le(out, key);
-            res_value(out, i, pool);
-        }
-        Value::Array(items) => map(out, 0, items.iter().enumerate().map(|(n, i)| (0x0100_0001 + n as u32, i)).collect()),
-        Value::Plural(items) => map(out, 0, items.iter().map(|(k, _, i)| (*k, i)).collect()),
-        Value::Style { parent, entries } => {
-            let maps = entries
-                .iter()
-                .filter_map(|(k, v)| match v {
-                    Pending::Item(i) => Some((k.id, i)),
-                    Pending::Raw(_) => None,
-                })
-                .collect();
-            map(out, parent.as_ref().map_or(0, |p| p.id), maps)
-        }
-    }
+    out.push(ty);
+    u32le(out, data);
 }
 
 /// `resources.arsc` with one package, id 0x7f.
@@ -205,13 +112,15 @@ pub fn write(t: &Table) -> Vec<u8> {
         for (name, defs) in entries {
             keys.add(name);
             for d in defs {
-                items(&d.value).into_iter().for_each(|i| values.add_item(i));
+                if let Item::Str(s) | Item::File(s, _) = &d.value {
+                    values.add(s);
+                }
             }
         }
     }
     let types: Vec<String> = t.types.keys().cloned().collect();
-    let type_pool = string_pool(&types, &[], false);
-    let key_pool = keys.write(true);
+    let type_pool = string_pool(&types, false);
+    let key_pool = string_pool(&keys.strings, true);
 
     let mut body = [type_pool.as_slice(), &key_pool].concat();
     for (ti, entries) in t.types.values().enumerate() {
@@ -238,7 +147,7 @@ pub fn write(t: &Table) -> Vec<u8> {
                 match defs.iter().find(|d| d.config == *config) {
                     Some(d) => {
                         u32le(&mut offsets, data.len() as u32);
-                        entry(&mut data, keys.get(name), &d.value, &values);
+                        entry(&mut data, keys.index[name], &d.value, &values);
                     }
                     None => u32le(&mut offsets, u32::MAX),
                 }
@@ -263,7 +172,7 @@ pub fn write(t: &Table) -> Vec<u8> {
     u32le(&mut header, 0);
     let package = chunk(0x0200, &header, &body);
 
-    let mut out = values.write(true);
+    let mut out = string_pool(&values.strings, true);
     out.extend(package);
     chunk(0x0002, &1u32.to_le_bytes(), &out)
 }

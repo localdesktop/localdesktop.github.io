@@ -2,7 +2,6 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { WebsiteChange } from "./changes";
 import type { BlogPost, DocFolder, DocPage, WebsiteModel } from "./model";
-import { isInPdf } from "./pdfCoverage";
 
 export type WebsiteNode =
   | { kind: "blogRoot" }
@@ -25,12 +24,7 @@ export interface DeployRun {
 export interface WebsiteTreeState {
   model?: WebsiteModel;
   changes: WebsiteChange[];
-  pdfFolders?: Set<string>;
   deploy?: DeployRun;
-}
-
-function docsRel(folder: DocFolder): string {
-  return folder.rel;
 }
 
 export class WebsiteTree implements vscode.TreeDataProvider<WebsiteNode>, vscode.Disposable {
@@ -107,11 +101,9 @@ export class WebsiteTree implements vscode.TreeDataProvider<WebsiteNode>, vscode
       }
       case "folder": {
         const f = node.folder;
-        const inPdf = isInPdf(st.pdfFolders, docsRel(f));
         const item = new vscode.TreeItem(f.label, Collapsed);
-        item.description = inPdf ? undefined : "⚠ not in PDF manuals";
-        item.tooltip = inPdf ? f.rel : `${f.rel}\n\nThe offline PDF manuals only include folders listed in src/bin/build_docs.rs.`;
-        item.iconPath = new vscode.ThemeIcon(inPdf ? "folder" : "warning");
+        item.tooltip = f.rel;
+        item.iconPath = new vscode.ThemeIcon("folder");
         item.contextValue = "doc.folder";
         item.id = `website:folder:${f.rel}`;
         return item;

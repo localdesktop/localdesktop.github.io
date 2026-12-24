@@ -3,12 +3,8 @@
     "archlinux",
     "eframe",
     "egui",
-    "Fourcc",
-    "gles",
     "PROOT",
-    "smithay",
-    "Wgpu",
-    "winit"
+    "Wgpu"
   ],
   "rust-analyzer.cargo.target": "aarch64-linux-android",
   "rust-analyzer.runnables.extraTestBinaryArgs": [

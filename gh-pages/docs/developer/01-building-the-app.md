@@ -50,9 +50,9 @@ The APKs are in `target/apk/debug/localdesktop.apk` and `target/apk/release/loca
 | `cargo apk run` | Builds, installs with `adb install -r` and starts the app |
 | `cargo apk dex` | Recompiles the Java code, see [below](#changing-the-java-code) |
 
-Building also takes `--features`, `--debuggable` or `--no-debuggable` (by default only non-release builds are debuggable, which `run-as` and LLDB need) and `-o <path>`. `cargo apk --help` lists every option.
+Building also takes `--debuggable` or `--no-debuggable` (by default only non-release builds are debuggable, which `run-as` and LLDB need) and `-o <path>`. `cargo apk --help` lists every option.
 
-`cargo apk` also builds our PRoot (the `proot/` workspace) in release, even for a debug APK, and packages it as `liblocaldesktop_proot.so` and `liblocaldesktop_proot_loader.so`. That's the `bins` entry of `[package.metadata.android]` in `Cargo.toml`, next to the assets and prebuilt libraries it packages. The Android manifest is `src/android/AndroidManifest.xml` and the resources are in `src/android/res/`.
+`cargo apk` also builds our PRoot (the `proot/` package) in release, even for a debug APK, and packages it as `libproot_rs.so` and `libproot_rs_loader.so`. That's the `bins` entry of `[package.metadata.android]` in `Cargo.toml`, next to the assets it packages. The Android manifest is `src/android/AndroidManifest.xml` and the resources are in `src/android/res/`.
 
 For a debug build, the unstripped app library (with symbols, for a debugger or a crash report) is `target/aarch64-linux-android/debug/liblocaldesktop.so`.
 
@@ -60,7 +60,7 @@ Install it with `adb install -r <apk>`, or use `cargo apk run`. Only arm64 devic
 
 ### Signing
 
-By default `cargo apk` signs with `~/.android/debug.keystore`, the key Android Studio and Gradle use, so an existing debug install upgrades in place. Without that file it uses a public debug key. To sign with your own key, pass `--keystore <file>` (PKCS#12 or JKS; passwords in `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`, alias in `ANDROID_KEY_ALIAS`) or `--pem <file>`.
+By default `cargo apk` signs with `~/.android/debug.keystore`, the key Android Studio and Gradle use, so an existing debug install upgrades in place. Without that file it uses a public debug key. To sign with your own key, pass `--keystore <file>` (PKCS#12 or JKS, passwords in `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`, alias in `ANDROID_KEY_ALIAS`).
 
 :::danger
 If `adb install` fails with a signature mismatch (for example, a debug build over a release from GitHub), **don't uninstall the app** unless you are ready to lose its data. Uninstalling deletes Arch Linux and everything in it. `cargo apk run` stops there for the same reason.
@@ -70,12 +70,9 @@ If `adb install` fails with a signature mismatch (for example, a debug build ove
 
 The Java classes in `src/android/java/` are compiled into `src/android/dex/classes.dex`, which is committed, so most builds don't need a JDK. When the Java code changes, `cargo apk` recompiles it if a JDK and the Android SDK's build-tools are installed, and tells you what's missing otherwise. `cargo apk dex` recompiles it on demand. Commit `classes.dex` and `sources.sha256` with your Java change.
 
-### With `make` or Docker
+### With Docker
 
-The `Makefile` has two shortcuts:
-
-- `make build` builds a release APK.
-- `make build-docker` builds a release APK inside Docker (Rust and the NDK are set up in the `Dockerfile`), then copies it to `localdesktop.apk`. Use it if you don't want to install the toolchain.
+`make build-docker` builds a release APK inside Docker (Rust and the NDK are set up in the `Dockerfile`), then copies it to `localdesktop.apk`. Use it if you don't want to install the toolchain.
 
 ## Release builds
 
@@ -97,8 +94,6 @@ On Android, `cargo apk` uses Termux's own toolchain, so Rust is all you need:
 pkg i rust
 cargo apk --release
 ```
-
-`bash scripts/build-termux.sh` does the same and prints where the APK is.
 
 ### Can I build inside Local Desktop, or Termux + `proot-distro`?
 

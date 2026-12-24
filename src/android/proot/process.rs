@@ -1,216 +1,159 @@
-use crate::android::utils::application_context::get_application_context;
+use super::{account::Account, desktops, setup::open_asset};
+use crate::android::{
+    desktop::{
+        gpu::{chip_for_mesa, has_gpu, GPU},
+        UDMABUF,
+    },
+    utils::application_context::get_application_context,
+};
 use crate::core::config;
-use std::ffi::CString;
+use android_activity::AndroidApp;
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::sync::Arc;
-use winit::platform::android::activity::AndroidApp;
-
-pub type Log = Arc<dyn Fn(String) + Send + Sync>;
+use std::process::{Command, ExitStatus, Stdio};
 
 const SUPPORT_CHECK_BINARY: &str = "ld-linux-aarch64.so.1";
 
-/// Runs a shell command inside the Arch Linux PRoot environment.
-///
-/// - `command`: The shell command to execute (passed to `sh -c`).
-/// - `user`: The user to run as. Defaults to `"root"` when `None`.
-/// - `log`: Optional stdout line callback. When set, stdout is streamed line-by-line
-///   to the callback. When `None`, stdout/stderr are captured.
-pub struct ArchProcess {
-    pub command: String,
-    pub user: Option<String>,
-    pub log: Option<Log>,
+/// Files that Android hides from apps: where ours are, which they stand for and what they say.
+pub const FAKE_FILES: &[(&str, &str, &str)] = &[
+    // libsystemd reads it to find out that systemd didn't start what asks.
+    ("proc/.cgroup", "/proc/1/cgroup", "0::/\n"),
+    ("proc/.loadavg", "/proc/loadavg", "0.12 0.07 0.02 2/165 765\n"),
+    (
+        "proc/.stat",
+        "/proc/stat",
+        "cpu  1957 0 2877 93280 262 342 254 87 0 0\ncpu0 31 0 226 12027 82 10 4 9 0 0\nbtime 1700000000\n",
+    ),
+    ("proc/.uptime", "/proc/uptime", "124.08 932.80\n"),
+    (
+        "proc/.version",
+        "/proc/version",
+        "Linux version 6.2.1 (proot@termux) (gcc (GCC) 12.2.1 20230201, GNU ld (GNU Binutils) 2.40) #1 SMP PREEMPT_DYNAMIC Wed, 01 Mar 2023 00:00:00 +0000\n",
+    ),
+    (
+        "proc/.vmstat",
+        "/proc/vmstat",
+        "nr_free_pages 1743136\nnr_zone_inactive_anon 179281\nnr_zone_active_anon 7183\n",
+    ),
+    ("proc/.sysctl_entry_cap_last_cap", "/proc/sys/kernel/cap_last_cap", "40\n"),
+    (
+        "proc/.sysctl_inotify_max_user_watches",
+        "/proc/sys/fs/inotify/max_user_watches",
+        "4096\n",
+    ),
+    // libpci exits when it can't read this inside Firefox's GPU probe, which then turns off
+    // hardware rendering and WebGL. An empty list lets it go on.
+    ("proc/.pci_devices", "/proc/bus/pci/devices", ""),
+];
+
+/// PRoot, before its options.
+fn proot() -> Command {
+    let context = get_application_context();
+    let libraries = &context.native_library_dir;
+    let mut process = Command::new(libraries.join("libproot_rs.so"));
+    process
+        .env("PROOT_LOADER", libraries.join("libproot_rs_loader.so"))
+        .env("PROOT_TMP_DIR", &context.data_dir);
+    process
 }
 
-impl ArchProcess {
-    fn ensure_support_probe_rootfs(android_app: &AndroidApp) -> Option<()> {
-        let context = get_application_context();
-        let probe_exec = context.data_dir.join(SUPPORT_CHECK_BINARY);
-
-        let asset_name = CString::new(SUPPORT_CHECK_BINARY).ok()?;
-        let mut asset = android_app.asset_manager().open(&asset_name)?;
-
-        let mut bytes = Vec::with_capacity(asset.length());
-        asset.read_to_end(&mut bytes).ok()?;
-        fs::write(&probe_exec, bytes).ok()?;
-        fs::set_permissions(&probe_exec, fs::Permissions::from_mode(0o755)).ok()?;
-
-        Some(())
-    }
-
-    fn try_proot_probe(rootfs: &Path, guest_program: &str, args: &[&str]) -> bool {
-        let context = get_application_context();
-        let proot_loader = context
-            .native_library_dir
-            .join("liblocaldesktop_proot_loader.so");
-
-        let mut process = Command::new(context.native_library_dir.join("liblocaldesktop_proot.so"));
-        process
-            .env("PROOT_LOADER", &proot_loader)
-            .env("PROOT_TMP_DIR", &context.data_dir);
-
-        process
+/// Whether PRoot works on this device. Tried with a program of our own, before anything is
+/// downloaded.
+pub fn is_supported(android_app: &AndroidApp) -> bool {
+    let data_dir = &get_application_context().data_dir;
+    let probe = || -> io::Result<bool> {
+        let asset = open_asset(android_app, SUPPORT_CHECK_BINARY);
+        let program = data_dir.join(SUPPORT_CHECK_BINARY);
+        fs::write(&program, asset.ok_or(io::ErrorKind::NotFound)?.buffer()?)?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+        let output = proot()
             .arg("-r")
-            .arg(rootfs)
-            .arg("-w")
-            .arg("/")
-            .arg(guest_program)
-            .args(args)
-            .output()
-            .map(|o| {
-                log::info!(
-                    "try_proot_probe rootfs={}, program={}, status={:?}, stdout: {}, stderr: {}",
-                    rootfs.display(),
-                    guest_program,
-                    o.status.code(),
-                    String::from_utf8_lossy(&o.stdout),
-                    String::from_utf8_lossy(&o.stderr)
-                );
-                o.status.success()
-            })
-            .unwrap_or_else(|e| {
-                log::info!(
-                    "try_proot_probe rootfs={}, program={} error: {}",
-                    rootfs.display(),
-                    guest_program,
-                    e
-                );
-                false
-            })
+            .arg(data_dir)
+            .args(["-w", "/"])
+            .arg(format!("/{SUPPORT_CHECK_BINARY}"))
+            .arg("--help")
+            .output()?;
+        log::info!("PRoot support check: {output:?}");
+        Ok(output.status.success())
+    };
+    let supported = probe().unwrap_or_else(|error| {
+        log::info!("PRoot support check failed: {error}");
+        false
+    });
+    if !supported {
+        log::error!("Device Unsupported");
+    }
+    supported
+}
+
+/// A shell command inside Arch Linux, as root or as the desktop's user.
+pub fn arch(command: &str, user: Option<&Account>) -> Command {
+    let root = config::arch_fs_root();
+    let (name, home) = user.map_or(("root", "/root"), |it| (it.name.as_str(), it.home.as_str()));
+    let mut process = proot();
+    process
+        .args(["-r", root])
+        .args([
+            "--bind=/dev",
+            "--bind=/proc",
+            "--bind=/sys",
+            "--bind=/system/fonts",
+        ])
+        .arg(format!("--bind={root}/tmp:/dev/shm"));
+    if get_application_context().permission_all_files_access {
+        process
+            .arg("--bind=/sdcard:/android")
+            .arg(format!("--bind=/sdcard:{home}/Android"));
+    }
+    process
+        .arg("--bind=/dev/urandom:/dev/random")
+        .arg("--bind=/proc/self/fd:/dev/fd")
+        .arg("--bind=/proc/self/fd/0:/dev/stdin")
+        .arg("--bind=/proc/self/fd/1:/dev/stdout")
+        .arg("--bind=/proc/self/fd/2:/dev/stderr")
+        .arg(format!("--bind={root}/sys/.empty:/sys/fs/selinux"));
+    if has_gpu() {
+        process.arg(format!("--bind={GPU}:/dev/dri/renderD128"));
+        if let Some(chip) = chip_for_mesa() {
+            process.env("PROOT_GPU_CHIP", chip.to_string());
+        }
+    } else if desktops::chosen().command.is_some() {
+        process.arg(format!("--bind={UDMABUF}:/dev/udmabuf"));
+    }
+    for (fake, real, _) in FAKE_FILES {
+        process.arg(format!("--bind={root}/{fake}:{real}"));
     }
 
-    pub fn is_supported(android_app: &AndroidApp) -> bool {
-        let context = get_application_context();
-        let supported = if Self::ensure_support_probe_rootfs(android_app).is_some() {
-            Self::try_proot_probe(
-                &context.data_dir,
-                &format!("/{}", SUPPORT_CHECK_BINARY),
-                &["--help"],
-            )
-        } else {
-            log::info!("Support probe asset missing or could not be extracted");
-            false
-        };
-
-        if !supported {
-            log::error!("⚡️ Device Unsupported");
-        }
-        supported
+    process
+        .args(["/usr/bin/env", "-i"])
+        .arg(format!("HOME={home}"))
+        .arg(format!("USER={name}"))
+        .arg(format!("LOGNAME={name}"))
+        .arg("LANG=C.UTF-8")
+        .arg("TERM=xterm-256color")
+        .arg("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games:/system/bin:/system/xbin")
+        .arg("TMPDIR=/tmp")
+        // Android SELinux blocks open("/proc/self/fd/N", O_RDONLY) on memfd, so Firefox's
+        // parent falls back to /dev/shm while content processes skip that probe and check
+        // memfd seals (F_GET_SEALS), crashing every tab since Mozilla Bug 2045119.
+        .arg("MOZ_SHM_NO_SEALS=1");
+    if user.is_some() {
+        process.args(["runuser", "-u", name, "--"]);
     }
+    process.args(["sh", "-c", command]);
+    process
+}
 
-    pub fn run(self) -> Output {
-        let context = get_application_context();
-        let user = self.user.as_deref().unwrap_or("root");
-
-        let mut process = Command::new(context.native_library_dir.join("liblocaldesktop_proot.so"));
-        process
-            .env(
-                "PROOT_LOADER",
-                context
-                    .native_library_dir
-                    .join("liblocaldesktop_proot_loader.so"),
-            )
-            .env("PROOT_TMP_DIR", context.data_dir);
-
-        process
-            .arg("-r")
-            .arg(config::arch_fs_root())
-            .arg("-L")
-            .arg("--link2symlink")
-            .arg("--sysvipc")
-            .arg("--kill-on-exit")
-            .arg("--root-id")
-            // --root-id keeps fake owners and modes in `.proot-meta-file.*` files next to each
-            // file. -H hides them from directory listings, or makepkg packs them and fails.
-            .arg("-H")
-            .arg("--bind=/dev")
-            .arg("--bind=/proc")
-            .arg("--bind=/sys")
-            .arg(format!("--bind={}/tmp:/dev/shm", config::arch_fs_root()))
-            // /dev/pts and /dev/ptmx are already covered by --bind=/dev above.
-            // The explicit sub-binds added in commit 61d9079 were redundant and caused
-            // proot to double-translate PTY ioctls (TIOCGPTN/TIOCSPTLCK/TIOCSWINSZ),
-            // breaking terminal initialisation and keyboard arrow keys inside QTerminal.
-            // We only need /dev/tty explicitly for processes that open it by path.
-            .arg("--bind=/dev/tty:/dev/tty");
-
-        if context.permission_all_files_access {
-            process
-                .arg("--bind=/sdcard:/android")
-                .arg("--bind=/sdcard:/root/Android");
-        }
-
-        process
-            .arg("--bind=/dev/urandom:/dev/random")
-            .arg("--bind=/proc/self/fd:/dev/fd")
-            .arg("--bind=/proc/self/fd/0:/dev/stdin")
-            .arg("--bind=/proc/self/fd/1:/dev/stdout")
-            .arg("--bind=/proc/self/fd/2:/dev/stderr")
-            .arg(format!("--bind={}/proc/.loadavg:/proc/loadavg", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.stat:/proc/stat", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.uptime:/proc/uptime", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.version:/proc/version", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.vmstat:/proc/vmstat", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.pci_devices:/proc/bus/pci/devices", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.sysctl_entry_cap_last_cap:/proc/sys/kernel/cap_last_cap", config::arch_fs_root()))
-            .arg(format!("--bind={}/proc/.sysctl_inotify_max_user_watches:/proc/sys/fs/inotify/max_user_watches", config::arch_fs_root()))
-            .arg(format!("--bind={}/sys/.empty:/sys/fs/selinux", config::arch_fs_root()));
-
-        // env vars
-        process.arg("/usr/bin/env").arg("-i");
-        if user == "root" {
-            process.arg("HOME=/root");
-        } else {
-            process.arg(format!("HOME=/home/{}", user));
-        }
-        process
-            .arg("LANG=C.UTF-8")
-            .arg("TERM=xterm-256color")
-            .arg("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games:/system/bin:/system/xbin")
-            .arg("TMPDIR=/tmp")
-            .arg(format!("USER={}", user))
-            .arg(format!("LOGNAME={}", user))
-            // Android SELinux blocks open("/proc/self/fd/N", O_RDONLY) on memfd, so Firefox's
-            // parent falls back to /dev/shm while content processes skip that probe and check
-            // memfd seals (F_GET_SEALS), crashing every tab since Mozilla Bug 2045119.
-            .arg("MOZ_SHM_NO_SEALS=1");
-
-        // user shell
-        if user == "root" {
-            process.arg("sh");
-        } else {
-            process
-                .arg("runuser")
-                .arg("--pty")
-                .arg("-u")
-                .arg(user)
-                .arg("--")
-                .arg("sh");
-        }
-
-        process.arg("-c").arg(&self.command);
-
-        if let Some(log) = self.log {
-            let mut child = process
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("Failed to run command");
-
-            let reader = BufReader::new(child.stdout.take().unwrap());
-            for line in reader.split(b'\n') {
-                let Ok(line) = line else { break };
-                log(String::from_utf8_lossy(&line).trim_end_matches('\r').to_string());
-            }
-
-            child
-                .wait_with_output()
-                .expect("Failed to wait for command")
-        } else {
-            process.output().expect("Failed to run command")
+/// Run it to the end, and pass on every line it prints.
+pub fn run_logged(mut process: Command, log: impl Fn(String)) -> io::Result<ExitStatus> {
+    let mut child = process.stdout(Stdio::piped()).spawn()?;
+    if let Some(output) = child.stdout.take() {
+        for line in BufReader::new(output).split(b'\n') {
+            log(String::from_utf8_lossy(&line?)
+                .trim_end_matches('\r')
+                .to_string());
         }
     }
+    child.wait()
 }

@@ -34,7 +34,7 @@ If the session stops with "No arm64 lldb-server found", see [Debugger can't find
 Other ways to run:
 
 - <kbd>Ctrl</kbd> + <kbd>F5</kbd> builds, installs and starts the app without the debugger. Stopping the session stops the app.
-- `Local Desktop: Attach to Running App` attaches to a process that's already running: the app itself, or one of its children such as proot or PipeWire.
+- `Local Desktop: Attach to Running App` attaches to a process that's already running: the app itself, or PRoot. Linux programs such as PulseAudio can't be debugged this way: a process can only have one tracer, and theirs is PRoot.
 - In `.vscode/launch.json` you can set `"device": "pick"` to always choose a device, `"build": false` to reuse the last APK, `"stopOnEntry": true`, or `"lldbServerLog": true` to troubleshoot the debugger.
 
 > **Tip**: You can debug the app on a physical device or on an arm64 emulator. Emulators that translate arm64 code on an x86_64 image can only run the app, not debug it.
@@ -50,15 +50,11 @@ Android 11 and newer can be debugged over Wi‑Fi, with the phone and computer o
 
 ### How to view the logs
 
-The **Local Desktop Logcat** output panel streams everything the app's process logs: Rust stdout/stderr (including panics), `log::` messages, and the proot and PipeWire child processes. Open it with **Local Desktop: Show Logcat**, or from the Devices view. **Local Desktop: Filter Logcat** narrows it by level or regex.
+The **Local Desktop Logcat** output panel streams everything the app's process logs: Rust stdout/stderr (including panics), `log::` messages, and the proot child processes. Open it with **Local Desktop: Show Logcat**, or from the Devices view. **Local Desktop: Filter Logcat** narrows it by level or regex.
 
-When something goes wrong, look for `E` lines and `RustStdoutStderr` lines first. A panic looks like `thread '<unnamed>' panicked at src/...`, followed by the message. For example, when the GPU driver can't give the compositor an OpenGL ES context, the screen stays black and the logcat says why:
+When something goes wrong, look for `E` lines and `RustStdoutStderr` lines first. A panic looks like `thread '<unnamed>' panicked at src/...`, followed by the message.
 
-```
-E localdesktop::android:: Failed to initialize Wayland renderer on resume: Failed to create EGLContext. Tried: OpenGL ES 3.0 with 8-bit hardware-accelerated surface: ... | OpenGL ES 2.0 with 8-bit emulator-friendly surface: ...
-```
-
-See [Reading the logs](/docs/developer/reading-the-logs#how-to-read-it) for what each tag means, and the [Bug cheat sheet](/docs/developer/bug-cheat-sheet/egl-context) for this particular error.
+See [Reading the logs](/docs/developer/reading-the-logs#how-to-read-it) for what each tag means.
 
 Every line is also saved to `.localdesktop/logs/logcat.log` in the repository, which is handy for sharing logs or for coding agents to read.
 

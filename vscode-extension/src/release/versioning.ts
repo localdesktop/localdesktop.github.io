@@ -1,7 +1,7 @@
 /**
- * TypeScript port of the version logic in .github/workflows/auto-bump-version.yml, so the sidebar can
- * show what version a PR will release before the bot pushes its bump commit.
- * Keep RELEASE_LABELS in sync with the workflow (a unit test checks it).
+ * Which version a pull request releases. The sidebar shows it and .github/actions/release-label
+ * decides releases with it. The action imports this file as it is: Node only strips the types, so
+ * no imports, enums or parameter properties here.
  */
 
 export type BumpLevel = "major" | "minor" | "patch" | "";
@@ -32,7 +32,6 @@ export interface Version {
   patch: number;
 }
 
-/** Same as the workflow's `re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)', raw.strip())`. */
 export function parseVersion(raw: string): Version | undefined {
   const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim());
   if (!m) return undefined;
@@ -60,7 +59,7 @@ export function bump(v: Version, level: BumpLevel): Version {
   }
 }
 
-/** `version = "x.y.z"` from a Cargo.toml (first match, like the workflow's regex). */
+/** `version = "x.y.z"` from a Cargo.toml (the first match is the package's). */
 export function cargoVersion(cargoToml: string): Version | undefined {
   const m = /^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"/m.exec(cargoToml);
   if (!m) return undefined;
@@ -71,14 +70,14 @@ export function cargoVersion(cargoToml: string): Version | undefined {
 export function highestTag(tags: readonly string[]): Version | undefined {
   let best: Version | undefined;
   for (const tag of tags) {
-    if (!/^v\d+\.\d+\.\d+$/.test(tag)) continue;
+    if (!isAppReleaseTag(tag)) continue;
     const v = parseVersion(tag)!;
     if (!best || compareVersion(v, best) > 0) best = v;
   }
   return best;
 }
 
-/** The release labels present on a PR (the workflow requires exactly one). */
+/** The release labels present on a PR (there must be exactly one). */
 export function releaseLabelsOf(labels: readonly string[]): string[] {
   return Object.keys(RELEASE_LABELS).filter((l) => labels.includes(l));
 }

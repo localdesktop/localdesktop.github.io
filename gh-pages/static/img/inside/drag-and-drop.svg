@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 286" width="720" height="286" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>One drag between Linux apps, Files and Android</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker></defs>
+<rect width="720" height="286" rx="8" fill="#e4e6ee"/>
+<rect x="20" y="24" width="130" height="58" rx="5" fill="#55e06c"/>
+<text x="85" y="48.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Linux app</text>
+<text x="85" y="67.75" font-size="13.5" fill="#0f1c14" text-anchor="middle">starts a drag</text>
+<path d="M153 53L276 53" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="212.5" y="44" font-size="14" fill="#0f1c14" text-anchor="middle">Wayland</text>
+<rect x="570" y="24" width="130" height="58" rx="5" fill="#55e06c"/>
+<text x="635" y="48.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Linux app</text>
+<text x="635" y="67.75" font-size="13.5" fill="#0f1c14" text-anchor="middle">gets an offer</text>
+<path d="M443 53L566 53" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="502.5" y="44" font-size="14" fill="#0f1c14" text-anchor="middle">Wayland</text>
+<rect x="20" y="114" width="130" height="58" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="85" y="138.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Files</text>
+<text x="85" y="157.75" font-size="13.5" fill="#4f5b62" text-anchor="middle">starts a drag</text>
+<path d="M153 143L276 143" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="212.5" y="134" font-size="14" fill="#0f1c14" text-anchor="middle">an action</text>
+<rect x="570" y="114" width="130" height="58" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="635" y="138.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Files</text>
+<text x="635" y="157.75" font-size="13.5" fill="#4f5b62" text-anchor="middle">finds the files</text>
+<path d="M443 143L566 143" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="502.5" y="134" font-size="14" fill="#0f1c14" text-anchor="middle">shared.drag</text>
+<rect x="20" y="204" width="130" height="58" rx="5" fill="#55e06c"/>
+<text x="85" y="228.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Android app</text>
+<text x="85" y="247.75" font-size="13.5" fill="#0f1c14" text-anchor="middle">over our window</text>
+<path d="M153 233L276 233" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="212.5" y="224" font-size="14" fill="#0f1c14" text-anchor="middle">DragEvent</text>
+<rect x="570" y="204" width="130" height="58" rx="5" fill="#55e06c"/>
+<text x="635" y="228.25" font-size="15" fill="#0f1c14" text-anchor="middle" font-weight="600">Android app</text>
+<text x="635" y="247.75" font-size="13.5" fill="#0f1c14" text-anchor="middle">gets links</text>
+<path d="M443 233L566 233" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<text x="502.5" y="224" font-size="14" fill="#0f1c14" text-anchor="middle">at the edge</text>
+<rect x="280" y="24" width="160" height="238" rx="5" fill="#14201a"/>
+<text x="360" y="79.75" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">One Drag</text>
+<text x="360" y="99.25" font-size="13.5" fill="#fff" text-anchor="middle">what it is,</text>
+<text x="360" y="117.25" font-size="13.5" fill="#fff" text-anchor="middle">who it is over,</text>
+<text x="360" y="135.25" font-size="13.5" fill="#fff" text-anchor="middle">what would happen</text>
+<text x="360" y="171.25" font-size="13.5" fill="#fff" text-anchor="middle">held by the pointer,</text>
+<text x="360" y="189.25" font-size="13.5" fill="#fff" text-anchor="middle">by Android,</text>
+<text x="360" y="207.25" font-size="13.5" fill="#fff" text-anchor="middle">or by nobody</text>
+</svg>

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 827" width="720" height="827" font-family="system-ui, -apple-system, Roboto, Helvetica, Arial, Saira, sans-serif">
+<title>The compositor proposes, the app answers</title>
+<defs><marker id="i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0f1c14"/></marker><marker id="l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a5f2a"/></marker></defs>
+<rect width="720" height="827" rx="8" fill="#e4e6ee"/>
+<path d="M130 50V813" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M590 50V813" stroke="#c3c7d4" stroke-width="2"/>
+<path d="M20 88H700" fill="none" stroke="#c3c7d4" stroke-width="1.5" stroke-dasharray="4 5"/>
+<rect x="20" y="94.7" width="92" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="24" y="108" font-size="14" fill="#4f5b62" font-weight="600">A new window</text>
+<path d="M133 140L586 150" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="196.4" y="120.7" width="327.2" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="134" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_surface.commit()  without a picture</text>
+<path d="M587 186L134 196" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="221.6" y="166.7" width="276.8" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="180" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_toplevel.configure(0, 0, [])</text>
+<path d="M587 232L134 242" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="255.2" y="212.7" width="209.6" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="226" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_surface.configure(5)</text>
+<path d="M133 278L586 288" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="238.4" y="258.7" width="243.2" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="272" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_surface.ack_configure(5)</text>
+<path d="M133 324L586 334" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="240.5" y="304.7" width="239" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="318" font-size="14" fill="#0a5f2a" text-anchor="middle">attach, damage, commit: 480 x 320</text>
+<rect x="500" y="352" width="180" height="33" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="590" y="373" font-size="14" fill="#0f1c14" text-anchor="middle">The window appears</text>
+<path d="M20 411H700" fill="none" stroke="#c3c7d4" stroke-width="1.5" stroke-dasharray="4 5"/>
+<rect x="20" y="417.7" width="162" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="24" y="431" font-size="14" fill="#4f5b62" font-weight="600">Later: you maximize it</text>
+<path d="M587 463L134 473" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="162.8" y="443.7" width="394.4" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="457" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_toplevel.configure(1280, 724, [maximized])</text>
+<path d="M587 509L134 519" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
+<rect x="255.2" y="489.7" width="209.6" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="503" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_surface.configure(6)</text>
+<path d="M133 555L586 565" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="240.5" y="535.7" width="239" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="549" font-size="14" fill="#0a5f2a" text-anchor="middle">attach, damage, commit: 480 x 320</text>
+<rect x="475" y="583" width="230" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="590" y="604" font-size="14" fill="#0f1c14" text-anchor="middle">No answer yet, only an old</text>
+<text x="590" y="623" font-size="14" fill="#0f1c14" text-anchor="middle">frame: the window stays put</text>
+<path d="M133 669L586 679" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="238.4" y="649.7" width="243.2" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="663" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">xdg_surface.ack_configure(6)</text>
+<path d="M133 715L586 725" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
+<rect x="237" y="695.7" width="246" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="709" font-size="14" fill="#0a5f2a" text-anchor="middle">attach, damage, commit: 1280 x 724</text>
+<rect x="475" y="743" width="230" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
+<text x="590" y="764" font-size="14" fill="#0f1c14" text-anchor="middle">Now it moves to the corner,</text>
+<text x="590" y="783" font-size="14" fill="#0f1c14" text-anchor="middle">in the right size at once</text>
+<rect x="75" y="14" width="110" height="36" rx="5" fill="#14201a"/>
+<text x="130" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">App</text>
+<rect x="525" y="14" width="130" height="36" rx="5" fill="#14201a"/>
+<text x="590" y="37.25" font-size="15" fill="#fff" text-anchor="middle" font-weight="600">Compositor</text>
+</svg>

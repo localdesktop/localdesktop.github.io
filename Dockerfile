@@ -1,5 +1,5 @@
 # Builds the release APK with `cargo apk`: Rust and the Android NDK, nothing else.
-FROM rust:1-bookworm
+FROM rust:1-bookworm AS build
 
 RUN rustup target add aarch64-linux-android
 
@@ -13,3 +13,6 @@ COPY . /app
 WORKDIR /app
 
 RUN cargo apk --release
+
+FROM scratch
+COPY --from=build /app/target/apk/release/localdesktop.apk /

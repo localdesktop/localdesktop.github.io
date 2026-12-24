@@ -1,0 +1,165 @@
+//! What is dragged: its picture at the pointer, and what comes from Android.
+
+use std::time::{Duration, Instant};
+
+use egui::{
+    emath::TSTransform, vec2, Align, Align2, Area, Color32, Context, Frame, Id, LayerId, Layout,
+    Order, Pos2, Rect, Ui, Vec2,
+};
+use wayland_server::{
+    protocol::{wl_data_device_manager::DndAction, wl_surface::WlSurface},
+    Resource,
+};
+
+use super::{frame::paint_surface, theme, Shell};
+use crate::android::{
+    clipboard::AndroidDrag,
+    desktop::{
+        apps::files::{self, Job, News},
+        server::{Icon, Selection, Server},
+        windows::Target,
+        Desktop,
+    },
+};
+
+const PICTURE: f32 = 56.0;
+
+/// How long apps take to forget what they thought was dragged over them.
+const PAUSE: Duration = Duration::from_millis(300);
+
+/// Something from Android for a Linux app.
+pub struct Arrival {
+    start: Instant,
+    /// Copies files, which the app gets once they are here.
+    job: Option<Job>,
+    to: WlSurface,
+    /// From the corner of that.
+    at: Vec2,
+    /// On the screen.
+    place: Pos2,
+    /// What the app gets, or what went wrong.
+    done: Option<Result<Selection, String>>,
+}
+
+impl Desktop {
+    pub fn android_drag(&mut self, drag: AndroidDrag) {
+        match drag {
+            // The phone's screen is a trackpad.
+            AndroidDrag::Over(..) if self.trackpad => {}
+            AndroidDrag::Over(at, may_be_text) => {
+                self.server.start_android_drag(may_be_text);
+                self.move_to(at / self.server.screen.scale);
+            }
+            AndroidDrag::Left => self.server.drag_over(Target::Nothing),
+            AndroidDrag::Ended(taken) => self.server.android_drag_ended(taken),
+            AndroidDrag::Dropped(files, text) => {
+                let place = self.server.seat.pointer;
+                let Some((to, at)) = self.server.drop_from_android(files.as_ref()) else {
+                    return;
+                };
+                self.shell.arrivals.push(Arrival {
+                    start: Instant::now(),
+                    job: files.and_then(|it| files::receive(&self.shell.ctx, it)),
+                    to,
+                    at,
+                    place,
+                    done: (!text.is_empty()).then(|| Ok(text.into())),
+                });
+                self.shell.repaint();
+            }
+        }
+    }
+}
+
+impl Shell {
+    pub(super) fn drag(&mut self, ctx: &Context, server: &mut Server) {
+        server.answer_drag(self.shared.drag.take());
+        show(ctx, server);
+        self.arrivals.retain_mut(|it| it.goes_on(ctx, server));
+    }
+}
+
+fn show(ctx: &Context, server: &Server) {
+    let Some(drag) = &server.data.drag else {
+        return;
+    };
+    let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("dragged")));
+    let at = server.seat.pointer;
+    match drag.icon() {
+        None => {}
+        Some(Icon::Surface(surface)) => {
+            let offset = server.surfaces.get(&surface.id()).map(|it| it.offset);
+            let place = at + offset.unwrap_or_default();
+            let place = TSTransform::from_translation(place.to_vec2());
+            paint_surface(&painter, server, surface, place);
+        }
+        Some(Icon::Files(picture, count)) => {
+            let size = picture.resolution_vec2();
+            let size = size * (PICTURE / size.max_elem());
+            let rect = server.screen.snap_rect(Rect::from_center_size(at, size));
+            let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
+            let tint = Color32::WHITE.gamma_multiply(0.8);
+            painter.image(picture.id(), rect, all, tint);
+            let palette = theme::palette(&ctx.global_style().visuals);
+            let badge = |at, text: String| {
+                let font = theme::bold(theme::SMALL_TEXT);
+                let text = painter.layout_no_wrap(text, font, palette.on_chosen);
+                let size = vec2((text.size().x + 12.0).max(22.0), 22.0);
+                let badge = Rect::from_center_size(at, size);
+                painter.rect_filled(badge, 11, palette.chosen);
+                let place = Align2::CENTER_CENTER.align_size_within_rect(text.size(), badge);
+                painter.galley(place.min, text, palette.on_chosen);
+            };
+            if *count > 1 {
+                badge(rect.right_top(), count.to_string());
+            }
+            if drag.action == DndAction::Copy {
+                badge(rect.right_bottom(), "+".into());
+            }
+        }
+    }
+}
+
+impl Arrival {
+    /// Returns false once it is over.
+    fn goes_on(&mut self, ctx: &Context, server: &mut Server) -> bool {
+        let news = self.job.as_ref().map(|it| it.news.try_recv());
+        if let Some(Ok(News::Done(files, error))) = news {
+            self.done = Some(error.map_or_else(|| Ok(files[..].into()), Err));
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+        match (&self.done, &self.job) {
+            (Some(Ok(what)), _) => {
+                // Also the one before this, until the app took it.
+                if server.data.drag.is_some() || self.start.elapsed() < PAUSE {
+                    return true;
+                }
+                if self.to.is_alive() {
+                    server.deliver(what.clone(), self.to.clone(), self.at);
+                }
+                false
+            }
+            (Some(Err(error)), _) => !self.card(ctx, server, |ui| {
+                ui.label(error);
+                ui.button("Close").clicked()
+            }),
+            (None, Some(job)) => !job.is_slow() || !self.card(ctx, server, |ui| job.show(ui)),
+            (None, None) => false,
+        }
+    }
+
+    fn card(&self, ctx: &Context, server: &Server, add: impl FnOnce(&mut Ui) -> bool) -> bool {
+        let area = Area::new(Id::unique(("arrival", self.start)));
+        let area = area.order(Order::Foreground).pivot(Align2::CENTER_CENTER);
+        let area = area.constrain_to(server.work_area()).fixed_pos(self.place);
+        let shown = area.show(ctx, |ui| {
+            let frame = Frame::popup(ui.style()).inner_margin(12);
+            let layout = Layout::left_to_right(Align::Center);
+            frame.show(ui, |ui| {
+                ui.allocate_ui_with_layout(vec2(320.0, 32.0), layout, add)
+                    .inner
+            })
+        });
+        shown.inner.inner
+    }
+}

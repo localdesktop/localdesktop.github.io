@@ -4,11 +4,11 @@ import s from "./stack.module.css";
 
 type Line = { text: string; kind?: "cmd" | "ok" | "dim" };
 
-const TRIES = ["pacman -Syu gimp", "pacman -Ss office", "help"];
+const TRIES = ["sudo pacman -Syu gimp", "pacman -Ss office", "help"];
 const HELP = [
-  "pacman -Syu gimp    install GIMP (also mpv, libreoffice-fresh)",
-  "pacman -Ss office   search for an app",
-  "pacman -Rns gimp    remove it again",
+  "sudo pacman -Syu gimp    install GIMP (also mpv, libreoffice-fresh)",
+  "pacman -Ss office        search for an app",
+  "sudo pacman -Rns gimp    remove it again",
   "fastfetch, uname -m, whoami, ls, firefox, clear",
 ];
 
@@ -23,7 +23,7 @@ export default function Terminal({
   install: (id: string) => void;
   remove: (id: string) => void;
 }) {
-  const [lines, setLines] = useState<Line[]>([{ text: "# fastfetch", kind: "cmd" }, ...FETCH.map((text) => ({ text }))]);
+  const [lines, setLines] = useState<Line[]>([{ text: "$ fastfetch", kind: "cmd" }, ...FETCH.map((text) => ({ text }))]);
   const [typed, setTyped] = useState("");
   const out = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -41,10 +41,10 @@ export default function Terminal({
   };
 
   const run = (text: string) => {
-    const [cmd, flag = "", pkg = ""] = text.split(/\s+/);
+    const [cmd, flag = "", pkg = ""] = text.replace(/^sudo\s+/, "").split(/\s+/);
     const app = PACKAGES[pkg];
     const say = (...rows: string[]) =>
-      print([{ text: `# ${text}`, kind: "cmd" }, ...rows.map((row) => ({ text: row }))]);
+      print([{ text: `$ ${text}`, kind: "cmd" }, ...rows.map((row) => ({ text: row }))]);
     setTyped("");
     if (!text) return;
     if (cmd === "clear") return setLines([]);
@@ -57,7 +57,7 @@ export default function Terminal({
       if (!app) return say(`error: target not found: ${pkg}`);
       return print(
         [
-          { text: `# ${text}`, kind: "cmd" },
+          { text: `$ ${text}`, kind: "cmd" },
           { text: "resolving dependencies...", kind: "dim" },
           { text: ":: Proceed with installation? [Y/n] y" },
           { text: `installing ${pkg}...`, kind: "ok" },
@@ -90,7 +90,7 @@ export default function Terminal({
           run(typed.trim());
         }}
       >
-        #
+        $
         <input
           aria-label="Command"
           value={typed}

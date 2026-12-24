@@ -6,8 +6,6 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-use crate::native::Abi;
-
 /// The repository root: this crate lives in `<root>/apk`.
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -34,7 +32,6 @@ pub struct Project {
     pub java: PathBuf,
     pub dex: PathBuf,
     assets: Vec<PathBuf>,
-    libs: Option<PathBuf>,
     pub bins: Vec<Bins>,
 }
 
@@ -63,8 +60,7 @@ impl Project {
             .context("the app package has no cdylib target")?
             .replace('-', "_");
         let android = &pkg["metadata"]["android"];
-        let path = |key: &str, default: &str| root.join(android[key].as_str().unwrap_or(default));
-        let manifest = path("manifest", "src/android/AndroidManifest.xml");
+        let manifest = root.join("src/android/AndroidManifest.xml");
         let (package, min_sdk) = read_manifest(&manifest)?;
         let bins = android["bins"]
             .as_array()
@@ -84,11 +80,10 @@ impl Project {
             target_dir: PathBuf::from(meta["target_directory"].as_str().context("target directory")?),
             package,
             min_sdk,
-            res: path("res", "src/android/res"),
-            java: path("java", "src/android/java"),
-            dex: path("dex", "src/android/dex/classes.dex"),
+            res: root.join("src/android/res"),
+            java: root.join("src/android/java"),
+            dex: root.join("src/android/dex/classes.dex"),
             assets: android["assets"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).map(|a| root.join(a)).collect(),
-            libs: android["libs"].as_str().map(|l| root.join(l)),
             bins,
             manifest,
             root,
@@ -115,23 +110,6 @@ impl Project {
         }
         Ok(out)
     }
-
-    /// Prebuilt shared libraries for `abi` from the `libs` directory (`<libs>/<abi>/*.so`).
-    pub fn prebuilt_libs(&self, abi: Abi) -> Result<Vec<PathBuf>> {
-        let Some(dir) = &self.libs else { return Ok(Vec::new()) };
-        let dir = dir.join(abi.name);
-        if !dir.is_dir() {
-            return Ok(Vec::new());
-        }
-        let mut libs: Vec<PathBuf> = std::fs::read_dir(&dir)?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "so"))
-            .collect();
-        libs.sort();
-        Ok(libs)
-    }
 }
 
 fn walk(path: &Path, name: &str, out: &mut Vec<(String, PathBuf)>) -> Result<()> {
@@ -139,7 +117,11 @@ fn walk(path: &Path, name: &str, out: &mut Vec<(String, PathBuf)>) -> Result<()>
         let mut children: Vec<_> = std::fs::read_dir(path)?.collect::<Result<_, _>>()?;
         children.sort_by_key(|e| e.file_name());
         for c in children {
-            walk(&c.path(), &format!("{name}/{}", c.file_name().to_string_lossy()), out)?;
+            let file = c.file_name().to_string_lossy().into_owned();
+            // Like `.DS_Store`.
+            if !file.starts_with('.') {
+                walk(&c.path(), &format!("{name}/{file}"), out)?;
+            }
         }
     } else if path.is_file() {
         out.push((name.to_owned(), path.to_path_buf()));

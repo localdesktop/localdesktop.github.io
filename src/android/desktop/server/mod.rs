@@ -1,0 +1,211 @@
+//! The Wayland server the Linux apps connect to.
+//!
+//! All requests run on the main thread. The objects of a client that went away are destroyed in no
+//! particular order, so nothing here may assume that a related object still exists. Events sent to
+//! an object that is gone do nothing.
+//!
+//! Positions and sizes are in points: what Wayland calls logical pixels, `Screen::scale` of the
+//! screen's pixels each.
+
+mod data;
+mod dmabuf;
+mod drag;
+mod menus;
+mod output;
+mod pinch;
+mod popup;
+mod seat;
+mod surface;
+mod text_input;
+mod toplevel;
+
+pub use data::{paths, Data, Selection, URI_LIST};
+pub use dmabuf::UDMABUF;
+pub use drag::{Drag, Dragged, Files, Icon, Received};
+pub use menus::Program;
+pub use output::Screen;
+pub use popup::Popup;
+pub use seat::{Cursor, Seat, REPEAT};
+pub use surface::{Area, Buffer, Picture, Surface};
+pub use text_input::{input_type, Field, TextInputs};
+pub use toplevel::Toplevel;
+
+use std::{collections::HashMap, time::Instant};
+
+use egui::TextureId;
+use menus::{GtkShell1, OrgKdeKwinAppmenuManager};
+use pinch::Pinches;
+use wayland_protocols::{
+    wp::{
+        cursor_shape::v1::server::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+        fractional_scale::v1::server::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        linux_dmabuf::zv1::server::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        pointer_constraints::zv1::server::zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+        pointer_gestures::zv1::server::zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+        presentation_time::server::wp_presentation::WpPresentation,
+        primary_selection::zv1::server::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
+        relative_pointer::zv1::server::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+        single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+        text_input::zv3::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
+        viewporter::server::wp_viewporter::WpViewporter,
+    },
+    xdg::{
+        activation::v1::server::xdg_activation_v1::XdgActivationV1,
+        decoration::zv1::server::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+        shell::server::xdg_wm_base::XdgWmBase,
+        xdg_output::zv1::server::zxdg_output_manager_v1::ZxdgOutputManagerV1,
+    },
+};
+use wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::OrgKdeKwinServerDecorationManager;
+use wayland_server::{
+    backend::ObjectId,
+    protocol::{
+        wl_compositor::WlCompositor, wl_data_device_manager::WlDataDeviceManager,
+        wl_output::WlOutput, wl_seat::WlSeat, wl_shm::WlShm, wl_subcompositor::WlSubcompositor,
+    },
+    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+};
+
+use super::{
+    gpu::has_gpu,
+    windows::{Grab, Window, WindowId},
+};
+
+pub struct Server {
+    pub display: DisplayHandle,
+    start: Instant,
+    serial: u32,
+    pub screen: Screen,
+    pub surfaces: HashMap<ObjectId, Surface>,
+    /// Bottom to top. A minimized one keeps its place.
+    pub windows: Vec<Window>,
+    /// Those that just closed, to fade out.
+    pub closed: Vec<Window>,
+    pub popups: Vec<Popup>,
+    pub seat: Seat,
+    pinches: Pinches,
+    pub data: Data,
+    pub text: TextInputs,
+    pub grab: Option<Grab>,
+    pub(super) last_window: WindowId,
+    /// The window that gets the keys.
+    pub focus: Option<WindowId>,
+    /// The height of the bar above the windows, and of the dock below them.
+    pub panel: f32,
+    pub dock: f32,
+    /// How much of the bottom of the screen Android's keyboard covers right now, with the keys we
+    /// add to it.
+    pub covered: f32,
+    /// How far the windows are moved up for it.
+    pub pan: f32,
+    /// Another desktop fills the screen, and has everything that ours would draw around it.
+    pub is_guest: bool,
+    /// The pictures on the screen are no longer up to date.
+    pub stale_pictures: bool,
+    /// Clients asked when to draw again since we last told them.
+    pub new_callbacks: bool,
+    /// Windows were opened, moved, renamed and so on.
+    pub stale_layout: bool,
+    /// Textures of surfaces that are gone.
+    pub dropped_pictures: Vec<TextureId>,
+}
+
+impl Server {
+    pub fn new(display: DisplayHandle, seat: Seat, is_guest: bool) -> Self {
+        display.create_global::<Self, WlCompositor, _>(6, Inert(()));
+        display.create_global::<Self, WlSubcompositor, _>(1, Inert(()));
+        display.create_global::<Self, WlShm, _>(1, ());
+        display.create_global::<Self, WlDataDeviceManager, _>(3, Inert(()));
+        display.create_global::<Self, ZwpPrimarySelectionDeviceManagerV1, _>(1, Inert(()));
+        display.create_global::<Self, ZwpTextInputManagerV3, _>(1, Inert(()));
+        display.create_global::<Self, XdgWmBase, _>(6, Inert(()));
+        display.create_global::<Self, WlSeat, _>(8, ());
+        display.create_global::<Self, WlOutput, _>(4, ());
+        display.create_global::<Self, ZxdgOutputManagerV1, _>(3, Inert(()));
+        display.create_global::<Self, WpViewporter, _>(1, Inert(()));
+        display.create_global::<Self, WpFractionalScaleManagerV1, _>(1, Inert(()));
+        display.create_global::<Self, WpPresentation, _>(1, ());
+        display.create_global::<Self, WpSinglePixelBufferManagerV1, _>(1, Inert(()));
+        display.create_global::<Self, WpCursorShapeManagerV1, _>(1, Inert(()));
+        display.create_global::<Self, ZwpRelativePointerManagerV1, _>(1, Inert(()));
+        display.create_global::<Self, ZwpPointerConstraintsV1, _>(1, Inert(()));
+        display.create_global::<Self, ZwpPointerGesturesV1, _>(2, Inert(()));
+        display.create_global::<Self, ZxdgDecorationManagerV1, _>(1, Inert(()));
+        display.create_global::<Self, OrgKdeKwinServerDecorationManager, _>(1, ());
+        display.create_global::<Self, XdgActivationV1, _>(1, Inert(()));
+        display.create_global::<Self, OrgKdeKwinAppmenuManager, _>(2, ());
+        display.create_global::<Self, GtkShell1, _>(1, ());
+        if is_guest || has_gpu() {
+            display.create_global::<Self, ZwpLinuxDmabufV1, _>(4, Inert(()));
+        }
+        Self {
+            display,
+            start: Instant::now(),
+            serial: 0,
+            screen: Screen::default(),
+            surfaces: HashMap::new(),
+            windows: Vec::new(),
+            closed: Vec::new(),
+            popups: Vec::new(),
+            seat,
+            pinches: Pinches::default(),
+            data: Data::default(),
+            text: TextInputs::default(),
+            grab: None,
+            last_window: 0,
+            focus: None,
+            panel: 0.0,
+            dock: 0.0,
+            covered: 0.0,
+            pan: 0.0,
+            is_guest,
+            stale_pictures: true,
+            new_callbacks: false,
+            stale_layout: true,
+            dropped_pictures: Vec::new(),
+        }
+    }
+
+    pub fn serial(&mut self) -> u32 {
+        self.serial = self.serial.wrapping_add(1).max(1);
+        self.serial
+    }
+
+    /// The clock of all events, in milliseconds.
+    pub fn time(&self) -> u32 {
+        self.start.elapsed().as_millis() as u32
+    }
+}
+
+/// User data of objects whose requests don't matter to us, and of globals that say nothing when
+/// bound.
+pub struct Inert<T>(pub T);
+
+impl<I: Resource + 'static, T> Dispatch<I, Inert<T>> for Server {
+    fn request(
+        _: &mut Self,
+        _: &Client,
+        _: &I,
+        _: I::Request,
+        _: &Inert<T>,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+    }
+}
+
+impl<I: Resource + 'static> GlobalDispatch<I, Inert<()>> for Server
+where
+    Self: Dispatch<I, ()>,
+{
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: New<I>,
+        _: &Inert<()>,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(resource, ());
+    }
+}

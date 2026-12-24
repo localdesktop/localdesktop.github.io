@@ -9,17 +9,9 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 use crate::config::Project;
+use crate::sdk;
 
-#[derive(Clone, Copy)]
-pub struct Abi {
-    /// Directory name under `lib/`.
-    pub name: &'static str,
-    pub triple: &'static str,
-}
-
-impl Abi {
-    pub const ARM64: Abi = Abi { name: "arm64-v8a", triple: "aarch64-linux-android" };
-}
+const TRIPLE: &str = "aarch64-linux-android";
 
 pub struct Toolchain {
     /// `<ndk>/toolchains/llvm/prebuilt/<host>/bin`, or `None` when building on Android itself.
@@ -50,17 +42,17 @@ impl Toolchain {
         Ok(Toolchain { ndk_bin: Some(bin), min_sdk: project.min_sdk })
     }
 
-    fn cargo(&self, abi: Abi, manifest: &Path) -> Command {
+    fn cargo(&self, manifest: &Path) -> Command {
         let mut cmd = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        cmd.arg("build").arg("--manifest-path").arg(manifest).args(["--target", abi.triple, "--message-format=json-render-diagnostics"]);
-        let key = abi.triple.replace('-', "_");
+        cmd.arg("build").arg("--manifest-path").arg(manifest).args(["--target", TRIPLE, "--message-format=json-render-diagnostics"]);
+        let key = TRIPLE.replace('-', "_");
         let upper = key.to_uppercase();
         if let Some(bin) = &self.ndk_bin {
             let tool = |name: &str| bin.join(if cfg!(windows) { format!("{name}.cmd") } else { name.to_owned() });
-            let clang = tool(&format!("{}{}-clang", abi.triple, self.min_sdk));
+            let clang = tool(&format!("{TRIPLE}{}-clang", self.min_sdk));
             cmd.env(format!("CARGO_TARGET_{upper}_LINKER"), &clang)
                 .env(format!("CC_{key}"), &clang)
-                .env(format!("CXX_{key}"), tool(&format!("{}{}-clang++", abi.triple, self.min_sdk)))
+                .env(format!("CXX_{key}"), tool(&format!("{TRIPLE}{}-clang++", self.min_sdk)))
                 .env(format!("AR_{key}"), bin.join("llvm-ar"));
         }
         // 16 KB page devices (Android 15+) need 16 KB aligned segments.
@@ -70,14 +62,11 @@ impl Toolchain {
     }
 
     /// Builds the app's cdylib and returns its path.
-    pub fn build_app(&self, project: &Project, abi: Abi, release: bool, features: Option<&str>) -> Result<PathBuf> {
-        let mut cmd = self.cargo(abi, &project.root.join("Cargo.toml"));
+    pub fn build_app(&self, project: &Project, release: bool) -> Result<PathBuf> {
+        let mut cmd = self.cargo(&project.root.join("Cargo.toml"));
         cmd.arg("--lib");
         if release {
             cmd.arg("--release");
-        }
-        if let Some(f) = features {
-            cmd.args(["--features", f]);
         }
         let artifacts = run(cmd)?;
         artifacts
@@ -90,10 +79,10 @@ impl Toolchain {
     /// Builds the `[package.metadata.android] bins` (always optimised) and returns
     /// `(lib<bin>.so, path)` pairs: Android only executes files from the native library
     /// directory, and only packages files named like libraries there.
-    pub fn build_bins(&self, project: &Project, abi: Abi) -> Result<Vec<(String, PathBuf)>> {
+    pub fn build_bins(&self, project: &Project) -> Result<Vec<(String, PathBuf)>> {
         let mut out = Vec::new();
         for b in &project.bins {
-            let mut cmd = self.cargo(abi, &b.manifest);
+            let mut cmd = self.cargo(&b.manifest);
             cmd.arg("--release");
             for bin in &b.bins {
                 cmd.args(["--bin", bin]);
@@ -154,23 +143,10 @@ fn ndk_dir() -> Option<PathBuf> {
             return Some(dir);
         }
     }
-    let mut candidates = Vec::new();
-    for sdk in crate::sdk::sdk_dirs() {
-        if let Ok(entries) = std::fs::read_dir(sdk.join("ndk")) {
-            candidates.extend(entries.flatten().map(|e| e.path()));
-        }
-        candidates.push(sdk.join("ndk-bundle"));
-    }
-    candidates.retain(|d| d.join("toolchains").is_dir());
-    candidates.sort_by_key(|d| version_key(d));
-    candidates.pop().or_else(|| {
+    sdk::newest("ndk", "toolchains").ok().map(|dir| dir.parent().unwrap().to_path_buf()).or_else(|| {
         ["/opt/homebrew/share/android-ndk", "/usr/local/share/android-ndk", "/opt/android-ndk"]
             .into_iter()
             .map(PathBuf::from)
             .find(|d| d.join("toolchains").is_dir())
     })
-}
-
-fn version_key(dir: &Path) -> Vec<u32> {
-    dir.file_name().unwrap_or_default().to_string_lossy().split('.').map(|p| p.parse().unwrap_or(0)).collect()
 }

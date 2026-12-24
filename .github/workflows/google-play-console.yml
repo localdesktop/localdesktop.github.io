@@ -15,6 +15,7 @@ on:
     types: [published]
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -25,29 +26,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download AAB from release tag
-        if: github.event.release != null || inputs.tag != ''
-        uses: robinraju/release-downloader@v1
-        with:
-          tag: ${{ github.event.release.tag_name || inputs.tag }}
-          fileName: "localdesktop-*.aab"
-          out-file-path: "target"
-          extract: false
-
-      - name: Download latest AAB (if manually triggered without a tag)
-        if: github.event.release == null && inputs.tag == ''
-        uses: robinraju/release-downloader@v1
-        with:
-          latest: true
-          fileName: "localdesktop-*.aab"
-          out-file-path: "target"
-          extract: false
-
-      - name: Remove debug AABs
-        run: rm -f target/*-debug.aab
+      - name: Download the AAB from the build of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          TAG="${TAG:-$(gh release view --json tagName --jq .tagName)}"
+          RUN=$(gh run list --workflow build.yml --branch "$TAG" --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run download "$RUN" --name aab --dir target
 
       - name: Authenticate to Google Cloud
         id: auth

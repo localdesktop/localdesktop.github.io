@@ -7,8 +7,6 @@ use super::{ClientResolution, RemoteInputEvent};
 pub enum ClientMessage {
     Input(RemoteInputEvent),
     Resize(ClientResolution),
-    RequestKeyframe,
-    Ping(f64),
 }
 
 #[derive(Debug, Deserialize)]
@@ -16,28 +14,13 @@ pub enum ClientMessage {
 enum WireMessage {
     /// Absolute pointer position normalized to `[0.0, 1.0]` with button mask.
     #[serde(rename = "m")]
-    PointerAbs {
-        x: f64,
-        y: f64,
-        #[serde(default)]
-        b: i32,
-    },
+    PointerAbs { x: f32, y: f32, b: i32 },
     /// Relative pointer delta (Pointer Lock mode) with button mask.
     #[serde(rename = "mr")]
-    PointerRel {
-        dx: f64,
-        dy: f64,
-        #[serde(default)]
-        b: i32,
-    },
-    /// Mouse wheel scroll in wheel notches.
+    PointerRel { dx: f32, dy: f32, b: i32 },
+    /// Mouse wheel scroll in wheel notches with button mask.
     #[serde(rename = "w")]
-    Wheel {
-        #[serde(default)]
-        dx: f64,
-        #[serde(default)]
-        dy: f64,
-    },
+    Wheel { dx: f32, dy: f32, b: i32 },
     /// Keyboard event identified by W3C `KeyboardEvent.code`.
     #[serde(rename = "k")]
     Key { c: String, d: bool },
@@ -46,47 +29,33 @@ enum WireMessage {
     Blur,
     /// Client requested a desktop resolution change.
     #[serde(rename = "r")]
-    Resize {
-        w: u32,
-        h: u32,
-        #[serde(default = "default_dpr")]
-        dpr: f32,
-    },
-    /// Client requested an IDR keyframe.
-    #[serde(rename = "kf")]
-    Keyframe,
-    /// RTT latency probe / keepalive.
-    #[serde(rename = "ping")]
-    Ping { ts: f64 },
-}
-
-fn default_dpr() -> f32 {
-    1.0
+    Resize { w: u32, h: u32, dpr: f32 },
 }
 
 pub fn parse_client_message(raw: &str) -> Option<ClientMessage> {
     let msg: WireMessage = serde_json::from_str(raw).ok()?;
     match msg {
-        WireMessage::PointerAbs { x, y, b } => Some(ClientMessage::Input(
-            RemoteInputEvent::PointerMoveAbs {
+        WireMessage::PointerAbs { x, y, b } => {
+            Some(ClientMessage::Input(RemoteInputEvent::PointerMoveAbs {
                 x_norm: x.clamp(0.0, 1.0),
                 y_norm: y.clamp(0.0, 1.0),
                 buttons: b & 0x7,
-            },
-        )),
-        WireMessage::PointerRel { dx, dy, b } => Some(ClientMessage::Input(
-            RemoteInputEvent::PointerMoveRel {
+            }))
+        }
+        WireMessage::PointerRel { dx, dy, b } => {
+            Some(ClientMessage::Input(RemoteInputEvent::PointerMoveRel {
                 dx: dx.clamp(-2000.0, 2000.0),
                 dy: dy.clamp(-2000.0, 2000.0),
                 buttons: b & 0x7,
-            },
-        )),
-        WireMessage::Wheel { dx, dy } => Some(ClientMessage::Input(
-            RemoteInputEvent::PointerWheel {
+            }))
+        }
+        WireMessage::Wheel { dx, dy, b } => {
+            Some(ClientMessage::Input(RemoteInputEvent::PointerWheel {
                 scroll_x: dx.clamp(-50.0, 50.0),
                 scroll_y: dy.clamp(-50.0, 50.0),
-            },
-        )),
+                buttons: b & 0x7,
+            }))
+        }
         WireMessage::Key { c, d } => {
             let scancode = dom_code_to_scancode(&c)?;
             Some(ClientMessage::Input(RemoteInputEvent::Key {
@@ -95,15 +64,13 @@ pub fn parse_client_message(raw: &str) -> Option<ClientMessage> {
             }))
         }
         WireMessage::Blur => Some(ClientMessage::Input(RemoteInputEvent::ReleaseAll)),
-        WireMessage::Resize { w, h, dpr } => Some(ClientMessage::Resize(ClientResolution::sanitized(
-            w, h, dpr,
-        ))),
-        WireMessage::Keyframe => Some(ClientMessage::RequestKeyframe),
-        WireMessage::Ping { ts } => Some(ClientMessage::Ping(ts)),
+        WireMessage::Resize { w, h, dpr } => Some(ClientMessage::Resize(
+            ClientResolution::sanitized(w, h, dpr),
+        )),
     }
 }
 
-/// Map a W3C `KeyboardEvent.code` string to a Linux evdev scancode (matching `keymap.rs`).
+/// Map a W3C `KeyboardEvent.code` string to a Linux evdev scancode.
 pub fn dom_code_to_scancode(code: &str) -> Option<u32> {
     match code {
         "Escape" => Some(1),
@@ -266,10 +233,11 @@ mod tests {
             }))
         );
         assert_eq!(
-            parse_client_message(r#"{"t":"w","dx":0,"dy":-1.5}"#),
+            parse_client_message(r#"{"t":"w","dx":0,"dy":-1.5,"b":1}"#),
             Some(ClientMessage::Input(RemoteInputEvent::PointerWheel {
                 scroll_x: 0.0,
-                scroll_y: -1.5
+                scroll_y: -1.5,
+                buttons: 1
             }))
         );
         assert_eq!(
@@ -290,10 +258,6 @@ mod tests {
         assert_eq!(
             parse_client_message(r#"{"t":"blur"}"#),
             Some(ClientMessage::Input(RemoteInputEvent::ReleaseAll))
-        );
-        assert_eq!(
-            parse_client_message(r#"{"t":"kf"}"#),
-            Some(ClientMessage::RequestKeyframe)
         );
     }
 }
