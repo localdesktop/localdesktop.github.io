@@ -15,14 +15,14 @@ Root isn't needed. Linux lives in the app's own storage and can't change Android
 
 Get the APK from the [releases on GitHub](https://github.com/localdesktop/localdesktop.github.io/releases) and open it. Setup asks its questions while it downloads:
 
-![Choose a desktop](/img/blog/own-desktop-setup-desktop.webp#step) ![Create your account](/img/blog/own-desktop-setup-account.webp#step) ![Choose apps](/img/blog/own-desktop-setup-apps.webp#step)
+![Choose a desktop](/img/blog/own-desktop-setup-desktop.webp#step) ![Create your account](/img/blog/own-desktop-setup-account.webp#step)
+
+<!-- picture: applist-setup.webp, the list of apps in setup. Third in the row above, as #step -->
 
 - **Keep the app open.** Setup takes 10 to 30 minutes. If it was closed, open it again: it continues where it stopped.
 - **Desktop:** **Local Desktop** is made for touch, and this manual describes it. You can [switch](/docs/user/choosing-a-desktop) at any time.
-- **Password:** you need it to install apps.
-- **Apps:** they install after the desktop has opened. A notification tells when each one is ready.
-
-<!-- part: applist -->
+- **Password:** `sudo` asks for it if your phone has [no screen lock](/docs/user/changing-settings#account).
+- **Apps:** they install after the desktop has opened. A notification tells when each one is ready. [More](/docs/user/installing-apps) are in the settings.
 
 ## Read this if you use Android 12 or newer
 

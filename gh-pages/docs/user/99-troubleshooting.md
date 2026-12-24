@@ -5,7 +5,8 @@ description: Fixes for a stuck setup, a black screen, sudden shutdowns, a forgot
 
 ## Something hangs or looks wrong
 
-**Restart desktop**, in the menu of the bear. If the desktop doesn't react, tap **Restart Local Desktop** in the [settings in Android](/docs/user/changing-settings#settings-in-android). Both close all Linux apps.
+- **One app:** **Force quit**, in the menu of the bear. It also shows how much memory and processor each app uses. What you didn't save is lost.
+- **Everything:** **Restart desktop**, in the same menu. If nothing reacts, tap **Restart Local Desktop** in the [settings in Android](/docs/user/changing-settings#settings-in-android). Both close all Linux apps.
 
 ## This device can't run Linux
 
@@ -21,7 +22,7 @@ If [Termux](https://termux.dev) with `proot-distro` works on this phone, please 
 
 The reason is next to it, and in red under **Log**. Then **Try again**: it continues where it stopped.
 
-- **Check the internet connection:** a VPN or a private DNS may block the download.
+- **Check the internet connection.**
 - **No space left:** setup needs [5 GB](/docs/user/getting-started#what-you-need).
 
 ## The screen stays black
@@ -39,21 +40,21 @@ Wait 30 seconds. Then open the [settings in Android](/docs/user/changing-setting
 
 ## I forgot my password
 
-Choose another one in **Settings** > **Account**. It doesn't ask for the old one.
+Choose another one in the [settings](/docs/user/changing-settings#account). They don't ask for the old one.
 
 ## No internet in Linux apps
 
-Linux asks the name server in `/etc/resolv.conf`, which some VPNs and Wi-Fi networks block. Try mobile data, or another name server:
+Or a name in your VPN isn't found: Linux uses Android's name servers, unless you wrote an `/etc/resolv.conf` of your own. Delete it, then **Restart desktop**:
 
 ```bash
-echo 'nameserver 8.8.8.8' | sudo tee /etc/resolv.conf
+sudo rm /etc/resolv.conf
 ```
 
 ## An app doesn't start
 
 1. Give big apps half a minute the first time.
-2. Update everything: `sudo pacman -Syu`.
-3. Start it in the **Terminal**, such as `gimp`. The last lines say why it stops.
+2. Update everything: **Settings** > **Apps**, or `sudo pacman -Syu`.
+3. Tap **Details** in the notification that it stopped. The last lines say why. Without one, start it in the **Terminal**, such as `gimp`.
 4. Try it [without the GPU](/docs/user/using-the-hardware#gpu).
 
 Some apps [can't work here](/docs/user/choosing-apps#what-doesnt-work). If it doesn't even install, see [Installing apps](/docs/user/installing-apps#if-something-goes-wrong).
@@ -64,7 +65,7 @@ Change **Size** in [Settings](/docs/user/changing-settings). A few very old apps
 
 ## No sound
 
-- **Volume:** tap the clock.
+- **Volume:** tap the symbols next to the clock.
 - **Another Android app is in front:** sound [pauses](/docs/user/using-the-desktop#background-and-quit).
 - **Only one app is silent:** it may [need PipeWire or JACK](/docs/user/using-the-hardware#what-doesnt-work).
 

@@ -3,18 +3,18 @@ title: Choosing a desktop
 description: Compare Local Desktop's own desktop with KDE Plasma, GNOME, MATE, LXQt, Xfce and elementary OS, and switch between them.
 ---
 
-| Desktop | Good for | Download | Memory | Processes |
-|---|---|---|---|---|
-| **Local Desktop** | Touch, on phones and tablets | 173 MB | 115 MB | 11 |
-| [**KDE Plasma**](#kde-plasma) | Changing every detail | 317 MB | 973 MB | 27 |
-| [**GNOME**](#gnome) | A calm screen | 245 MB | 1,085 MB | 30 |
-| [**MATE**](#mate) | Fans of GNOME 2 | 122 MB | 534 MB | 25 |
-| [**LXQt**](#lxqt) | Older phones | 81 MB | 391 MB | 21 |
-| [**Xfce**](#xfce) | A small download | 20 MB | 541 MB | 24 |
+| Desktop | Good for | Download | Memory |
+|---|---|---|---|
+| **Local Desktop** | Touch, on phones and tablets | 174 MB | 115 MB |
+| [**KDE Plasma**](#kde-plasma) | Tuning every detail | 317 MB | 973 MB |
+| [**GNOME**](#gnome) | A calm screen | 245 MB | 1,085 MB |
+| [**MATE**](#mate) | Fans of GNOME 2 | 122 MB | 534 MB |
+| [**LXQt**](#lxqt) | Older phones | 81 MB | 391 MB |
+| [**Xfce**](#xfce) | A small setup | 20 MB | 541 MB |
 
-Memory and processes are from right after the start, without apps, on an Android tablet emulator. We started each desktop at least three times and took the middle value.
+Memory: right after the start, without apps, on a tablet emulator. The middle of at least three starts.
 
-Before you use one of the others, turn off [Android's limit of processes](/docs/user/getting-started#read-this-if-you-use-android-12-or-newer).
+The others start with 21 to 30 processes, ours with 11. Turn off [Android's limit of 32](/docs/user/getting-started#read-this-if-you-use-android-12-or-newer) before you use one.
 
 ## Switch to another one
 

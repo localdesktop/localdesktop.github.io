@@ -3,7 +3,7 @@ title: Reading the logs
 description: Save Local Desktop's logs with or without a computer, find out what they mean, and why the app or a program closed.
 ---
 
-Everything that the app, PRoot and Linux programs print is in Android's log. Attach it to your [bug report](https://github.com/localdesktop/localdesktop.github.io/issues), and look through it first: it can have names of your files in it.
+What the app and PRoot print is in Android's log. What a Linux app prints is in [a file of its own](#what-a-linux-app-prints). Attach them to your [bug report](https://github.com/localdesktop/localdesktop.github.io/issues), and look through them first: they can have names of your files in them.
 
 ## With a computer
 
@@ -38,13 +38,21 @@ Then save the log as with a computer.
 
 | Tag | What |
 |---|---|
-| `RustStdoutStderr` | Panics, PRoot, and errors of Linux programs |
-| `localdesktop::...` | The app itself, the setup and PulseAudio. In debug builds also what Linux apps print |
+| `RustStdoutStderr` | Panics, PRoot, xwayland-satellite, and errors of search extensions and your own shortcuts |
+| `localdesktop::...` | The app itself, the setup, **Apps** and PulseAudio |
 | `Speaker`, `WirelessDisplay`, `ClipboardProvider` and so on | The Java class with this name |
 
 `RustStdoutStderr` always has the level Info. A filter for warnings hides every panic.
 
 Release builds log from Info up, debug builds everything.
+
+## What a Linux app prints
+
+Apps from the dock and from search print into `$XDG_RUNTIME_DIR/ID.log`. It starts again at 1 MB, and all of them are gone after a restart. If an app stops, **Details** in the notification opens it. From a computer, with a debug build:
+
+```sh
+adb shell "run-as io.github.localdesktop sh -c 'tail files/arch/run/user/*/firefox.log'"
+```
 
 ## Words to look for
 
@@ -70,7 +78,7 @@ node vscode-extension/bin/localdesktop.cjs crash_report
 
 - **The whole desktop stands still:** `android_main` waits for something. [Attach the debugger](/docs/developer/running-and-debugging#debug-with-f5), pause, and look at the thread with `android_main` in its stack. If it is in `poll_events`, it only sleeps, and nobody woke it.
 - **One app stands still:** start it from the terminal with [`WAYLAND_DEBUG=1`](/docs/developer/wayland/reading-protocols-and-logs#listening-in). If the last line is a request without an answer, look for it in `src/android/desktop/server/`. If there is none, [PRoot shows](/docs/developer/inside/running-linux-programs#looking-inside) the last system call.
-- **An app doesn't start:** start it from the terminal and read what it prints. If it works on a PC, Android probably forbids something: look for `Operation not permitted` and `Function not implemented`.
+- **An app doesn't start:** read [what it prints](#what-a-linux-app-prints). If it works on a PC, Android probably forbids something: look for `Operation not permitted` and `Function not implemented`.
 - **"This device can't run Linux":** the app is on an SD card, or the system forbids `ptrace`. For anything else, open an issue with the line `PRoot support check`.
 
 ## When the app closes by itself

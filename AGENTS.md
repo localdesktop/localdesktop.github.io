@@ -6,7 +6,7 @@ Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in PR
 
 | Path | What |
 |---|---|
-| `src/android/` | The app: `main.rs` (`android_main`), `app/` (main loop), `desktop/` (compositor, shell, our own apps), `proot/` (installing and starting Linux), sound, external and wireless display (Java under `java/`) |
+| `src/android/` | The app: `main.rs` (`android_main`), `app/` (main loop), `desktop/` (compositor, shell, search, our own apps), `proot/` (installing and starting Linux), and what Linux and Android share: sound, camera, files, printing, controllers, other screens (Java under `java/`). `06-understanding-the-architecture.md` in the developer manual has a map of the files |
 | `src/android/AndroidManifest.xml`, `src/android/res/` | The Android manifest and resources. **The package name comes from the manifest's `package` attribute**; don't hard-code it |
 | `src/bin/` | `build_docs` (PDF manuals) |
 | `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, proot) is `[package.metadata.android]` in `Cargo.toml` |
@@ -30,7 +30,7 @@ The repository ships an MCP server with tools for the connected Android device. 
 |---|---|
 | `devices`, `select_device`, `connect_device`, `doctor` | See devices (USB, Wi‑Fi, emulator), choose one, connect over Wi‑Fi, check the toolchain |
 | `build_apk`, `install_apk`, `app_start`, `app_stop`, `app_status` | Build, deploy, (re)start and inspect the app |
-| `logcat` | Read the app's logs only (filtered by uid, so proot and its children are included). `since: "launch"` returns everything since the last start |
+| `logcat` | Read the app's logs only (filtered by uid, so proot is included). `since: "launch"` returns everything since the last start |
 | `crash_report` | Native crashes (symbolicated), Java crashes, ANRs and Rust panics |
 | `screenshot` | See the screen. Returns an image; the full PNG is saved in `.localdesktop/screenshots/` |
 | `tap`, `swipe`, `mouse`, `type_text`, `press_key` | Interact. Coordinates default to the **last screenshot's** pixel space. `type_text` is ASCII only; chords like `ctrl+alt+t` need Android 13+ |
@@ -39,7 +39,7 @@ The repository ships an MCP server with tools for the connected Android device. 
 
 Typical loop: `screenshot` → decide → `tap` / `type_text` / `press_key` → `screenshot` to confirm. For bugs: `app_start` (or `install_apk` first) → reproduce → `logcat since=launch` → `crash_report`.
 
-Log tags: `RustStdoutStderr` (panics and stderr of Linux programs, all at level Info, so `level=W` hides them), `localdesktop::…` (Rust `log` crate, module path truncated to 23 characters; also the setup and PulseAudio, and stdout of Linux apps in debug builds). Debug builds log at Trace.
+Log tags: `RustStdoutStderr` (panics, proot and stderr of the session's shell, all at level Info, so `level=W` hides them), `localdesktop::…` (Rust `log` crate, module path truncated to 23 characters; also the setup and PulseAudio). Debug builds log at Trace. Linux apps from the dock and search don't print into the log but into `files/arch/run/user/<uid>/<app id>.log`: read it with `shell` and `runAs`.
 
 The device is chosen in this order: the tool's `serial`, then `$ANDROID_SERIAL`, then the device selected in the editor (`.localdesktop/state.json`), then the only connected device. Everything under `.localdesktop/` is local scratch and gitignored.
 

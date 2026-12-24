@@ -7,9 +7,36 @@ description: Sound, microphone, camera, screen sharing, printing, the pen and th
 
 Linux apps play where Android plays, at the same volume. To choose another speaker or headphones: **Settings** > **Phone** > **Sound output**.
 
-<!-- part: calls -->
+## Microphone and camera
 
-<!-- part: paper -->
+<!-- picture: calls-call.webp, the camera in Firefox and its symbol in the bar, as #boxed -->
+
+Android asks when an app first uses them. Until you allow it, the app gets silence and a gray picture.
+
+- **Android didn't ask, or you said no:** **Settings** > **Phone**, then **Connect** next to **Microphone** or **Camera**.
+- **Who uses them?** Tap their symbol in the bar.
+
+## Share your screen
+
+<!-- picture: sharing-picker.webp, choosing a screen or a window for a call, as #boxed -->
+
+In a call in Firefox or Chromium, pick a screen or a window. **Notifications** stay out of the picture. To stop, tap the screen symbol in the bar, then **Stop sharing**.
+
+## Print
+
+<!-- picture: paper-print.webp, Firefox prints to Android, as #boxed -->
+
+The printer **Android** opens Android's print dialog, which can also save a PDF.
+
+- **A PDF in Files:** **Print**, in its menu.
+- **Add a printer:** **Settings** > **Phone** > **Printers**.
+
+## Pen
+
+<!-- picture: paper-pen.webp, a pen in Xournal++, as #boxed -->
+
+- **Right click:** hold the pen's button and tap.
+- **Pressure and eraser:** in apps such as Xournal++.
 
 ## GPU
 
@@ -36,5 +63,12 @@ echo 'export LIBGL_ALWAYS_SOFTWARE=1' | sudo tee /etc/profile.d/gpu.sh
 
 ## What doesn't work
 
-- **Apps that only work with PipeWire or JACK**, such as EasyEffects, have no sound.
-- **Sound in the background** [pauses](/docs/user/using-the-desktop#background-and-quit).
+- **While you use another Android app** without a monitor, [sound pauses](/docs/user/using-the-desktop#background-and-quit), and the others in a call see gray instead of you, and the last picture of your screen.
+- **Apps that only work with PipeWire or JACK**, such as EasyEffects, have no sound. The same goes for cameras.
+- **USB webcams.** Apps only find **Front camera** and **Back camera**.
+- **One camera in two apps** at the same time.
+- **Sound of a shared screen.**
+- **Copies set in Firefox's print window.** Set them in Android's dialog.
+- **Landscape from some apps** is printed turned, on upright paper.
+- **The printer Android** is gone once you install `cups`.
+- **On [another desktop](/docs/user/choosing-a-desktop)**, there are no symbols for microphone and camera.

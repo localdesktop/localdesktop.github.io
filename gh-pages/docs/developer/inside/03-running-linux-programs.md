@@ -24,7 +24,7 @@ PRoot uses `ptrace`, like a debugger. On a phone, each stop takes hundreds of mi
 | About a hundred: those with a path, about users and permissions, `execve`, System V IPC | Always |
 | `sendmsg`, `recvmsg` | Always: a filter can't see the address in them |
 | `sendto`, `recvfrom` | With an address |
-| `ioctl`, `mmap` | Some for terminals and the GPU |
+| `ioctl`, `mmap` | Some for terminals, the GPU, cameras and game controllers |
 | `read`, `write`, `futex`, `poll` and all others | Never |
 
 So computing and drawing cost next to nothing, and creating many small files costs the most.
@@ -61,6 +61,9 @@ The links contain `/data/data/<package>/files/arch`, so that folder can't move.
 | `/proc/stat`, `/proc/version` and others | `FAKE_FILES` in `process.rs` |
 | Netlink sockets | One on which nothing arrives, for KWin |
 | `/dev/udmabuf` | The shared memory itself, from `ext/ioctl.rs` |
+| Cameras in `/dev` | [`ext/camera.rs`](/docs/developer/inside/bridging-sound-and-camera#camera) answers for them |
+| Game controllers in `/dev/input` | [`ext/controller.rs`](/docs/developer/inside/handling-windows-and-input#game-controllers) answers for them |
+| A name, given later, for a file made without one (`O_TMPFILE`) | The call fails, and programs take an ordinary file |
 
 If the answer to a call is another call, the program makes the new one itself, right after. A signal can come in between, so test it with a program that has a fast timer.
 
@@ -84,10 +87,9 @@ There are no others. The app passes all but `-w`:
 | `--bind=.../tmp:/dev/shm` | Android has none |
 | `--bind=/sdcard:/android` and `~/Android` | Android's files |
 | `--bind=/storage`, `/mnt/media_rw` | SD cards and USB sticks |
-
-<!-- part: bridges -->
-
-<!-- part: paper -->
+| `--bind=.../camera/NAME:/dev/videoN` | The phone's cameras |
+| `--bind=.../controllers:/dev/input` | Game controllers |
+| `--bind=.../proc/.stat:/proc/stat` and others | `FAKE_FILES` |
 
 ## Several PRoots at once
 

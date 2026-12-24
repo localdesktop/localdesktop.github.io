@@ -3,7 +3,7 @@ title: Building the shell
 description: How to change the bar, the dock, the menus and the settings of Local Desktop, and how its look reaches Linux apps.
 ---
 
-The shell is everything that isn't a window: bar, dock, launcher, overview, notifications, wallpaper. It is painted with egui, [together with the windows](/docs/developer/inside/drawing-the-desktop).
+The shell is everything that isn't a window: bar, dock, search, overview, notifications, wallpaper. It is painted with egui, [together with the windows](/docs/developer/inside/drawing-the-desktop).
 
 ## Parts that share a state
 
@@ -40,7 +40,15 @@ if widgets::menu_item(ui, "Settings") {
 - **Somebody must own `com.canonical.AppMenu.Registrar`** on D-Bus, or no app tells anything. We do.
 - **A command of LibreOffice is always gray?** Its type is missing in `VARIANTS` in `dbus/wire.rs`.
 
-<!-- part: tools -->
+## Pictures of the screen
+
+`Desktop::shoot` in `capture.rs` takes a `View`: a screen, or a window, even a covered one. Screenshots and [calls](/docs/developer/inside/bridging-sound-and-camera#sharing-the-screen) use it. The picture arrives on a thread, once the GPU is done:
+
+```rust
+if let Some(shot) = self.shoot(View::Window(id), f32::INFINITY, None) {
+    self.renderer.develop(shot, move |rows| save(rows.image()));
+}
+```
 
 ## One look for all apps
 
@@ -79,24 +87,23 @@ widgets::row(ui, "Battery percentage", |ui| {
 });
 ```
 
-**3.** What it does, in `button` in `shell/status.rs`:
+**3.** What it does, below `calendar::button` in `shell/bar.rs`:
 
 ```rust
-let mut time = Date::now().time();
-if let (true, Some(percent)) = (shared.settings.battery_percent, state.battery) {
-    time = format!("{percent}%  {time}");
+let battery = crate::android::desktop::system::state().and_then(|it| it.battery);
+if let (true, Some(percent)) = (self.shared.settings.battery_percent, battery) {
+    right.colored_label(theme::LIGHT, format!("{percent}%"));
 }
-let time = ui.painter().layout_no_wrap(time, theme::font(), color);
 ```
 
-It is saved whenever it changes:
+It is saved whenever it changes, and read again when a Linux program writes it:
 
 ```sh
 adb shell "run-as io.github.localdesktop sh -c 'cat files/arch/home/*/.config/localdesktop.json'"
 ```
 
-- **More than painting:** compare it with `before` in `Shell::draw`, as `layout()` does.
-- **For Linux apps:** add it to `look` there, so that `apply_theme` runs.
+- **More than painting:** compare it with `before` in `Shell::draw`, as `sizes` does.
+- **For the look of Linux apps:** add it to `look` there, so that `apply_theme` runs.
 
 ## Traps
 
@@ -104,15 +111,28 @@ adb shell "run-as io.github.localdesktop sh -c 'cat files/arch/home/*/.config/lo
 - **An `Area` over the whole screen takes every click,** even where it is transparent, unless it has `interactable(false)`.
 - **Fingers can't hover, and need 32 points.**
 - **While another desktop runs, there is no shell** and no D-Bus service (`is_guest`).
+- **A menu that asks for a picture is still open.** `Camera` in `screenshot.rs` waits for the pass after it.
+- **Menus of apps stay invisible until the app has filled them,** for 150 ms at most (`Bar::show`). Call `Bus::open_menu` only if `opens`.
+- **Never end the process of an X11 window.** It is `xwayland-satellite`, for all of them. `processes.rs` finds an app by `LOCALDESKTOP_APP` in its environment.
 - **Quote names of files** with `quote` from `session.rs`. `Action::Run` is a shell command.
 - **An app is in the dock twice, or without its icon?** Its app id fits no `.desktop` file (`Entries::of_window`). [`WAYLAND_DEBUG=1`](/docs/developer/wayland/reading-protocols-and-logs#listening-in) shows the id.
+
+## What doesn't work
+
+- X11 apps that hang aren't found: `xwayland-satellite` answers for them.
+- **Force quit** can't end an X11 app that was started in the Terminal.
 
 ## Where to look
 
 | File in `src/android/desktop/` | What |
 |---|---|
 | `shell/mod.rs` | `Shell`, `Shared`, `Action`, the pass |
-| `shell/bar.rs`, `status.rs`, `dock.rs`, `launcher.rs`, `switcher.rs`, `notices.rs` | One part each |
+| `shell/bar.rs`, `status.rs`, `calendar.rs`, `dock.rs`, `switcher.rs`, `notices.rs` | One part each |
+| `shell/launcher.rs`, `results.rs` | Search. What it finds comes from `search/` |
 | `server/menus.rs`, `dbus/menus.rs`, `menus.rs` | Menus of apps |
+| `dbus/tray.rs`, `shell/tray.rs` | Icons of apps in the bar |
+| `capture.rs`, `shell/screenshot.rs` | Pictures of the screen |
+| `server/ping.rs`, `processes.rs`, `shell/quit.rs` | Apps that hang or stop |
+| `session.rs` | `start_app`, which starts apps and keeps [their output](/docs/developer/reading-the-logs#what-a-linux-app-prints) |
 | `entries.rs`, `pictures.rs` | List of apps, icons |
 | `settings.rs`, `apps/settings.rs` | What is stored, and its page |

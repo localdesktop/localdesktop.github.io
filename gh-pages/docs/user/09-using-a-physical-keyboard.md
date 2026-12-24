@@ -1,6 +1,6 @@
 ---
 title: Using a physical keyboard
-description: Keyboard shortcuts of the desktop, Alt+Tab and the Super key, your keyboard layout, mouse and media keys.
+description: Keyboard shortcuts of the desktop, Files and the Terminal, Alt+Tab and the Super key, your keyboard layout, mouse, media keys and game controllers.
 ---
 
 ## Shortcuts
@@ -11,29 +11,63 @@ description: Keyboard shortcuts of the desktop, Alt+Tab and the Super key, your 
 
 | Keys | Do |
 |---|---|
-| `Super` | Applications |
-| `Super+Tab` | All windows |
+| `Super`, `Super+Space` | [Search](/docs/user/searching) and all apps |
+| `Super+Tab`, `Super+W` | All windows |
 | `Alt+Tab` | Switch windows |
+| ``Alt+` `` | Switch windows of the app |
 | `Super+Left`, `Super+Right` | Left half, right half |
 | `Super+Up` | Maximize |
 | `Super+Down` | Restore or minimize |
-| `Super+D` | Show the desktop |
+| `Super+D`, `Super+M` | Show the desktop |
 | `Super+Q`, `Alt+F4` | Close the window |
+| `Super` and drag | Move the window. With the right button, resize it |
+| `Super+Ctrl+Left`, `Super+Ctrl+Right` | Previous desktop, next desktop |
+| `Super+Ctrl+Shift+Left`, `Super+Ctrl+Shift+Right` | The same, with the window |
+| `Super+Shift+Left`, `Super+Shift+Right` | Move the window to the next monitor |
 | `Super+E` | Files |
 | `Super+T`, `Ctrl+Alt+T` | Terminal |
 | `Super+I` | Settings |
+| `Super+V` | Clipboard. `Enter` pastes, `Delete` removes, `Ctrl+P` pins |
+| `Super+Shift+Space` | Next keyboard layout |
+| `Print` | Screenshot of the screen |
+| `Alt+Print` | Screenshot of the window |
+| `Shift+Print` | Screenshot of a part: drag an area, or click a window |
+| `Alt`, in the menu of an app | **Quit** becomes **Force quit** |
+
+| In Files | Do |
+|---|---|
+| `Ctrl+T`, `Ctrl+W` | New tab, close it |
+| `Ctrl+Tab` | Next tab |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
+| `Ctrl+F`, or just type | Search here and in the folders below |
+| `Ctrl+L` | Type a path |
+| `Ctrl+H` | Hidden files |
+| `Ctrl+Shift+N` | New folder |
+| `F5` | Refresh |
+| `Shift+Delete` | Delete forever |
+| `Ctrl` while you drag | Copy instead of move |
+| Middle click on a folder | Open it in a new tab |
+
+| In the Terminal | Do |
+|---|---|
+| `Ctrl+Shift+T`, `Ctrl+Tab` | New tab, next tab |
+| `Ctrl+Shift+D`, `Ctrl+Shift+E` | Split right, split down |
+| `Ctrl+Shift+Left`, and the other arrows | Go to the split there |
+| `Ctrl+Shift+W` | Close the split or the tab |
+| `Ctrl+Shift+N` | New window |
+| `Ctrl+Shift+F` | Find. `Enter` goes up, `Shift+Enter` down |
+| `Ctrl+Shift+C`, `Ctrl+Shift+V` | Copy, paste |
+| `Ctrl++`, `Ctrl+-`, `Ctrl+0` | Larger, smaller, normal text |
+| `Shift+PgUp`, `Shift+PgDn` | Scroll |
+| `Shift` while you drag | Select in programs that use the mouse, such as `htop` |
 
 </Keys>
 
-<!-- part: monitors -->
+## Change shortcuts
 
-<!-- part: files -->
+![A shortcut waits for its new keys](/img/keys-shortcuts.webp#boxed)
 
-<!-- part: terminal -->
-
-<!-- part: clipboard -->
-
-<!-- part: search -->
+In **Settings** > **Keyboard**. **Add** starts an app or a command.
 
 ## Alt+Tab and the Super key
 
@@ -49,8 +83,20 @@ Newer versions of Android give the desktop all keys, and **Settings** has no suc
 
 ## Layout
 
-On Android 13 and newer, the desktop recognizes many layouts by itself. For any other: **Settings** > **Keyboard** > **Layout** > **Change**.
+On Android 13 and newer, the desktop recognizes many layouts by itself. For any other: **Settings** > **Keyboard**, then **Add** next to **Layouts**. With several, the bar shows which one is on. Click it for the next.
 
 ## Mouse and media keys
 
-<!-- part: tools -->
+- **Pointer speed:** in **Settings** > **Mouse**. On the phone's own screen, only Android can change it.
+- **Natural scrolling:** the page follows your fingers. There is a switch for the mouse and one for the touchpad.
+- **Play, pause, next, previous:** go to the app that played last.
+
+## Game controllers
+
+Up to four, by Bluetooth or USB. Connect them before you start RetroArch or Firefox.
+
+## What doesn't work
+
+- **Chromium** doesn't find game controllers, and they don't vibrate.
+- **Buttons on headphones** while another Android app is in front.
+- **These shortcuts** on [another desktop](/docs/user/choosing-a-desktop).

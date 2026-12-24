@@ -49,8 +49,8 @@ The page is in a dialog, because the window of the activity belongs to native co
 
 | Android says | We |
 |---|---|
-| `InitWindow` | Show the page, or draw the desktop, start its session and play sound |
-| `TerminateWindow` | Release held keys, let go of the window, pause the sound |
+| `InitWindow` | Show the page, or draw the desktop, start its session, turn on sound and cameras |
+| `TerminateWindow` | Release held keys, let go of the window, pause sound and cameras |
 | `Destroy` | End the process |
 
 With a [monitor or wireless display](/docs/developer/inside/using-other-screens), desktop and sound go on in the background.
@@ -95,4 +95,4 @@ The method is static and gets the activity first. The rest can be ints, longs, b
 | `app/build.rs`, `app/run.rs` | The two backends, and what they do with each event |
 | `utils/ndk.rs` | `call_java`, `ask_java`, `with_activity` |
 | `utils/settings.rs` | The native methods of `SettingsActivity` |
-| `java/io/github/localdesktop/SetupWebView.java` | The dialog with the setup page |
+| `SetupWebView.java` | The dialog with the setup page |

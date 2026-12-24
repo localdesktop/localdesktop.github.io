@@ -53,7 +53,7 @@ node vscode-extension/bin/localdesktop.cjs tap --x 300 --y 500
 | `doctor` | Checks what a build needs |
 | `build_apk`, `install_apk` | Builds and installs |
 | `app_start`, `app_stop`, `app_status` | Starts and stops the app, lists its processes |
-| `logcat` | Only the lines of the app and its Linux programs |
+| `logcat` | Only the lines of the app. [Linux apps print into files](/docs/developer/reading-the-logs#what-a-linux-app-prints) |
 | `crash_report` | Crashes of Rust, native code and Java, with their lines in the code |
 | `screenshot`, `screen_record` | A picture, also in `.localdesktop/screenshots/`, or an MP4 |
 | `tap`, `swipe`, `mouse` | Coordinates are those of the last screenshot |

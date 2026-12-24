@@ -33,6 +33,7 @@ A JDK, Gradle and the Android SDK are only for [changes to the Java code](#java)
 | Option | What it does |
 |---|---|
 | `--debuggable`, `--no-debuggable` | Allows `run-as` and debuggers. On, except with `--release` |
+| `--package <name>` | Builds a second app, **Local Desktop Dev**, next to the installed one |
 | `--keystore <file>` | [Signs](#signing) with your key |
 | `-o <file>` | Writes the package somewhere else |
 
@@ -76,7 +77,7 @@ cargo apk --release
 termux-open target/apk/release/localdesktop.apk
 ```
 
-It doesn't work inside Local Desktop or `proot-distro`: there `cargo apk` needs the NDK, which Google doesn't publish for ARM64 Linux. [Anyone can code](/blog/2026/02/28/anyone-can-code) has the whole story.
+Inside Local Desktop or `proot-distro`, `cargo apk` needs an NDK for ARM64 Linux. [Install the result as a second app](/docs/developer/inside/serving-agents#working-inside-local-desktop), or it ends the one you work in. [Anyone can code](/blog/2026/02/28/anyone-can-code) has the whole story.
 
 ## Other platforms
 

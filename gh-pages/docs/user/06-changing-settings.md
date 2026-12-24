@@ -1,6 +1,6 @@
 ---
 title: Changing settings
-description: Dark mode, colors, sizes, your password, and the settings that are in Android.
+description: Colors, sizes, the language, your name and password, and the settings that are in Android.
 ---
 
 ## Settings on the desktop
@@ -9,27 +9,39 @@ description: Dark mode, colors, sizes, your password, and the settings that are 
 |---|---|
 | **Dark mode** | Follows Android until you change it. Some apps, such as Kate, follow when you open them again. |
 | **Accent color** | On Android 12 and newer, the first one is Android's own. |
+| **Linux apps in English** | Only there if Android has another language. Dates and paper sizes stay Android's. |
 | **Size** | Of text and buttons. Some apps are only sharp at 100%, 200% and 300%. |
+| **Desktop folder** | Its files are [on the desktop](/docs/user/using-the-desktop#files-on-the-desktop). |
 | **Volume** | The same as Android's |
-| **Layout** | For [physical keyboards](/docs/user/using-a-physical-keyboard#layout) |
+| **Displays** | Only with [several monitors](/docs/user/using-an-external-display#several-monitors), with **Size** for each |
+| **Keyboard** | [Shortcuts](/docs/user/using-a-physical-keyboard#shortcuts) and [layouts](/docs/user/using-a-physical-keyboard#layout) |
+| **Mouse** | [Speed and direction](/docs/user/using-a-physical-keyboard#mouse-and-media-keys) |
+| **Search** | [Dictionaries and extensions](/docs/user/searching#add-a-dictionary) |
+| **Agents** | [What AI agents may do](/docs/user/working-with-agents) on the desktop |
+| **Notifications on the phone** | On the page **Phone**. Shows those of Linux apps while the desktop is hidden. |
 
-<!-- part: tools -->
+## Language
 
-<!-- part: monitors -->
+![Gwenview and Applications in German](/img/session-language.webp#boxed)
 
-<!-- part: bridges -->
+Linux apps speak Android's language. Some need a package, such as `firefox-i18n-de`.
+
+**Chinese:** install `fcitx5-chinese-addons`, `fcitx5-gtk` and `fcitx5-qt`, then restart the desktop. Android's keyboard then only opens with **Keyboard**.
 
 ## Account
 
-**Change password** also helps if you forgot the old one. `root` gets the same password.
+![Android asks before sudo runs](/img/account-sudo.webp#step) ![The Account page](/img/account-settings.webp#step)
 
-Apps run as your user, not as `root`. For a command that changes the system, put `sudo` in front.
+- **`sudo`**, in front of a command, lets it change the system. It asks for the lock of your phone. Cancel to type your password instead, which doesn't show.
+- **Without a lock on the phone**, only the password works.
+- **New password:** asks for the lock too, never for the old password. `root` gets the same.
+- **Name:** changes with the next start. Your home folder moves along, and the old path still works.
+- **The desktop doesn't start?** Change both in the [settings in Android](#settings-in-android).
 
 ## Settings in Android
 
-You choose the desktop here, also when it doesn't start. From the desktop: **Settings** > **General** > **More in Android settings**. From Android:
+You [choose the desktop](/docs/user/choosing-a-desktop#switch-to-another-one) here, also when it doesn't start. From the desktop: **Settings** > **General** > **More in Android settings**. From Android:
 
 ![Touch and hold the icon](/img/settings-step-1.webp#step) ![Additional settings in the app](/img/settings-step-2.webp#step)
 
-- **Another desktop** starts after **Restart Local Desktop**. This closes all Linux apps, so save your work first.
-- **Restore defaults** only changes the wireless display.
+**Restore defaults** only changes the wireless display.

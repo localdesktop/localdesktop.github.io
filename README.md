@@ -1,8 +1,8 @@
 # Local Desktop
 
-Local Desktop helps you run a desktop Linux environment on your Android device.
+Local Desktop is an Android app that runs Arch Linux and shows its apps on a desktop of its own. It works by touch on a phone or tablet, and with a keyboard and mouse on a monitor. Root isn't needed.
 
-**Note**: It is expected that you already have a usable desktop experience, i.e., a large enough display (tablet or DEX), a physical keyboard, and optionally a mouse/trackpad. **Local Desktop aims to bridge the gap between the two platforms, not trying to "simulate" the desktop experience by introducing inconvenient interactions**.
+[Install it](https://localdesktop.github.io/docs/user/getting-started), or read the [user manual](https://localdesktop.github.io/docs/user/using-the-desktop).
 
 ## How it works
 

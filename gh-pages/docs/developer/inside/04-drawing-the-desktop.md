@@ -29,11 +29,11 @@ The loop calls `Desktop::idle`, and sleeps until the time that it returns, or un
 
 Then `draw_changes` does as little as it can:
 
-| What changed | Flag on `Server` | Work |
+| What changed | Said with | Work |
 |---|---|---|
 | Nothing you can see | none | None |
-| The picture in a window | `stale_pictures` | Paint the same triangles again |
-| A window or something of ours | `stale_layout` | A pass of egui, then paint |
+| The picture in a window | `mark_stale` | Paint the same triangles again, on its screen |
+| A window or something of ours | `stale_layout`, `request_repaint` | A pass of egui, then paint all screens |
 
 The first change after a refresh is drawn at once, all others wait for the next one. Apps may draw once per refresh, those you can't see once per second (`HIDDEN_FRAME`), and none while the desktop is in the background.
 
@@ -55,17 +55,17 @@ If the text of all apps looks soft, something places their pictures between two 
 
 On phones with an Adreno 6xx or newer, Mesa draws with the GPU, and [PRoot translates](/docs/developer/inside/running-linux-programs#the-gpu). `has_gpu` in `gpu.rs` decides. On all others, Mesa draws with the CPU.
 
-The picture comes as a dmabuf, often before the GPU has finished it. Then the last one stays on the screen, and the buffer wakes the loop. `share` in `gpu.rs` lets our GPU read it without a copy, if Android would arrange its rows the same way.
+The picture comes as a dmabuf, often before the GPU has finished it. Then the last one stays on the screen, and the buffer wakes the loop: `poll` on it says when the GPU is done, [the implicit way](/docs/developer/wayland/showing-a-window#pictures-from-the-graphics-chip). There is no `linux-drm-syncobj`. `share` in `gpu.rs` lets our GPU read it without a copy, if Android would arrange its rows the same way.
 
 [This command](/docs/user/using-the-hardware#gpu) tells who draws.
 
 ## X11 apps
 
-[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) gives every X11 window a Wayland window. `session.rs` starts it again when it ends. If no X11 app opens, look for `xwayland_satellite` in the log.
+[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) gives every X11 window a Wayland window. `session.rs` starts it again when it ends. If no X11 app opens, look for `xwayland_satellite` in [the log](/docs/developer/reading-the-logs#what-the-tags-mean). It stops if our compositor lacks `wl_shm`, `wl_subcompositor`, `xdg_wm_base` or `wp_viewporter`.
 
 ### Other desktops
 
-Another desktop is one window that fills the screen (`Server::is_guest`). Its script is in `desktops.rs`:
+`Server::is_guest` is true, and the script is in `desktops.rs`:
 
 | Desktop | How |
 |---|---|

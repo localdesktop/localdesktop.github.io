@@ -3,11 +3,21 @@ title: Using other screens
 description: How the desktop gets to a monitor or into a web browser, how the phone becomes its trackpad, and how to try both without extra hardware.
 ---
 
-On a monitor, the desktop is in a `Presentation`, a window that Android shows on another display. For a web browser, the app makes up such a display and encodes its pictures as video.
+On each monitor, the desktop is in a `Presentation`, a window that Android shows on another display. For a web browser, the app makes up such a display and encodes its pictures as video.
 
 ![From the desktop to a monitor or browser](/img/inside/other-screens.svg)
 
-<!-- part: monitors -->
+## Several monitors
+
+All screens are one area for windows and pointer, side by side. The shell draws all in one pass, which `divide` in `shell/mod.rs` cuts apart. A new picture of an app paints only its own screen (`mark_stale`).
+
+- **A part on every screen,** like the bar: loop over `server.screens`, and make its egui `Id` from `screen.id`.
+- **A new field of `Screen`:** copy it in `set_screens`, or it is lost whenever screens change.
+- **Something to remember about a screen:** store it by `Screen::name`. Android gives a monitor another id each time.
+- **Use a surface only inside `with_surfaces`,** and briefly. Android's main thread waits there before it takes one away.
+- **Origins are multiples of 4 points.** Else, edges are blurred at 125 %.
+- **Don't wait for a refresh.** Each screen has its own. With several, `FrameClock::request_after` paces the drawing with a timer.
+- **`Server::screen` never fails.** For a monitor that is gone, it returns the first screen.
 
 ## The trackpad
 
@@ -17,7 +27,7 @@ The app's own window stays on the phone and gets the touches. `TrackpadControls.
 - **The cursor** is painted by us. Android shows none there for a finger on the phone.
 - **A mouse at the phone** would move a pointer on the phone. So the bar captures it, and Android only reports how far it moved.
 - **Keys** arrive in the bar while it has a captured mouse or Android's keyboard. `forwardKey` passes them on.
-- **In the background,** Android may stop the refreshes that pace our drawing. `FrameClock::request_after` uses a timer instead.
+- **In the background,** Android may stop the refreshes that pace our drawing, so the same timer runs.
 
 ## Wireless display
 
@@ -55,10 +65,10 @@ Everyone in the network can reach the port, and who is connected controls the de
 
 ## Try it without hardware
 
-A simulated monitor, in a small window on the phone:
+Simulated monitors, each in a small window on the phone:
 
 ```sh
-adb shell settings put global overlay_display_devices 1920x1080/240
+adb shell settings put global overlay_display_devices "'1920x1080/160;1280x800/160'"
 adb shell settings delete global overlay_display_devices
 ```
 
@@ -78,11 +88,17 @@ cargo test --lib
 
 In the log, look for `Started H.264 encoder` and `WebRTC ICE state`. In Chrome, `chrome://webrtc-internals` shows frames, lost packets and delay.
 
+## What doesn't work
+
+- Apps are told 60 Hz for every screen (`describe` in `server/output.rs`).
+- Another desktop gets only the first screen (`is_guest` in `desktop/mod.rs`).
+
 ## Where to look
 
 | File | What |
 |---|---|
 | `src/android/external_display.rs`, `ExternalDisplay.java` | Displays that come and go |
+| `src/android/desktop/server/output.rs` | Screens, and what apps are told about them |
 | `TrackpadControls.java`, `src/android/desktop/gestures.rs` | The trackpad |
 | `src/android/wireless_display.rs`, `WirelessDisplay.java` | Encoder, dialog, notification |
 | `src/core/wireless/` | HTTP, pairing, WebRTC, input |

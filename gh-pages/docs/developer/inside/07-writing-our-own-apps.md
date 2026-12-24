@@ -85,8 +85,8 @@ The changes in the rest of `src/android/desktop/`:
 +            Self::Storage => Rc::new(RefCell::new(storage::Storage::new(ctx)?)),
 
  // apps/files/mod.rs
--    jobs::{Job, News},
-+    jobs::{weigh, Job, News},
+-    jobs::{name, Job, News},
++    jobs::{name, weigh, Job, News},
 
  // entries.rs, in Entry::start()
 +            (None, "storage") => Action::Open(OurApp::Storage),
@@ -115,6 +115,7 @@ A struct with the trait `App` from `apps/mod.rs`:
 | `title`, `size` | Of the window |
 | `color` | For a title bar in this color. Without one, an app has a toolbar that moves the window |
 | `menus` | Titles and keys, such as `("New tab", "Ctrl+Shift+T")`. Choosing one presses the keys |
+| `folder` | What its window shows again after a restart. `Entry::start` gets it as `file` |
 | `may_close` | False if it has to ask first |
 | `is_done` | Closes the window |
 
@@ -126,15 +127,31 @@ It reads the files of Linux directly, so it does what [PRoot](/docs/developer/in
 
 - **A path has two places on Android.** Read from `linux.content(path)`, which follows links. Rename or delete `linux.host(path)`, the link itself.
 - **Call `linux.own` for each new file.** Without PRoot's record, it belongs to whoever asks.
-- **A new command:** a variant of `Command`, its name and keys in `look`, the work in `act`.
-- **Slow work** is a `Task` in `jobs.rs`, on a thread. Add what it made to `made`, with its `Origin`, or **Undo** can't take it back.
+- **What `process::arch` binds must be in `SAME` in `linux.rs` too.** Else Files doesn't find it.
+- **State of one folder** goes into `Tab`. Jobs, dialogs and drags belong to the window.
+- **A new command:** a variant of `Command`, its name and keys in `look`, the work in `act`. If it needs tabs or bars, add it to `needs_window`: the icons on the desktop are a `Browser` too.
+- **A place in the sidebar:** `locations` in `Browser::side`.
+- **Slow work** is a `Task` in `jobs.rs`, on a thread. Add what it made to `made`, with its `Origin`, or **Undo** can't take it back. Make `Origin::New` after the last write: it holds size and date.
 - **All windows share one Undo.** **Delete forever** empties it, because undoing a copy could then remove the last one.
+- **Never run what is in a `.desktop` file.** It may be downloaded. `Entries::of_file` finds the app by its name.
+- **Change `mimeapps.list` only through `xdg.rs`.** It keeps the other lines.
+
+### Folders on servers
+
+One `rclone` in Linux speaks their protocols and takes orders on a socket. The address, such as `smb://nas/photos`, becomes a path below `/network`.
+
+- **These paths have no file on the device.** Ask `network::server(path)` first.
+- **Another protocol of rclone:** a `Kind` in `connect.rs`.
+- **Never overwrite on a server.** `Network::copy` uploads under another name.
+- **Log what rclone says as `trace`.** Other levels [leave the device](/docs/developer/understanding-the-architecture#habits-of-the-code).
 
 ## Terminal
 
 The crate `alacritty_terminal` reads the escape sequences and keeps the lines. Keys, painting, tabs, splits and search are ours.
 
 - **A new shortcut:** in `shortcut` in `terminal/mod.rs`, with Ctrl+Shift. The others belong to the shell.
+- **Run a command in a window:** `OurApp::Terminal(Some(command))`. It closes after exit code 0. Append `SHELL` to go on with a shell.
+- **Go to another split:** set its `used` to now.
 - **Start programs with `session::run`.** D-Bus and X11 refuse those from another PRoot.
 - **The end of a shell** is a window title, such as `/dev/pts/3 ended with 0`. The device can't tell, because programs in the background keep it open.
 - **One repaint for all output** since the last one (`unseen`), or a program that prints without end piles up work.
@@ -147,6 +164,14 @@ The crate `alacritty_terminal` reads the escape sequences and keeps the lines. K
 - **A gray button must take its clicks,** or they move the window: see `button` in `files/bars.rs`.
 - **Your app opens a Terminal?** Its line in `Entry::start` is missing.
 
+## What doesn't work
+
+- **Undo** of **Replace** and after a restart. **Redo** of new files: **Undo** deletes them.
+- **Extract** with a password.
+- On servers: **Share**, **Compress**, **Extract**, **New file**, and SSH keys with a passphrase.
+- Icons on Plasma and other desktops.
+- In the Terminal: pictures (Sixel, Kitty), `Shift+Enter`, and splitting what is smaller than 240 points.
+
 ## Where to look
 
 | File in `src/android/desktop/` | What |
@@ -154,5 +179,9 @@ The crate `alacritty_terminal` reads the escape sequences and keeps the lines. K
 | `apps/settings.rs` | The simplest of the three |
 | `shell/frame.rs`, `layout.rs`, `widgets.rs` | Window, toolbar and sidebar, controls |
 | `apps/files/linux.rs`, `folder.rs`, `jobs.rs` | Paths and owners, what is in a folder, changes |
-| `apps/files/types.rs` | Types of files, and the apps for them |
+| `apps/files/tab.rs`, `bars.rs`, `view.rs`, `dialogs.rs` | An open folder, what is around it, the files, menus and questions |
+| `apps/files/network.rs`, `connect.rs`, `borrowed.rs` | rclone, addresses, copies that apps have open |
+| `apps/files/desktop.rs` | Icons on the desktop |
+| `apps/files/types.rs`, `xdg.rs` | Types of files, and the apps for them |
 | `apps/terminal/pty.rs`, `view.rs`, `paint.rs` | The shell, the pointer, the cells |
+| `apps/terminal/split.rs`, `search.rs`, `keys.rs` | Splits, **Find**, what keys send |

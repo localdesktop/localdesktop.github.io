@@ -13,7 +13,16 @@ Open Local Desktop, then plug in the monitor. The desktop moves there, and the p
 - **A touch screen** clicks where you touch it.
 - **Samsung DeX starts instead:** choose **Screen mirroring** in Android's notifications, or turn off **Auto start when HDMI is connected** in the settings of DeX.
 
-<!-- part: monitors -->
+## Several monitors
+
+<!-- picture: monitors-two.webp, two monitors with a dock each, as #boxed -->
+
+Monitors and the wireless display work at the same time. Each has [desktops](/docs/user/using-the-desktop#several-desktops) of its own.
+
+- **Order and size:** **Settings** > **Displays**. Drag the monitors into the order in which they stand.
+- **Another monitor for a window:** drag it across the edge, or use **Move to**, in the menu **Window**.
+- **You unplug one:** its windows go to the leftmost monitor, or to the phone. They return with the monitor, except for those that you moved.
+- **[Files on the desktop](/docs/user/using-the-desktop#files-on-the-desktop)** are only on the first one.
 
 ## Wireless display
 
@@ -21,7 +30,7 @@ Shows the desktop in a web browser. The other device must be in the same Wi-Fi, 
 
 ![The Wireless display dialog](/img/wireless-display.webp#step)
 
-Tap the clock, then **Wireless display**. Scan the QR code with the other device, or open the address there and type the PIN. Its mouse and keyboard work on the desktop.
+Tap the symbols next to the clock, then **Wireless display**. Scan the QR code with the other device, or open the address there and type the PIN. Its mouse and keyboard work on the desktop.
 
 | To | Do this |
 |---|---|
@@ -36,12 +45,13 @@ Tap the clock, then **Wireless display**. Scan the QR code with the other device
 
 ![The phone as a trackpad](/img/external-display-trackpad.png#step)
 
-Like the [touch gestures](/docs/user/using-the-desktop#touch-gestures), except for two:
+Like the [touch gestures](/docs/user/using-the-desktop#touch-gestures), except for these:
 
 | Gesture | Does |
 |---|---|
 | Slide | Move the cursor |
 | Slide two fingers | Scroll |
+| Slide three fingers to the side | Next or previous desktop |
 
 - **The bear** shows which way is up. The button with the two arrows turns it.
 - **Android's keyboard** opens when you click a text field, or with its button.
@@ -50,4 +60,6 @@ Like the [touch gestures](/docs/user/using-the-desktop#touch-gestures), except f
 
 ## What doesn't work
 
+- **Monitors above each other:** for the desktop, they always stand side by side.
+- **Several monitors with [another desktop](/docs/user/choosing-a-desktop):** it only uses the leftmost.
 - **Smooth pictures wider than 1920 pixels** in Wireless display: they have 30 frames per second instead of 60.
