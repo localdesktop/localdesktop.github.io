@@ -16,8 +16,10 @@ use egui::{
 };
 
 use super::{
+    connect::Connect,
     is_app_image,
     jobs::{self, weigh, Answer, Task},
+    network::Network,
     part, types, words, Browser, Command, File,
 };
 use crate::android::desktop::{
@@ -50,6 +52,7 @@ pub enum Dialog {
     /// This name is taken. With whether the answer is for all others too, if there are any.
     Conflict(String, Option<bool>),
     Properties(Properties),
+    Connect(Connect),
 }
 
 pub struct Properties {
@@ -148,7 +151,10 @@ impl Browser {
                 true => Command::Extract,
                 false => Command::Compress,
             }));
-            items.push(Some(Command::Trash));
+            items.push(Some(match self.is_far() {
+                true => Command::Delete,
+                false => Command::Trash,
+            }));
         }
         items.extend([None, Some(Command::Properties)]);
         self.menu_of(ui, &items);
@@ -162,6 +168,9 @@ impl Browser {
         if self.tab().writable {
             items.extend([Command::NewFolder, Command::NewFile, Command::Paste].map(Some));
             items.extend([Some(Command::FromAndroid), None]);
+        }
+        if self.is_far() {
+            items.push(Some(Command::Refresh));
         }
         items.extend(
             [
@@ -183,6 +192,9 @@ impl Browser {
                 menu_gap(ui);
                 continue;
             };
+            if self.is_far() && Command::NEAR.contains(&command) {
+                continue;
+            }
             let (mut symbol, name, keys) = command.look();
             let is_on = match command {
                 Command::HiddenFiles => self.view.hidden_files,
@@ -220,6 +232,7 @@ impl Browser {
             Dialog::Delete(_) => QUESTION,
             Dialog::Conflict(_, None) => (280.0, 194.0),
             Dialog::Conflict(..) => (280.0, 234.0),
+            Dialog::Connect(it) => (340.0, it.height()),
             Dialog::Properties(it) => {
                 let more = if it.runs.is_some() { 1 } else { 0 };
                 (360.0, 136.0 + 28.0 * (it.lines.len() + 1 + more) as f32)
@@ -241,12 +254,12 @@ impl Browser {
                     if *always {
                         xdg::set_app(self.linux(), mime, &app.id);
                     }
-                    shared.actions.push(app.start(Some(file)));
+                    self.start(app, file, shared);
                 }
                 let cancel = buttons(&mut ui, |ui| {
                     let cancel = ui.button("Cancel").clicked();
                     let (_, name, _) = Command::OpenInAndroid.look();
-                    let in_android = ui.button(name).clicked();
+                    let in_android = !self.is_far() && ui.button(name).clicked();
                     if in_android {
                         self.asked.push(Command::OpenInAndroid);
                     }
@@ -286,6 +299,13 @@ impl Browser {
                 }
                 answer.is_some()
             }
+            Dialog::Connect(it) => {
+                let done = it.show(&mut ui, &self.tools, enter, escape);
+                if let Some(Some(folder)) = &done {
+                    self.next = Some(folder.clone());
+                }
+                done.is_some()
+            }
             Dialog::Properties(it) => {
                 self.show_properties(&mut ui, it);
                 let close = buttons(&mut ui, |ui| ui.button("Close").clicked().then_some(()));
@@ -300,8 +320,13 @@ impl Browser {
     /// Of these files, or of the open folder.
     pub fn properties(&self, mut files: Vec<File>) -> Dialog {
         let linux = self.linux();
+        let place = &self.tab().place;
+        let is_far = self.is_far();
         if files.is_empty() {
-            files.extend(self.tools.describe(&self.tab().place));
+            files.extend(match is_far {
+                true => Some(self.tools.named(place.clone(), true)),
+                false => self.tools.describe(place),
+            });
         }
         let mut lines = Vec::new();
         let mut runs = None;
@@ -322,9 +347,11 @@ impl Browser {
             if let Some(folder) = file.path.parent() {
                 lines.push(("In", folder.to_string_lossy().into_owned()));
             }
-            lines.push(("Modified", words::Date::new(file.modified).in_words()));
+            if file.modified > 0 {
+                lines.push(("Modified", words::Date::new(file.modified).in_words()));
+            }
             let mode = linux.mode(&host);
-            if !linux.is_shared(&real) {
+            if !linux.is_shared(&real) && !is_far {
                 let owner = linux
                     .record(&host)
                     .map_or(linux.user.uid, |(_, owner)| owner);
@@ -343,7 +370,22 @@ impl Browser {
         let (sender, sizes) = channel();
         let hosts: Vec<_> = files.iter().map(|it| linux.content(&it.path)).collect();
         let ctx = self.tools.ctx.clone();
+        let far = is_far.then(|| (self.tools.clone(), files.clone()));
         thread::spawn(move || {
+            if let Some((tools, files)) = far {
+                let mut total = 0;
+                let network = Network::new(&tools, || sender.send((0, false)).is_ok());
+                let counted = files.iter().all(|it| {
+                    let size = match it.is_folder {
+                        true => network.size(&it.path).map(|(size, _)| size),
+                        false => Ok(it.size),
+                    };
+                    size.map(|it| total += it).is_ok()
+                });
+                let _ = sender.send((total, counted));
+                ctx.request_repaint();
+                return;
+            }
             let mut last = Instant::now();
             let mut total = 0;
             let mut linked = HashSet::new();
@@ -425,7 +467,7 @@ fn mode_in_letters(mode: u32) -> String {
     letters.collect()
 }
 
-fn heading(ui: &mut Ui, text: &str) {
+pub fn heading(ui: &mut Ui, text: &str) {
     let color = theme::palette(ui.visuals()).text;
     let width = ui.available_width();
     let mut job = egui::text::LayoutJob::simple(text.into(), theme::bold_font(), color, width);
@@ -463,7 +505,7 @@ fn question<R>(ui: &mut Ui, text: &str, answers: impl FnOnce(&mut Ui) -> R) -> R
 }
 
 /// At the bottom right of a dialog, the most important one last.
-fn buttons<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Option<R>) -> Option<R> {
+pub fn buttons<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Option<R>) -> Option<R> {
     let all = ui.max_rect();
     let mut ui = part(ui, "answers", all.with_min_y(all.bottom() - 32.0));
     ui.with_layout(Layout::right_to_left(Align::Center), content)

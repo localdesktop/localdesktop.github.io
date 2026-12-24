@@ -41,6 +41,23 @@ pub const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// From a date in UTC such as `2026-12-24T17:46:02.5Z`: seconds since 1970, or 0 if it isn't one.
+pub fn seconds(date: &str) -> i64 {
+    let numbers: Vec<i32> = date
+        .split(['-', 'T', ':', '.', 'Z'])
+        .map_while(|it| it.parse().ok())
+        .collect();
+    let [year, month, day, hour, minute, second, ..] = numbers[..] else {
+        return 0;
+    };
+    unsafe {
+        let mut date: libc::tm = zeroed();
+        (date.tm_year, date.tm_mon, date.tm_mday) = (year - 1900, month - 1, day);
+        (date.tm_hour, date.tm_min, date.tm_sec) = (hour, minute, second);
+        libc::timegm(&mut date)
+    }
+}
+
 /// In the time zone of the phone.
 pub struct Date(pub libc::tm);
 

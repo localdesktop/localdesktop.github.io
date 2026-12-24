@@ -1,12 +1,15 @@
 //! Browses the files of the Linux system.
 
 mod bars;
+mod borrowed;
+mod connect;
 mod desktop;
 mod dialogs;
 mod documents;
 mod folder;
 mod jobs;
 mod linux;
+mod network;
 mod tab;
 mod thumbnails;
 mod types;
@@ -28,6 +31,7 @@ use egui::{Context, Id, Key, Modifiers, Pos2, Rect, Ui, UiBuilder};
 use serde::{Deserialize, Serialize};
 
 pub use self::{
+    borrowed::keep_unsent,
     desktop::{choose, desktop_folder, has_icon, offers, show_on_desktop},
     dialogs::{confirm, QUESTION},
     folder::{File, Search, Tools, PLACES},
@@ -35,8 +39,10 @@ pub use self::{
     linux::Linux,
 };
 use self::{
+    connect::Connect,
     dialogs::Dialog,
     jobs::{Answer, Change, Origin, Task},
+    network::Problem,
     tab::{Gate, Renaming, Tab},
     thumbnails::Thumbnails,
 };
@@ -126,6 +132,7 @@ enum Command {
     Properties,
     SelectAll,
     HiddenFiles,
+    Refresh,
     Search,
     TypePath,
     Back,
@@ -140,6 +147,21 @@ enum Command {
 }
 
 impl Command {
+    /// These need a file that Linux or Android can see, which one on a server isn't.
+    const NEAR: [Self; 11] = [
+        Self::Run,
+        Self::NewFile,
+        Self::Compress,
+        Self::Extract,
+        Self::Terminal,
+        Self::Print,
+        Self::Share,
+        Self::Keep,
+        Self::ShowOnDesktop,
+        Self::OpenInAndroid,
+        Self::SaveToAndroid,
+    ];
+
     /// Its symbol, its name and the keys that do the same.
     fn look(self) -> (&'static str, &'static str, &'static str) {
         match self {
@@ -171,6 +193,7 @@ impl Command {
             Self::Properties => ("info", "Properties", "Alt+Enter"),
             Self::SelectAll => ("", "Select all", "Ctrl+A"),
             Self::HiddenFiles => ("", "Hidden files", "Ctrl+H"),
+            Self::Refresh => ("", "Refresh", "F5"),
             Self::Search => ("search", "Search", "Ctrl+F"),
             Self::TypePath => ("", "Go to folder", "Ctrl+L"),
             Self::Back => ("back", "Back", "Alt+Left"),
@@ -323,6 +346,11 @@ impl Browser {
         &self.tools.linux
     }
 
+    /// In a folder on a server.
+    fn is_far(&self) -> bool {
+        network::server(&self.tab().place).is_some()
+    }
+
     fn in_trash(&self) -> bool {
         self.tab().place == self.linux().trash()
     }
@@ -375,6 +403,15 @@ impl Browser {
                 tab.go(self.tools.linux.home.clone(), &self.tools);
             }
         }
+        let tab = &mut self.tabs[self.active];
+        if tab.listing.as_ref().err() == Some(&Problem::Login.text()) && self.dialog.is_none() {
+            // The password was changed.
+            tab.listing = Err("Not connected");
+            let mut servers = network::servers(&self.tools.linux).into_iter();
+            let address = servers.find(|(it, _)| Some(&**it) == network::server(&tab.place));
+            let address = address.map(|(_, it)| it).filter(|it| !it.is_empty());
+            self.dialog = address.map(|it| Dialog::Connect(Connect::again(it)));
+        }
         let news: Vec<_> = self.job.iter().flat_map(|it| it.news.try_iter()).collect();
         for news in news {
             match news {
@@ -385,6 +422,12 @@ impl Browser {
                     let turn = self.turn.take();
                     self.remember(change, turn);
                 }
+                News::Name(folder) => {
+                    if folder.parent() == Some(&self.tab().place) {
+                        self.rename(&folder);
+                    }
+                }
+                News::Open(file, app) => shared.actions.push(app.start(Some(&file))),
                 News::Done(made, error) => {
                     self.job = None;
                     if self.turn.take().is_some() {
@@ -398,7 +441,12 @@ impl Browser {
                             tab.awaited = made.clone();
                         }
                     }
-                    self.tabs[self.active].refresh(&self.tools);
+                    for (index, tab) in self.tabs.iter_mut().enumerate() {
+                        // Nothing else tells what changed on a server.
+                        if index == self.active || network::server(&tab.place).is_some() {
+                            tab.refresh(&self.tools);
+                        }
+                    }
                     if let Some(error) = error {
                         self.tell(ui, error);
                     }
@@ -482,6 +530,7 @@ impl Browser {
         let paths: Vec<_> = files.iter().map(|it| it.path.clone()).collect();
         let changeable = !files.is_empty() && self.may_change(&files);
         let (in_trash, busy) = (self.in_trash(), self.is_busy());
+        let far = self.is_far();
         if matches!(command, Command::Open | Command::OpenWith) {
             // Perhaps an app for it was installed just now.
             shared.entries.refresh(ui.ctx());
@@ -563,7 +612,7 @@ impl Browser {
                     self.rename(&file.path);
                 }
             }
-            Command::Trash if in_trash => return self.act(Command::Delete, ui, shared),
+            Command::Trash if in_trash || far => return self.act(Command::Delete, ui, shared),
             Command::Trash if changeable => self.tasks.push_back(Task::Trash(paths)),
             Command::Delete if changeable => self.dialog = Some(Dialog::Delete(paths)),
             Command::Restore => self.tasks.push_back(Task::Restore(paths)),
@@ -669,6 +718,7 @@ impl Browser {
                 let view = &mut shared.settings.files;
                 view.hidden_files = !view.hidden_files;
             }
+            Command::Refresh => tab.refresh(&self.tools),
             Command::Search => {
                 tab.search_for(String::new(), self.view.hidden_files, &self.tools);
             }
@@ -708,6 +758,10 @@ impl Browser {
             true => ("New folder", "new folder"),
             false => ("New file", "new file"),
         };
+        if self.is_far() {
+            let wished = self.tab().place.join(title);
+            return self.tasks.push_back(Task::NewFolder(wished));
+        }
         let path = self.linux().free(&self.tab().place.join(title));
         let host = self.linux().host(&path);
         if self.linux().create(&host, folder).is_err() {
@@ -719,7 +773,7 @@ impl Browser {
 
     /// Select a new file. `name`: see `Change`.
     fn made(&mut self, path: &Path, name: &'static str) {
-        let print = jobs::print(&self.linux().host(path));
+        let print = Some(jobs::print(&self.linux().host(path)));
         let files = vec![(path.to_owned(), Origin::New(print))];
         self.remember(Change { name, files }, None);
         let tab = &mut self.tabs[self.active];
@@ -754,6 +808,8 @@ impl Browser {
         let bad = name.contains('/') || name == "." || name == ".." || linux::is_hidden(name);
         let problem = if bad {
             "This name isn't possible"
+        } else if network::server(&path).is_some() {
+            return self.tasks.push_back(Task::Rename(path, name.into()));
         } else if jobs::is_taken(&to, &from) {
             "This name is taken"
         } else if jobs::rename(&from, &to).is_err() {
@@ -776,9 +832,16 @@ impl Browser {
             Dialog::OpenWith {
                 apps, able: 1.., ..
             } => {
-                shared.actions.push(apps[0].start(Some(&file.path)));
+                self.start(&apps[0], &file.path, shared);
             }
             dialog => self.dialog = Some(dialog),
+        }
+    }
+
+    fn start(&mut self, app: &Arc<Entry>, file: &Path, shared: &mut Shared) {
+        match network::server(file) {
+            Some(_) => self.tasks.push_back(Task::Open(file.into(), app.clone())),
+            None => shared.actions.push(app.start(Some(file))),
         }
     }
 
@@ -823,7 +886,7 @@ impl Browser {
             (CTRL.plus(SHIFT), Key::Tab, Command::PreviousTab),
             (CTRL, Key::Tab, Command::NextTab),
         ];
-        const WHILE_NOT_TYPING: [(Modifiers, Key, Command); 12] = [
+        const WHILE_NOT_TYPING: [(Modifiers, Key, Command); 13] = [
             (CTRL, Key::A, Command::SelectAll),
             (CTRL, Key::X, Command::Cut),
             (CTRL, Key::C, Command::Copy),
@@ -834,6 +897,7 @@ impl Browser {
             (NONE, Key::Enter, Command::Open),
             (NONE, Key::Backspace, Command::Up),
             (NONE, Key::F2, Command::Rename),
+            (NONE, Key::F5, Command::Refresh),
             (SHIFT, Key::Delete, Command::Delete),
             (NONE, Key::Delete, Command::Trash),
         ];

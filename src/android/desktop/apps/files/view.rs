@@ -1,6 +1,6 @@
 //! The files themselves, as a grid of pictures or as a list.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use egui::{
     emath::GuiRounding as _, pos2, vec2, Align2, Color32, Id, Popup, Pos2, Rect, Response,
@@ -8,7 +8,7 @@ use egui::{
 };
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 
-use super::{part, tab::Gate, words, Browser, Command, File, Sort, Task};
+use super::{network, part, tab::Gate, words, Browser, Command, File, Sort, Task};
 use crate::android::{
     bridges::{self, Bridge, State},
     desktop::{
@@ -412,7 +412,10 @@ impl Browser {
             );
             ui.painter()
                 .galley(pos2(text.left(), cell.top() + 10.0), name, color);
-            let date = words::Date::new(file.modified).in_words();
+            let date = match file.modified {
+                0 => String::new(),
+                it => words::Date::new(it).in_words(),
+            };
             let about = match file.is_folder {
                 true => date,
                 false => format!("{date}, {}", words::size(file.size)),
@@ -576,7 +579,10 @@ impl Browser {
             _ if !linux.may_change(folder) => DndAction::empty(),
             Some(Files::Here(files)) => {
                 let same_disk = |it: &Path| linux.is_shared(it) == linux.is_shared(folder);
-                let fits = |it| !linux.shared.contains(it) && (to_trash || same_disk(it));
+                let same_server = |it: &Path| network::server(it) == network::server(folder);
+                let fits = |it: &PathBuf| {
+                    !linux.shared.contains(it) && same_server(it) && (to_trash || same_disk(it))
+                };
                 // Thousands of files are in few folders, and looking at those takes time.
                 let mut folders = files.chunk_by(|one, next| one.parent() == next.parent());
                 let moves = dragged.may_move

@@ -11,7 +11,7 @@ use egui::{Key, Ui};
 use super::{
     folder::{sort_key, File, Folder, Listing, Search, Tools},
     linux::Linux,
-    Sort, View,
+    network, Sort, View,
 };
 use crate::android::{bridges, desktop::entries::Entries};
 
@@ -69,7 +69,8 @@ impl Tab {
     pub fn open(start: PathBuf, tools: &Tools) -> Self {
         // Android may not let us look at a stick yet.
         let is_volume = bridges::volumes().iter().any(|it| it.path == start);
-        let is_folder = is_volume || tools.linux.content(&start).is_dir();
+        let is_far = network::server(&start).is_some();
+        let is_folder = is_volume || is_far || tools.linux.content(&start).is_dir();
         let place = start
             .parent()
             .filter(|_| !is_folder)
@@ -87,7 +88,7 @@ impl Tab {
             opened: Instant::now(),
             folder: Folder::open(&place, tools, true),
             above: None,
-            listing: Ok(Vec::new()),
+            listing: unread(&place),
             writable: tools.linux.may_change(&place),
             gate: None,
             back: Vec::new(),
@@ -205,6 +206,9 @@ impl Tab {
 
     /// Don't wait until the change is noticed.
     pub fn refresh(&mut self, tools: &Tools) {
+        if self.listing.is_err() {
+            self.listing = unread(&self.place);
+        }
         // By name alone, those that are shown would change places for a moment.
         let names_first = self.shown.is_empty() || !self.awaited.is_empty();
         self.folder = Folder::open(&self.place, tools, names_first);
@@ -216,8 +220,8 @@ impl Tab {
 
     fn show_folder(&mut self, path: PathBuf, tools: &Tools) {
         self.writable = tools.linux.may_change(&path);
+        self.listing = unread(&path);
         self.place = path;
-        self.listing = Ok(Vec::new());
         self.stop_search();
         self.typed_path = None;
         self.renaming = None;
@@ -237,6 +241,9 @@ impl Tab {
             self.back.push(self.place.clone());
             self.ahead.clear();
             self.show_folder(path, tools);
+        } else if network::server(&path).is_some() {
+            // Connect again.
+            self.refresh(tools);
         }
     }
 
@@ -260,9 +267,15 @@ impl Tab {
         }
     }
 
+    /// The folder that this one is in, unless there is nothing to see.
+    pub fn above(&self, linux: &Linux) -> Option<PathBuf> {
+        let above = self.place.parent()?;
+        let shows = self.place != linux.trash() && above != Path::new(network::ROOT);
+        shows.then(|| above.to_owned())
+    }
+
     pub fn go_up(&mut self, tools: &Tools) {
-        let above = self.place.parent().map(Path::to_owned);
-        if let Some(above) = above.filter(|_| self.place != tools.linux.trash()) {
+        if let Some(above) = self.above(&tools.linux) {
             let last = self.place.clone();
             self.go(above, tools);
             self.awaited.push(last);
@@ -370,5 +383,13 @@ impl Tab {
             false => self.select_only(&path),
         }
         self.reveal = true;
+    }
+}
+
+/// What to show of a folder before there is an answer. Only servers take long enough to see it.
+fn unread(place: &Path) -> Listing {
+    match network::server(place) {
+        Some(_) => Err("Loading"),
+        None => Ok(Vec::new()),
     }
 }

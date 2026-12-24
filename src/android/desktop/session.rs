@@ -17,7 +17,8 @@ use android_activity::AndroidApp;
 use rustix::fs::{mknodat, FileType, Mode, CWD};
 
 use super::{
-    entries, language::Language, processes::TAG, settings::Settings, shell::Action, system,
+    apps::files::keep_unsent, entries, language::Language, processes::TAG, settings::Settings,
+    shell::Action, system,
 };
 use crate::android::{
     camera,
@@ -81,6 +82,7 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
         let language = Language::of(&android_app, Settings::load().english_apps);
         apps::speak(&language.words);
         thread::spawn(|| {
+            keep_unsent();
             replace_known_key();
             apps::start();
         });

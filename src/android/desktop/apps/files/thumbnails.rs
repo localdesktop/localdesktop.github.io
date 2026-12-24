@@ -9,7 +9,10 @@ use std::{
 
 use egui::{TextureHandle, TextureOptions};
 
-use super::folder::{File, Tools};
+use super::{
+    folder::{File, Tools},
+    network,
+};
 use crate::android::desktop::pictures;
 
 /// Larger ones take too long and too much memory.
@@ -41,7 +44,8 @@ fn lock(work: &Mutex<Work>) -> MutexGuard<'_, Work> {
 
 impl Thumbnails {
     pub fn get(&mut self, file: &File, pixels: u32) -> Option<TextureHandle> {
-        if file.symbol != "picture" || file.size == 0 || file.size > MAX_BYTES {
+        let is_far = network::server(&file.path).is_some();
+        if file.symbol != "picture" || file.size == 0 || file.size > MAX_BYTES || is_far {
             return None;
         }
         let key = (file.path.clone(), file.modified, pixels);

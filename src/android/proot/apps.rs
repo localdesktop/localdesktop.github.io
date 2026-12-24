@@ -344,6 +344,11 @@ pub fn add(job: Job) {
     }
 }
 
+/// Whether it is still to be done.
+pub fn is_left(job: &Job) -> bool {
+    queue().jobs.contains(job)
+}
+
 pub fn stop(job: &Job) {
     let mut queue = queue();
     if queue.jobs.first() != Some(job) {
@@ -437,7 +442,7 @@ fn run(job: &Job) -> Result<(), String> {
 }
 
 /// The desktop may still be starting. One without notifications only gets the apps.
-fn notify(title: &str, replaces: u32) -> u32 {
+pub fn notify(title: &str, replaces: u32) -> u32 {
     for _ in 0..30 {
         match dbus::notify(title, replaces) {
             Ok(number) => return number,

@@ -21,12 +21,14 @@ use std::{
 };
 
 use super::{
+    borrowed::borrow,
     folder::Tools,
     linux::{is_android, is_hidden, Linux},
+    network::{self, unique, Network},
     words::Date,
 };
 use crate::android::{
-    desktop::{dbus, server::Received, session::quote},
+    desktop::{dbus, entries::Entry, server::Received, session::quote},
     proot::{
         account::{hard_link, is_owner_record, owner_record},
         process::arch,
@@ -34,13 +36,13 @@ use crate::android::{
 };
 
 /// What a file counts on top of its size, so that many small ones also make progress.
-const FILE: u64 = 4096;
+pub const FILE: u64 = 4096;
 const CHUNK: usize = 1 << 20;
 const INTO_ITSELF: &str = "it can't go into itself";
 const FROM_NOWHERE: &str = "nobody knows where it was";
 const NOT_OPEN: &str = "Android couldn't open them";
 const SAME_NAMES: &str = "two names in it only differ in case";
-const NO_LINKS: &str = "Android's storage can't hold links";
+const NO_LINKS: &str = "links can't go there";
 const TAKEN: &str = "something else has its old name";
 const CHANGED: &str = "it changed since then";
 const REPLACED: &str = "it replaced another file";
@@ -60,6 +62,11 @@ pub enum Task {
     Undo(Change),
     /// Copy a file to Android.
     Save(PathBuf, Received),
+    /// These three are for servers. Give a file another name.
+    Rename(PathBuf, OsString),
+    NewFolder(PathBuf),
+    /// Let an app have a copy of a file.
+    Open(PathBuf, Arc<Entry>),
 }
 
 impl Task {
@@ -74,6 +81,9 @@ impl Task {
             Self::Compress(..) => ("Compressing", "compress"),
             Self::Extract(..) => ("Extracting", "extract"),
             Self::Undo(change) => ("Undoing", change.name),
+            Self::Rename(..) => ("Renaming", "rename"),
+            Self::NewFolder(_) => ("Creating", "new folder"),
+            Self::Open(..) => ("Opening", "open"),
         }
     }
 }
@@ -91,8 +101,8 @@ pub struct Change {
 pub enum Origin {
     /// It was there before.
     Moved(PathBuf),
-    /// It is new, and this is its `print`.
-    New(u64),
+    /// It is new, and this is its `print`, unless its server was gone by then.
+    New(Option<u64>),
     /// It is new, and the file that had its name is gone.
     Replaced,
 }
@@ -110,6 +120,10 @@ pub enum News {
     Conflict(String, bool),
     /// It can be undone.
     Change(Change),
+    /// The user may want another name for this new folder.
+    Name(PathBuf),
+    /// This copy of a file is there for its app.
+    Open(PathBuf, Arc<Entry>),
     /// These are new, unless something went wrong.
     Done(Vec<PathBuf>, Option<String>),
 }
@@ -137,16 +151,21 @@ impl Job {
         let (sender, news) = channel();
         let (answers, receiver) = channel();
         let (label, _) = task.label();
-        let worker = Worker {
-            tools: tools.clone(),
-            progress: progress.clone(),
-            news: sender,
-            answers: receiver,
-            for_all: None,
-            several: false,
-            made: Vec::new(),
-        };
-        thread::spawn(move || worker.run(task));
+        let (tools, shown) = (tools.clone(), progress.clone());
+        thread::spawn(move || {
+            let goes_on = shown.clone();
+            let worker = Worker {
+                network: Network::new(&tools, move || !goes_on.cancelled.load(Relaxed)),
+                tools,
+                progress: shown,
+                news: sender,
+                answers: receiver,
+                for_all: None,
+                several: false,
+                made: Vec::new(),
+            };
+            worker.run(task);
+        });
         Self {
             label,
             start: Instant::now(),
@@ -167,7 +186,7 @@ impl Job {
         loop {
             match self.news.recv_timeout(patience) {
                 Ok(News::Done(made, _)) => return made,
-                Ok(News::Conflict(..) | News::Change(_)) => continue,
+                Ok(_) => continue,
                 Err(_) => {}
             }
             let done = self.progress.done.load(Relaxed);
@@ -188,6 +207,7 @@ impl Job {
 
 struct Worker {
     tools: Tools,
+    network: Network<'static>,
     progress: Arc<Progress>,
     news: Sender<News>,
     answers: Receiver<(Answer, bool)>,
@@ -215,7 +235,10 @@ impl Worker {
             Task::Trash(files) => self.each(files, Self::trash),
             Task::Restore(files) => self.each(files, Self::restore),
             Task::Delete(files) => {
-                self.expect(&files);
+                // Servers don't tell how far they are with that.
+                if !files.iter().any(|it| is_far(it)) {
+                    self.expect(&files);
+                }
                 self.each(files, |it, file| it.delete(file))
             }
             Task::Compress(command, wished) => {
@@ -240,7 +263,10 @@ impl Worker {
                 let sizes = opened.iter().map(|(_, it)| it.metadata().ok());
                 let sizes = sizes.map(|it| it.filter(fs::Metadata::is_file));
                 let total = sizes.map(|it| Some(it?.len() + FILE)).sum::<Option<_>>();
-                self.progress.total.store(total.unwrap_or(0), Relaxed);
+                // To a server they go in two steps.
+                let steps = if is_far(&folder) { 2 } else { 1 };
+                let total = total.unwrap_or(0) * steps;
+                self.progress.total.store(total, Relaxed);
                 let names = opened.iter().map(|(name, _)| name.into()).collect();
                 let mut contents = opened.iter().map(|(_, it)| it);
                 match files {
@@ -273,6 +299,28 @@ impl Worker {
                     }
                 }
             }
+            Task::Rename(file, new) => self.each(vec![file], |it, file| {
+                let folder = file.parent().unwrap_or(file);
+                it.put(file, folder, new.clone(), true).map(drop)
+            }),
+            Task::NewFolder(wished) => self.each(vec![wished], |it, wished| {
+                let made = it.free(wished)?;
+                it.network.create_folder(&made)?;
+                let origin = Origin::New(it.print(&made));
+                it.made.push((made.clone(), origin));
+                let _ = it.news.send(News::Name(made));
+                Ok(())
+            }),
+            Task::Open(file, app) => {
+                self.expect(&[file.clone()]);
+                self.each(vec![file], |it, file| {
+                    let copy = borrow(&it.network, file, |copy| {
+                        it.whole(copy, it.copy(file, copy))
+                    })?;
+                    let _ = it.news.send(News::Open(copy, app.clone()));
+                    Ok(())
+                })
+            }
         };
         let error = result.err().filter(|_| self.step(0).is_ok());
         let error = error.map(|(at, error)| {
@@ -290,7 +338,8 @@ impl Worker {
         });
         // Not what a failed command left behind and `remove` took away.
         let linux = self.tools.linux.clone();
-        self.made.retain(|(it, _)| exists(&linux.host(it)));
+        self.made
+            .retain(|(it, _)| is_far(it) || exists(&linux.host(it)));
         let made = self.made.iter().map(|(it, _)| it.clone()).collect();
         if !self.made.is_empty() {
             let files = self.made;
@@ -339,6 +388,12 @@ impl Worker {
     }
 
     fn expect(&self, files: &[PathBuf]) {
+        if files.iter().any(|it| is_far(it)) {
+            let (size, count) = self.network.weigh(files).unwrap_or_default();
+            let total = &self.progress.total;
+            total.fetch_add(size + count * FILE, Relaxed);
+            return;
+        }
         for file in files {
             weigh(&self.linux().host(file), &mut |_, size| {
                 self.progress.total.fetch_add(size + FILE, Relaxed);
@@ -347,11 +402,56 @@ impl Worker {
         }
     }
 
+    /// Whether this is a folder, if it is there. All of these know what to do with a server.
+    fn look(&self, host: &Path) -> io::Result<Option<bool>> {
+        if is_far(host) {
+            return Ok(self.network.stat(host)?.map(|it| it.is_dir));
+        }
+        match fs::symlink_metadata(host) {
+            Ok(about) => Ok(Some(about.is_dir())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn is_taken(&self, host: &Path, file: &Path) -> io::Result<bool> {
+        if !is_far(host) {
+            return Ok(is_taken(host, file));
+        }
+        // With other letters it can be the file itself. `Network::rename` finds out.
+        let in_small = |it: &Path| it.to_string_lossy().to_lowercase();
+        Ok(in_small(host) != in_small(file) && self.look(host)?.is_some())
+    }
+
+    fn free(&self, host: &Path) -> io::Result<PathBuf> {
+        match is_far(host) {
+            true => Ok(self.network.free(host)?),
+            false => Ok(free(host)),
+        }
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        match (network::server(from), network::server(to)) {
+            (None, None) => rename(from, to),
+            (from_server, to_server) if from_server == to_server => {
+                Ok(self.network.rename(from, to)?)
+            }
+            _ => Err(io::ErrorKind::CrossesDevices.into()),
+        }
+    }
+
+    fn print(&self, host: &Path) -> Option<u64> {
+        match is_far(host) {
+            true => self.network.print(host).ok(),
+            false => Some(print(host)),
+        }
+    }
+
     /// Copy or move a file into a folder. Returns false if there was nothing to do or it was skipped.
     fn put(&mut self, from: &Path, folder: &Path, name: OsString, moves: bool) -> io::Result<bool> {
         let source = self.linux().host(from);
         let into = self.linux().content(folder);
-        let is_folder = fs::symlink_metadata(&source)?.is_dir();
+        let is_folder = self.look(&source)?.ok_or(io::ErrorKind::NotFound)?;
         if is_folder && into.starts_with(&source) {
             return Err(io::Error::other(INTO_ITSELF));
         }
@@ -373,7 +473,14 @@ impl Worker {
         }
         let nowhere = Path::new("");
         self.make(nowhere, folder, name.into(), None, &|it, target| {
-            it.whole(target, it.copy_content(content, target, 0o644))
+            if !is_far(target) {
+                return it.whole(target, it.copy_content(content, target, 0o644));
+            }
+            let copy = it.linux().content(Path::new("/tmp")).join(unique());
+            let result = it.copy_content(content, &copy, 0o600);
+            let result = result.and_then(|_| it.copy(&copy, target));
+            let _ = it.remove(&copy, false);
+            result
         })
         .map(drop)
     }
@@ -389,18 +496,22 @@ impl Worker {
         run: &dyn Fn(&Self, &Path) -> io::Result<()>,
     ) -> io::Result<bool> {
         let mut target = self.linux().content(folder).join(&name);
-        // What gets replaced stays until that worked.
-        let mut old = None;
+        // What gets replaced stays until that worked. On a server, where others need it and which
+        // may not answer later, it even keeps its name until then.
+        let (mut old, mut new) = (None, None);
         if origin.is_none() && is_same(source, &target) {
-            target = free(&target);
-        } else if is_taken(&target, source) {
+            target = self.free(&target)?;
+        } else if self.is_taken(&target, source)? {
             let mount = self.linux().real(folder).join(&name);
             match self.ask(name.to_string_lossy().into_owned())? {
                 Answer::Skip => {
-                    weigh(source, &mut |_, size| self.step(size + FILE).is_ok());
+                    // Not worth asking a server.
+                    if !is_far(source) {
+                        weigh(source, &mut |_, size| self.step(size + FILE).is_ok());
+                    }
                     return Ok(false);
                 }
-                Answer::KeepBoth => target = free(&target),
+                Answer::KeepBoth => target = self.free(&target)?,
                 Answer::Replace if source.starts_with(&target) => {
                     return Err(io::Error::other(INTO_ITSELF));
                 }
@@ -408,6 +519,7 @@ impl Worker {
                 Answer::Replace if self.linux().shared.contains(&mount) => {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }
+                Answer::Replace if is_far(&target) => new = Some(self.free(&target)?),
                 Answer::Replace => {
                     let aside = free(&target);
                     rename(&target, &aside)?;
@@ -415,8 +527,12 @@ impl Worker {
                 }
             }
         }
-        let result = run(self, &target);
-        let replaced = old.is_some();
+        let result = run(self, new.as_ref().unwrap_or(&target));
+        let result = result.and_then(|_| match &new {
+            Some(new) => Ok(self.network.replace(new, &target)?),
+            None => Ok(()),
+        });
+        let replaced = old.is_some() || new.is_some();
         match old {
             Some(old) if result.is_ok() => self.remove(&old, false)?,
             Some(old) if !exists(&target) => rename(&old, &target)?,
@@ -427,7 +543,7 @@ impl Worker {
         let origin = match origin {
             _ if replaced => Origin::Replaced,
             Some(origin) => origin,
-            None => Origin::New(print(&target)),
+            None => Origin::New(self.print(&target)),
         };
         self.made.push((made, origin));
         Ok(true)
@@ -450,7 +566,7 @@ impl Worker {
     }
 
     fn shift(&self, from: &Path, source: &Path, target: &Path) -> io::Result<()> {
-        match rename(source, target) {
+        match self.rename(source, target) {
             Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
                 self.expect(&[from.to_owned()]);
                 self.whole(target, self.copy(source, target))?;
@@ -462,14 +578,18 @@ impl Worker {
 
     /// All of a copy, or nothing.
     fn whole(&self, target: &Path, result: io::Result<()>) -> io::Result<()> {
-        // If it exists already, it is someone else's.
-        if matches!(&result, Err(error) if error.kind() != io::ErrorKind::AlreadyExists) {
+        // If it exists already, it is someone else's. On a server it has another name until then.
+        let is_ours = |it: &io::Error| it.kind() != io::ErrorKind::AlreadyExists;
+        if !is_far(target) && result.as_ref().is_err_and(is_ours) {
             let _ = self.remove(target, false);
         }
         result
     }
 
     fn copy(&self, source: &Path, target: &Path) -> io::Result<()> {
+        if is_far(source) || is_far(target) {
+            return self.transfer(source, target);
+        }
         let kind = fs::symlink_metadata(source)?.file_type();
         if kind.is_dir() {
             self.linux()
@@ -507,6 +627,21 @@ impl Worker {
         self.copy_content(&File::open(source)?, target, mode)
     }
 
+    fn transfer(&self, source: &Path, target: &Path) -> io::Result<()> {
+        let is_folder = self.look(source)?.ok_or(io::ErrorKind::NotFound)?;
+        // rclone leaves out links, and a move would lose them.
+        let has_links = !is_far(source)
+            && !weigh(source, &mut |path, _| {
+                fs::read_link(path).is_err() || hard_link(path).is_some()
+            });
+        if has_links {
+            return Err(io::Error::other(NO_LINKS));
+        }
+        let before = self.progress.done.load(Relaxed);
+        let progress = |done| self.progress.done.store(before + done, Relaxed);
+        Ok(self.network.copy(source, target, is_folder, &progress)?)
+    }
+
     fn copy_content(&self, from: &File, target: &Path, mode: u32) -> io::Result<()> {
         let to = File::create_new(target)?;
         self.pour(from, &to)?;
@@ -531,6 +666,9 @@ impl Worker {
 
     /// `counts` if this is what the progress is about.
     fn remove(&self, host: &Path, counts: bool) -> io::Result<()> {
+        if is_far(host) {
+            return Ok(self.network.remove(host)?);
+        }
         let about = fs::symlink_metadata(host)?;
         let size = if about.is_dir() {
             for entry in fs::read_dir(host)?.flatten() {
@@ -619,7 +757,9 @@ impl Worker {
     fn bring_back(&mut self, path: &Path, from: &Path) -> io::Result<()> {
         let folder = from.parent().unwrap_or(Path::new("/"));
         let host = self.linux().content(folder);
-        self.linux().create_folders(&host)?;
+        if !is_far(&host) {
+            self.linux().create_folders(&host)?;
+        }
         if self.put(path, folder, raw_name(from), true)? {
             self.forget(path);
         }
@@ -628,14 +768,16 @@ impl Worker {
 
     fn undo(&mut self, path: &Path, origin: Origin) -> io::Result<()> {
         let host = self.linux().host(path);
-        fs::symlink_metadata(&host)?;
+        self.look(&host)?.ok_or(io::ErrorKind::NotFound)?;
         match origin {
             Origin::Moved(from) if from.parent() == Some(&self.linux().trash()) => self.trash(path),
-            Origin::Moved(from) if is_taken(&self.linux().host(&from), &host) => {
+            Origin::Moved(from) if self.is_taken(&self.linux().host(&from), &host)? => {
                 Err(io::Error::other(TAKEN))
             }
             Origin::Moved(from) => self.bring_back(path, &from),
-            Origin::New(before) if print(&host) == before => self.remove(&host, false),
+            Origin::New(Some(before)) if self.print(&host) == Some(before) => {
+                self.remove(&host, false)
+            }
             Origin::New(_) => Err(io::Error::other(CHANGED)),
             Origin::Replaced => Err(io::Error::other(REPLACED)),
         }
@@ -658,7 +800,7 @@ impl Worker {
         if self.progress.cancelled.load(Relaxed) {
             let _ = self.remove(&self.linux().host(made), false);
         }
-        let origin = Origin::New(print(&self.linux().host(made)));
+        let origin = Origin::New(self.print(&self.linux().host(made)));
         self.made.push((made.to_owned(), origin));
         match status.success() {
             true => Ok(()),
@@ -736,6 +878,11 @@ pub fn print(host: &Path) -> u64 {
     all
 }
 
+/// On a server.
+fn is_far(path: &Path) -> bool {
+    network::server(path).is_some()
+}
+
 fn exists(host: &Path) -> bool {
     fs::symlink_metadata(host).is_ok()
 }
@@ -748,7 +895,7 @@ pub fn is_taken(host: &Path, file: &Path) -> bool {
 /// Both names lead to one file.
 fn is_same(one: &Path, other: &Path) -> bool {
     let id = |it| fs::symlink_metadata(it).map(|it| (it.dev(), it.ino())).ok();
-    id(one) == id(other)
+    one == other || id(one).is_some_and(|it| Some(it) == id(other))
 }
 
 pub fn name(path: &Path) -> String {
@@ -765,18 +912,24 @@ fn raw_name(path: &Path) -> OsString {
 
 /// Add a number to the name of a file until no other has it.
 pub fn free(host: &Path) -> PathBuf {
+    let mut all = numbered(host);
+    all.find(|it| !exists(it))
+        .unwrap_or_else(|| host.to_owned())
+}
+
+/// The path itself, and then with a number behind its name.
+pub fn numbered(host: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     let (raw, name) = (raw_name(host), name(host));
     let (_, end) = split_name(&name);
     let stem = raw.as_bytes().strip_suffix(end.as_bytes());
     let (stem, end) = stem.map_or((raw.as_bytes(), ""), |it| (it, end));
-    let more = (2..).map(|it| {
-        let mut name = OsStr::from_bytes(stem).to_owned();
+    let (stem, end) = (OsStr::from_bytes(stem).to_owned(), end.to_string());
+    let more = (2..).map(move |it| {
+        let mut name = stem.clone();
         name.push(format!(" {it}{end}"));
         host.with_file_name(name)
     });
-    let mut all = std::iter::once(host.to_owned()).chain(more);
-    all.find(|it| !exists(it))
-        .unwrap_or_else(|| host.to_owned())
+    std::iter::once(host.to_owned()).chain(more)
 }
 
 /// Before and from the dot of its extension.

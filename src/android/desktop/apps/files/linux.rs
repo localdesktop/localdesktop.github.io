@@ -8,6 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use super::network;
 use crate::{
     android::{
         bridges::{self, Bridge, MEDIA},
@@ -21,14 +22,15 @@ const MAX_LINKS: u32 = 40;
 const WRITE: u32 = 0o2;
 const LIST: u32 = 0o5;
 
-/// What Linux sees of Android's system as it is there.
-const SAME: [&str; 6] = [
+/// What Linux sees of Android's system as it is there, and what neither of them sees.
+const SAME: [&str; 7] = [
     "/dev",
     "/proc",
     "/sys",
     "/storage",
     "/mnt/media_rw",
     "/system/fonts",
+    network::ROOT,
 ];
 
 /// On Android's storage, also on a card or a stick. There are no owners, modes and links there.
@@ -110,6 +112,16 @@ impl Linux {
                 .chain(names)
                 .collect()
         })
+    }
+
+    /// The other way round.
+    pub fn seen(&self, host: &Path) -> PathBuf {
+        let places = [(arch_fs_root(), "/"), ("/sdcard", "/android")];
+        let mut seen = places.iter().filter_map(|(at, seen)| {
+            let rest = host.strip_prefix(at).ok()?;
+            Some(Path::new(seen).join(rest))
+        });
+        seen.next().unwrap_or_else(|| host.to_owned())
     }
 
     /// Follow all symlinks. Android can't: it would look for their targets in its own system.
@@ -203,7 +215,7 @@ impl Linux {
         let real = self.real(folder);
         let own = [&self.home, Path::new("/tmp"), Path::new("/var/tmp")];
         match self.record(&self.host_of(&real)) {
-            _ if self.is_shared(&real) => true,
+            _ if self.is_shared(&real) || network::server(&real).is_some() => true,
             _ if self.mounted(&real).is_some() => false,
             Some(record) => self.permits(record, WRITE),
             None => own.iter().any(|it| real.starts_with(it)),

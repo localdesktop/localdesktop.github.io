@@ -21,7 +21,9 @@ use rustix::{
 
 use super::{
     linux::{is_hidden, Linux},
+    network::{self, is_open, Item, Network, Problem},
     types::{symbol, Types},
+    words::seconds,
 };
 use crate::android::{desktop::entries::Entry, proot::account::hard_link};
 
@@ -85,6 +87,9 @@ impl Tools {
     }
 
     fn list(&self, folder: &Path, details: bool) -> Listing {
+        if network::server(folder).is_some() {
+            return self.list_far(folder, &Network::new(self, || true));
+        }
         const CLOSED: &str = "You can't open this folder";
         let explain = |error: io::Error| match error.kind() {
             io::ErrorKind::NotFound => "This folder doesn't exist",
@@ -117,6 +122,39 @@ impl Tools {
         Ok(files)
     }
 
+    fn list_far(&self, folder: &Path, network: &Network) -> Listing {
+        let items = network.list(folder, false).map_err(Problem::text)?;
+        // What a server calls a file must not lead out of its folder.
+        let is_name = |it: &Item| Path::new(&it.name).file_name() == Some(it.name.as_ref());
+        let items = items.into_iter().filter(is_name);
+        let files = items.map(|it| File {
+            size: it.size.max(0) as u64,
+            modified: seconds(&it.mod_time),
+            ..self.named(folder.join(&it.name), it.is_dir)
+        });
+        Ok(files.collect())
+    }
+
+    /// What is known without a look at it.
+    pub fn named(&self, path: PathBuf, is_folder: bool) -> File {
+        let name = path.file_name().map(|it| it.to_string_lossy().into_owned());
+        let name = name.unwrap_or("Linux".into());
+        File {
+            symbol: match is_folder {
+                true => self.folder_symbol(&path),
+                false => symbol(&name, self.types.by_name(&name)),
+            },
+            key: sort_key(&name),
+            name,
+            is_folder,
+            is_link: false,
+            size: 0,
+            modified: 0,
+            app: None,
+            path,
+        }
+    }
+
     pub fn describe(&self, path: &Path) -> Option<File> {
         let host = self.linux.host(path);
         let kind = fs::symlink_metadata(&host).ok()?.file_type();
@@ -131,9 +169,7 @@ impl Tools {
         kind: fs::FileType,
         details: bool,
     ) -> Option<File> {
-        let name = path.file_name().map(|it| it.to_string_lossy().into_owned());
-        let name = name.unwrap_or("Linux".into());
-        if is_hidden(&name) {
+        if is_hidden(&path.file_name().unwrap_or_default().to_string_lossy()) {
             return None;
         }
         let mut is_folder = kind.is_dir();
@@ -148,18 +184,10 @@ impl Tools {
             .as_ref()
             .and_then(|it| it.modified().ok()?.duration_since(UNIX_EPOCH).ok());
         Some(File {
-            symbol: match is_folder {
-                true => self.folder_symbol(&path),
-                false => symbol(&name, self.types.by_name(&name)),
-            },
-            key: sort_key(&name),
-            name,
-            is_folder,
             is_link,
             size: about.map_or(0, |it| it.len()),
             modified: modified.map_or(0, |it| it.as_secs() as i64),
-            app: None,
-            path,
+            ..self.named(path, is_folder)
         })
     }
 
@@ -207,11 +235,16 @@ pub struct Folder {
     listings: Receiver<Listing>,
     listing: Option<Listing>,
     watch: Option<(Arc<OwnedFd>, i32)>,
+    /// Tells the thread of a folder on a server when this is dropped.
+    _open: Option<Sender<()>>,
 }
 
 impl Folder {
     /// `names_first`: before the sizes and dates, if there are many.
     pub fn open(path: &Path, tools: &Tools, names_first: bool) -> Self {
+        if network::server(path).is_some() {
+            return Self::open_far(path.to_owned(), tools.clone());
+        }
         let host = tools.linux.content(path);
         if path == tools.linux.trash() {
             let _ = tools.linux.create_folders(&host);
@@ -239,6 +272,25 @@ impl Folder {
             listings,
             listing,
             watch,
+            _open: None,
+        }
+    }
+
+    /// Servers don't tell what changes: it is read once, and its server stays connected.
+    fn open_far(path: PathBuf, tools: Tools) -> Self {
+        let ((sender, listings), (open, closed)) = (channel(), channel());
+        thread::spawn(move || {
+            let network = Network::new(&tools, || is_open(&closed));
+            let _ = sender.send(tools.list_far(&path, &network));
+            tools.ctx.request_repaint();
+            let _ = closed.recv();
+            network.linger();
+        });
+        Self {
+            listings,
+            listing: None,
+            watch: None,
+            _open: Some(open),
         }
     }
 
@@ -353,7 +405,11 @@ fn search(
                 }
                 let fits = (all || inner != folder) && file.name.to_lowercase().contains(words);
                 if fits && count < MAX_FOUND {
-                    if let Some(mut it) = tools.describe(&file.path) {
+                    let about = match network::server(folder) {
+                        Some(_) => Some(file.clone()),
+                        None => tools.describe(&file.path),
+                    };
+                    if let Some(mut it) = about {
                         let path = file.path.strip_prefix(folder).unwrap_or(&file.path);
                         it.name = path.to_string_lossy().into_owned();
                         found.push(it);
