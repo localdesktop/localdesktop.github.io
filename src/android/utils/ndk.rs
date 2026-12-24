@@ -167,26 +167,30 @@ impl SystemFont {
     }
 
     fn ask(family: &CStr, weight: u16, text: &str) -> Option<Self> {
+        const LIBRARY: &CStr = c"libandroid.so";
         let text: Vec<u16> = match text {
             "" => vec![b'a'.into()],
             text => text.encode_utf16().collect(),
         };
         unsafe {
-            let create: extern "C" fn() -> *mut AFontMatcher = symbol(c"AFontMatcher_create")?;
-            let destroy: extern "C" fn(*mut AFontMatcher) = symbol(c"AFontMatcher_destroy")?;
+            let create: extern "C" fn() -> *mut AFontMatcher =
+                symbol(LIBRARY, c"AFontMatcher_create")?;
+            let destroy: extern "C" fn(*mut AFontMatcher) =
+                symbol(LIBRARY, c"AFontMatcher_destroy")?;
             let style: extern "C" fn(*mut AFontMatcher, u16, bool) =
-                symbol(c"AFontMatcher_setStyle")?;
+                symbol(LIBRARY, c"AFontMatcher_setStyle")?;
             let find: extern "C" fn(
                 *const AFontMatcher,
                 *const c_char,
                 *const u16,
                 u32,
                 *mut u32,
-            ) -> *mut AFont = symbol(c"AFontMatcher_match")?;
+            ) -> *mut AFont = symbol(LIBRARY, c"AFontMatcher_match")?;
             let path: extern "C" fn(*const AFont) -> *const c_char =
-                symbol(c"AFont_getFontFilePath")?;
-            let index: extern "C" fn(*const AFont) -> usize = symbol(c"AFont_getCollectionIndex")?;
-            let close: extern "C" fn(*mut AFont) = symbol(c"AFont_close")?;
+                symbol(LIBRARY, c"AFont_getFontFilePath")?;
+            let index: extern "C" fn(*const AFont) -> usize =
+                symbol(LIBRARY, c"AFont_getCollectionIndex")?;
+            let close: extern "C" fn(*mut AFont) = symbol(LIBRARY, c"AFont_close")?;
 
             let matcher = create();
             style(matcher, weight, false);
@@ -204,7 +208,8 @@ impl SystemFont {
 }
 
 /// A function that this version of Android may not have.
-unsafe fn symbol<F: Copy>(name: &CStr) -> Option<F> {
-    let found = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
+pub unsafe fn symbol<F: Copy>(library: &CStr, name: &CStr) -> Option<F> {
+    let library = libc::dlopen(library.as_ptr(), libc::RTLD_NOW);
+    let found = libc::dlsym(library, name.as_ptr());
     (!found.is_null()).then(|| std::mem::transmute_copy(&found))
 }

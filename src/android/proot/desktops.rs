@@ -180,18 +180,12 @@ x11() {
     until [ -S /tmp/.X11-unix/X0 ]; do kill -0 $! || exit; sleep 0.1; done
 }
 
-# For those that draw all windows with OpenGL: the drivers of the phone's GPU can't get at the
-# memory that the windows are in.
-without_gpu() {
-    unset MESA_LOADER_DRIVER_OVERRIDE __EGL_VENDOR_LIBRARY_FILENAMES __GLX_VENDOR_LIBRARY_NAME
-}
 "#;
 
 /// It locks the screen, and searches all files for its index, unless told otherwise. Its loading
 /// screen keeps the CPU from loading, and only the user's own settings turn it off. Our desktop puts
 /// its colors away.
 const PLASMA: &str = r#"
-without_gpu
 write kscreenlockerrc <<END
 [Daemon]
 Autolock=false
@@ -215,7 +209,6 @@ WAYLAND_DISPLAY=localdesktop startplasma-wayland"#;
 /// It has no way to run in a window but the one for its developers, which shares its screen with a
 /// viewer. In a mode of its own it doesn't offer to stop that.
 const GNOME: &str = r#"
-without_gpu
 write gnome-shell/modes/localdesktop.json <<END
 {"parentMode": "user", "panel": {"left": ["activities"], "center": ["dateMenu"],
 "right": ["screenRecording", "dwellClick", "a11y", "keyboard", "quickSettings"]}}

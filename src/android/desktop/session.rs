@@ -13,9 +13,9 @@ use android_activity::AndroidApp;
 
 use super::system;
 use crate::android::proot::{
-    account, desktops,
+    account, apps, desktops,
     process::{arch, run_logged},
-    setup::{replace_known_key, setup_guest_mesa},
+    setup::replace_known_key,
 };
 
 static SHELL: Mutex<Option<PipeWriter>> = Mutex::new(None);
@@ -55,9 +55,11 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
     command.stdin(Stdio::from(commands));
     let desktop = desktops::chosen();
     let android_app = android_app.clone();
-    thread::spawn(replace_known_key);
+    thread::spawn(|| {
+        replace_known_key();
+        apps::install_picks();
+    });
     thread::spawn(move || {
-        setup_guest_mesa(&android_app);
         let started = Instant::now();
         let result = run_logged(command, |line| log::debug!("{line}"));
         log::warn!("The session ended: {result:?}");

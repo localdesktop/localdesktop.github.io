@@ -6,6 +6,7 @@
 use crate::android::{
     proot::{
         account,
+        apps::APPS,
         desktops::{Desktop, DESKTOPS},
     },
     utils::ndk::call_java,
@@ -35,7 +36,11 @@ enum Message {
     Open,
     Retry,
     Desktop(String),
-    Account { username: String, password: String },
+    Account {
+        username: String,
+        password: String,
+    },
+    Apps(Vec<String>),
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -70,6 +75,8 @@ struct Inner {
     form: Option<String>,
     /// The name and password from the form, until the user is made. They are only ever here.
     account: Option<(String, String)>,
+    /// The picked apps, or nothing until that is answered.
+    apps: Option<Vec<String>>,
     /// There is an answer that nobody has taken yet.
     answered: bool,
     error: Option<String>,
@@ -99,6 +106,7 @@ impl Inner {
             "desktops": DESKTOPS,
             "desktop": self.desktop.map(|it| it.id),
             "form": self.form,
+            "apps": self.apps.is_none().then_some(APPS),
             "error": self.error,
             "finished": self.finished,
             "steps": self.steps,
@@ -179,8 +187,8 @@ pub extern "system" fn Java_io_github_localdesktop_SetupWebView_nativeOnMessage(
 }
 
 impl Reporter {
-    /// `steps` are the titles and expected seconds of the steps this run needs. The desktop is only
-    /// asked for together with the account.
+    /// `steps` are the titles and expected seconds of the steps this run needs. The desktop and
+    /// the apps are only asked for together with the account.
     pub fn create(
         android_app: AndroidApp,
         steps: &[(&'static str, f64)],
@@ -207,6 +215,7 @@ impl Reporter {
                 desktop,
                 form: needs_account.then(String::new),
                 account: None,
+                apps: (!needs_account).then(Vec::new),
                 answered: false,
                 error: None,
                 finished: false,
@@ -272,7 +281,11 @@ impl Reporter {
         let message = message.into();
         self.with(|inner| {
             inner.push_log(&message, true);
-            for s in inner.steps.iter_mut().filter(|s| s.status == Status::Active) {
+            for s in inner
+                .steps
+                .iter_mut()
+                .filter(|s| s.status == Status::Active)
+            {
                 s.status = Status::Failed;
             }
             inner.error = Some(message);
@@ -309,6 +322,10 @@ impl Reporter {
                         inner.answered = true;
                     }
                 }
+                Ok(Message::Apps(ids)) if inner.apps.is_none() => {
+                    inner.apps = Some(ids);
+                    inner.answered = true;
+                }
                 _ => return,
             }
             inner.send_state(false);
@@ -319,7 +336,10 @@ impl Reporter {
     /// Blocks until the person taps "Try again".
     pub fn wait_for_retry(&self) {
         let inner = self.inner.lock().unwrap();
-        drop(self.received.wait_while(inner, |inner| inner.error.is_some()));
+        drop(
+            self.received
+                .wait_while(inner, |inner| inner.error.is_some()),
+        );
     }
 
     /// Blocks until there is an answer that wasn't there the last time.
@@ -331,6 +351,10 @@ impl Reporter {
 
     pub fn desktop(&self) -> Option<&'static Desktop> {
         self.with(|inner| inner.desktop)
+    }
+
+    pub fn apps(&self) -> Option<Vec<String>> {
+        self.with(|inner| inner.apps.clone())
     }
 
     /// The name and password, once.

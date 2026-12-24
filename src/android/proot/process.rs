@@ -1,5 +1,11 @@
 use super::{account::Account, desktops, setup::open_asset};
-use crate::android::{desktop::UDMABUF, utils::application_context::get_application_context};
+use crate::android::{
+    desktop::{
+        gpu::{chip_for_mesa, has_gpu, GPU},
+        UDMABUF,
+    },
+    utils::application_context::get_application_context,
+};
 use crate::core::config;
 use android_activity::AndroidApp;
 use std::fs;
@@ -45,9 +51,9 @@ pub const FAKE_FILES: &[(&str, &str, &str)] = &[
 fn proot() -> Command {
     let context = get_application_context();
     let libraries = &context.native_library_dir;
-    let mut process = Command::new(libraries.join("liblocaldesktop_proot.so"));
+    let mut process = Command::new(libraries.join("libproot_rs.so"));
     process
-        .env("PROOT_LOADER", libraries.join("liblocaldesktop_proot_loader.so"))
+        .env("PROOT_LOADER", libraries.join("libproot_rs_loader.so"))
         .env("PROOT_TMP_DIR", &context.data_dir);
     process
 }
@@ -87,8 +93,13 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
     let (name, home) = user.map_or(("root", "/root"), |it| (it.name.as_str(), it.home.as_str()));
     let mut process = proot();
     process
-        .args(["-r", root, "--link2symlink"])
-        .args(["--bind=/dev", "--bind=/proc", "--bind=/sys", "--bind=/system/fonts"])
+        .args(["-r", root])
+        .args([
+            "--bind=/dev",
+            "--bind=/proc",
+            "--bind=/sys",
+            "--bind=/system/fonts",
+        ])
         .arg(format!("--bind={root}/tmp:/dev/shm"));
     if get_application_context().permission_all_files_access {
         process
@@ -102,7 +113,12 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
         .arg("--bind=/proc/self/fd/1:/dev/stdout")
         .arg("--bind=/proc/self/fd/2:/dev/stderr")
         .arg(format!("--bind={root}/sys/.empty:/sys/fs/selinux"));
-    if desktops::chosen().command.is_some() {
+    if has_gpu() {
+        process.arg(format!("--bind={GPU}:/dev/dri/renderD128"));
+        if let Some(chip) = chip_for_mesa() {
+            process.env("PROOT_GPU_CHIP", chip.to_string());
+        }
+    } else if desktops::chosen().command.is_some() {
         process.arg(format!("--bind={UDMABUF}:/dev/udmabuf"));
     }
     for (fake, real, _) in FAKE_FILES {
@@ -134,7 +150,9 @@ pub fn run_logged(mut process: Command, log: impl Fn(String)) -> io::Result<Exit
     let mut child = process.stdout(Stdio::piped()).spawn()?;
     if let Some(output) = child.stdout.take() {
         for line in BufReader::new(output).split(b'\n') {
-            log(String::from_utf8_lossy(&line?).trim_end_matches('\r').to_string());
+            log(String::from_utf8_lossy(&line?)
+                .trim_end_matches('\r')
+                .to_string());
         }
     }
     child.wait()

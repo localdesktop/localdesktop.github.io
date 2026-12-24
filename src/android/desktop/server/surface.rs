@@ -2,14 +2,15 @@
 
 use std::{
     ffi::c_void,
-    os::fd::OwnedFd,
+    os::fd::{AsFd, BorrowedFd, OwnedFd},
     ptr::{null_mut, NonNull},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use egui::{emath::TSTransform, pos2, vec2, Pos2, Rect, TextureId, Vec2};
 use rustix::{
-    fs::{fstat, memfd_create, MemfdFlags},
+    event::{poll, PollFd, PollFlags},
+    fs::{fstat, memfd_create, seek, MemfdFlags, SeekFrom},
     io::write,
     mm::{mmap, munmap, MapFlags, ProtFlags},
     time::{clock_gettime, ClockId},
@@ -40,8 +41,8 @@ use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum,
 };
 
-use super::{Inert, Server};
-use crate::android::desktop::{dbus::menus::Source, windows::WindowId};
+use super::{dmabuf::sync, Inert, Server};
+use crate::android::desktop::{dbus::menus::Source, render::Image, windows::WindowId};
 
 /// Left, top, right and bottom, in the pixels of a buffer.
 pub type Area = [i32; 4];
@@ -63,6 +64,10 @@ pub struct Buffer {
     pub width: i32,
     pub height: i32,
     pub opaque: bool,
+    /// The GPU draws it: it may not be done yet.
+    is_drawn: bool,
+    /// The same memory for our GPU, if it can read it.
+    pub image: OnceLock<Option<Image>>,
 }
 
 unsafe impl Send for Buffer {}
@@ -80,6 +85,7 @@ impl Buffer {
         stride: i32,
         (width, height): (i32, i32),
         opaque: bool,
+        is_drawn: bool,
     ) -> Option<Self> {
         if offset < 0 || width <= 0 || height <= 0 || (stride as i64) < width as i64 * 4 {
             return None;
@@ -97,32 +103,64 @@ impl Buffer {
             width,
             height,
             opaque,
+            is_drawn,
+            image: OnceLock::new(),
         };
-        buffer.bytes().is_some().then_some(buffer)
+        buffer.is_whole().then_some(buffer)
     }
 
-    /// `None` if the file is too small. Clients can shrink it at any time, and reading what is
-    /// gone would crash us.
-    pub fn bytes(&self) -> Option<&[u8]> {
-        if fstat(&self.file).ok()?.st_size < self.length as i64 {
+    /// Clients can shrink their files at any time, and reading what is gone would crash us. The
+    /// memory of a GPU stays, and some versions of Linux only tell its size like this.
+    fn is_whole(&self) -> bool {
+        let size = if self.is_drawn {
+            seek(&self.file, SeekFrom::End(0)).ok()
+        } else {
+            fstat(&self.file).ok().map(|it| it.st_size as u64)
+        };
+        size.is_some_and(|it| it >= self.length as u64)
+    }
+
+    /// What the GPU draws to.
+    pub fn memory(&self) -> Option<&Arc<OwnedFd>> {
+        (self.is_drawn && self.offset == 0 && self.is_whole()).then_some(&self.file)
+    }
+
+    /// Read its pixels, if they are there.
+    pub fn read<T>(&self, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        if !self.is_whole() {
             return None;
+        }
+        if self.is_drawn {
+            sync(&self.file, true);
         }
         let memory = self.memory.as_ptr().cast::<u8>();
         let length = self.length - self.offset;
-        Some(unsafe { std::slice::from_raw_parts(memory.add(self.offset), length) })
+        let result = read(unsafe { std::slice::from_raw_parts(memory.add(self.offset), length) });
+        if self.is_drawn {
+            sync(&self.file, false);
+        }
+        Some(result)
+    }
+
+    /// The GPU still draws it: what tells when it is done.
+    fn unfinished(&self) -> Option<BorrowedFd<'_>> {
+        let mut done = [PollFd::new(&self.file, PollFlags::IN)];
+        (self.is_drawn && poll(&mut done, 0) == Ok(0)).then(|| self.file.as_fd())
     }
 
     pub(super) fn of_pixel(pixel: [u8; 4]) -> Option<Self> {
         let file = memfd_create("pixel", MemfdFlags::CLOEXEC).ok()?;
         write(&file, &pixel).ok()?;
-        Self::map(&Arc::new(file), 0, 4, (1, 1), false)
+        Self::map(&Arc::new(file), 0, 4, (1, 1), false, false)
     }
 
     /// As far as a few of its pixels tell: all of them would take too long.
     pub(super) fn is_black(&self) -> bool {
-        let bytes = self.bytes().unwrap_or_default();
-        let mut pixels = bytes.chunks_exact(4).step_by(101);
-        pixels.all(|pixel| pixel[..3] == [0; 3])
+        self.read(|bytes| {
+            let mut pixels = bytes.chunks_exact(4).step_by(101);
+            pixels.all(|pixel| pixel[..3] == [0; 3])
+        })
+        .unwrap_or(true)
     }
 }
 
@@ -198,6 +236,8 @@ pub struct Picture {
     pub texture: TextureId,
     pub size: (i32, i32),
     pub opaque: bool,
+    /// The memory is the client's.
+    pub is_shared: bool,
 }
 
 pub struct Surface {
@@ -211,6 +251,8 @@ pub struct Surface {
     /// What of it is new.
     pub damage: Vec<Area>,
     pub picture: Option<Picture>,
+    /// The buffer that the picture shares its memory with.
+    pub shown: Option<WlBuffer>,
     /// How far it moved from where it was put, if nothing else decides that.
     pub offset: Vec2,
     pub(super) pixels: (i32, i32),
@@ -245,6 +287,7 @@ impl Surface {
             buffer: None,
             damage: Vec::new(),
             picture: None,
+            shown: None,
             offset: Vec2::ZERO,
             pixels: (0, 0),
             scale: 1,
@@ -365,7 +408,6 @@ impl Server {
         let moved = surface.apply();
         let has_pixels = surface.has_pixels();
         self.stale_layout |= moved;
-        self.stale_pictures |= surface.buffer.is_some();
         self.new_callbacks |= !surface.callbacks.is_empty();
         let children = surface.stack.clone();
         let role = surface.role.clone();
@@ -427,15 +469,19 @@ impl Server {
     }
 
     /// Whose pictures can go to the GPU. A window that still draws at its new size keeps its old
-    /// ones until then.
-    pub fn new_pictures(&self) -> Vec<ObjectId> {
+    /// ones until then. `wait` gets what tells when another one is finished.
+    pub fn new_pictures(&self, mut wait: impl FnMut(BorrowedFd)) -> Vec<ObjectId> {
         let is_ready = |surface: &WlSurface| {
             let window = self.window_of_surface(surface);
             let window = window.and_then(|it| self.find(it));
             window.is_none_or(|it| self.waits_until(it).is_none())
         };
         let drawn = self.surfaces.iter().filter(|(_, it)| it.buffer.is_some());
-        let ready = drawn.filter(|(_, it)| is_ready(&it.id));
+        let ready = drawn.filter(|(_, it)| is_ready(&it.id)).filter(|(_, it)| {
+            let buffer = it.buffer.as_ref().and_then(Buffer::of);
+            let unfinished = buffer.and_then(Buffer::unfinished);
+            unfinished.map(&mut wait).is_none()
+        });
         ready.map(|(id, _)| id.clone()).collect()
     }
 
@@ -656,7 +702,7 @@ impl Dispatch<WlSurface, ()> for Server {
         server.forget_child(surface);
         server.forget_pointer(surface);
         if let Some(state) = server.surfaces.remove(&surface.id()) {
-            if let Some(buffer) = state.buffer {
+            for buffer in state.buffer.into_iter().chain(state.shown) {
                 buffer.release();
             }
             server
@@ -803,7 +849,7 @@ impl Dispatch<WlShmPool, Arc<OwnedFd>> for Server {
             WEnum::Value(Xrgb8888) => true,
             _ => return pool.post_error(wl_shm::Error::InvalidFormat, "Unsupported format"),
         };
-        match Buffer::map(file, offset, stride, (width, height), opaque) {
+        match Buffer::map(file, offset, stride, (width, height), opaque, false) {
             Some(buffer) => {
                 init.init(id, Inert(buffer));
             }

@@ -5,7 +5,7 @@ pub mod menus;
 mod wire;
 
 use std::{
-    io::{Read, Result},
+    io::{Error, Read, Result},
     path::PathBuf,
     sync::{
         mpsc::{channel, Receiver, Sender},
@@ -91,11 +91,9 @@ impl Bus {
                 // Another desktop has its own services.
                 return;
             }
-            let uid = account::current().map_or(0, |it| it.uid);
-            let path = format!("{}/run/user/{uid}/bus", arch_fs_root());
             loop {
                 // The bus starts after us, and again with every session.
-                if let Ok(reader) = service.connection.open(&path) {
+                if let Ok(reader) = service.connection.open(&socket()) {
                     if let Err(error) = service.run(reader) {
                         log::warn!("Lost D-Bus: {error}");
                     }
@@ -144,6 +142,39 @@ impl Bus {
     pub fn closed(&self, id: u32, reason: Reason) {
         let args = Args::default().number(id).number(reason as u32);
         self.signal("NotificationClosed", args);
+    }
+}
+
+fn socket() -> String {
+    let uid = account::current().map_or(0, |it| it.uid);
+    format!("{}/run/user/{uid}/bus", arch_fs_root())
+}
+
+/// Show a notification of our own on any desktop, in place of the one with that number unless it's
+/// 0. Returns the number of the new one.
+pub fn notify(title: &str, replaces: u32) -> Result<u32> {
+    let connection = Connection::default();
+    let mut reader = connection.open(&socket())?;
+    reader
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_secs(10)))?;
+    let name = NAMES[0];
+    let args = Args::default()
+        .text("Local Desktop")
+        .number(replaces)
+        .text("");
+    let args = args.text(title).text("").texts(&[]).no_options().signed(-1);
+    let (sender, answer) = channel();
+    let call = [name, "/org/freedesktop/Notifications", name, "Notify"];
+    connection.call(call, args, move |reply| {
+        let _ = sender.send(reply.first().and_then(Value::number));
+    });
+    loop {
+        connection.take(wire::read(&mut reader)?);
+        if let Ok(number) = answer.try_recv() {
+            let number = number.ok_or_else(|| Error::other("nobody shows notifications"))?;
+            return Ok(number as u32);
+        }
     }
 }
 

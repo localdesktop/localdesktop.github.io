@@ -1,5 +1,6 @@
-//! The buffers of GPUs, only for KWin: it knows no others for what it draws itself. Without a GPU
-//! they are shared memory, for which PRoot fakes a device (see `proot/tracer/src/ext/ioctl.rs`).
+//! The buffers of GPUs. Without one that Linux can use they are only for KWin, which knows no others
+//! for what it draws itself: they are shared memory then, for which PRoot fakes a device (see
+//! `proot/src/ext/ioctl.rs`).
 
 use std::{
     fs::File,
@@ -8,6 +9,7 @@ use std::{
         fd::{AsFd, OwnedFd},
         unix::fs::MetadataExt,
     },
+    ptr::from_mut,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -19,10 +21,24 @@ use wayland_protocols::wp::linux_dmabuf::zv1::server::{
 };
 use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
 
-use super::{surface::Buffer, Inert, Server};
+use super::{
+    super::gpu::{has_gpu, request, GPU},
+    surface::Buffer,
+    Inert, Server,
+};
 
 /// What takes the place of `/dev/udmabuf`. KWin compares its number with ours.
 pub const UDMABUF: &str = "/dev/null";
+
+const DMA_BUF_SYNC: u32 = 0x4008_6200;
+
+/// Before and after reading what the GPU drew.
+pub(super) fn sync(buffer: &OwnedFd, starts: bool) {
+    const READ: u64 = 1;
+    const END: u64 = 4;
+    let mut flags = if starts { READ } else { READ | END };
+    request(buffer, DMA_BUF_SYNC, from_mut(&mut flags).cast());
+}
 
 /// The names of BGRA and BGRX, one row after the other, which is modifier 0.
 const FORMATS: [u32; 2] = [u32::from_le_bytes(*b"AR24"), u32::from_le_bytes(*b"XR24")];
@@ -35,7 +51,8 @@ fn describe(feedback: &ZwpLinuxDmabufFeedbackV1) -> io::Result<()> {
         .collect();
     let mut file = File::from(memfd_create("formats", MemfdFlags::CLOEXEC)?);
     file.write_all(&table)?;
-    let device = std::fs::metadata(UDMABUF)?.rdev().to_ne_bytes().to_vec();
+    let device = if has_gpu() { GPU } else { UDMABUF };
+    let device = std::fs::metadata(device)?.rdev().to_ne_bytes().to_vec();
     feedback.format_table(file.as_fd(), table.len() as u32);
     feedback.main_device(device.clone());
     feedback.tranche_target_device(device);
@@ -66,7 +83,7 @@ impl Dispatch<ZwpLinuxDmabufV1, ()> for Server {
             }
             GetDefaultFeedback { id } | GetSurfaceFeedback { id, .. } => {
                 if let Err(error) = describe(&init.init(id, Inert(()))) {
-                    log::warn!("Failed to describe the buffers for KWin: {error}");
+                    log::warn!("Failed to describe the buffers: {error}");
                 }
             }
             _ => {}
@@ -102,13 +119,13 @@ impl Dispatch<ZwpLinuxBufferParamsV1, Plane> for Server {
             } => {
                 let buffer = plane.take().and_then(|(file, offset, stride)| {
                     let opaque = format == FORMATS[1];
-                    Buffer::map(&file, offset, stride, (width, height), opaque)
+                    Buffer::map(&file, offset, stride, (width, height), opaque, has_gpu())
                 });
                 match buffer {
                     Some(buffer) => {
                         init.init(buffer_id, Inert(buffer));
                     }
-                    None => params.post_error(InvalidWlBuffer, "This is no shared memory"),
+                    None => params.post_error(InvalidWlBuffer, "The memory can't be used"),
                 }
             }
             Create { .. } => params.failed(),

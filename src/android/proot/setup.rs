@@ -5,7 +5,7 @@ pub use progress::Reporter;
 
 use super::{
     account::{self, own, Account},
-    desktops,
+    apps, desktops,
     process::{arch, is_supported, run_logged, FAKE_FILES},
 };
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
             build::PolarBearBackend,
             event_loop::{send_event, AppUserEvent},
         },
-        desktop::{settings::Settings, shell::theme::text_on, Desktop},
+        desktop::{gpu::has_gpu, settings::Settings, shell::theme::text_on, Desktop},
         utils::{application_context::get_application_context, ndk::SystemFont},
     },
     core::config::{self, arch_fs_root, ARCH_FS_ARCHIVE},
@@ -63,6 +63,9 @@ const PACKAGES: &[&str] = &[
     "libdbusmenu-gtk3",
 ];
 
+/// Vulkan for the phone's GPU, if there is one for Linux. OpenGL comes with Mesa.
+const GPU_PACKAGE: &str = "vulkan-freedreno";
+
 /// Of the packages, the ones that don't come back when the user removes them.
 const REMOVABLE: &[&str] = &[
     "firefox",
@@ -97,9 +100,6 @@ const KNOWN_KEY: &str = "private-keys-v1.d/A3445E3CF912AF4E5B171842559258ACC0319
 
 /// Without internet, whatever failed because of that. The details are in the log.
 const OFFLINE: &str = "Check the internet connection";
-
-/// What the guest's GPU drivers need in the environment, if they work here.
-const GPU_SESSION: &str = "/opt/localdesktop-mesa/session.sh";
 
 /// The slow part of the first run, shown on the setup screen.
 #[derive(Clone, Copy)]
@@ -177,6 +177,7 @@ fn missing_packages() -> Vec<&'static str> {
     let was_removed =
         |it: &str| REMOVABLE.contains(&it) && log.contains(&format!(" installed {it} ("));
     let all = PACKAGES.iter().chain(desktops::chosen().packages).copied();
+    let all = all.chain(has_gpu().then_some(GPU_PACKAGE));
     all.filter(|it| !installed.contains(*it) && !was_removed(it))
         .collect()
 }
@@ -202,14 +203,18 @@ fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
     while let Err(error) = fetch(&client, &part, r, step) {
         failures += 1;
         if failures == 5 {
-            let cause = error.get_ref().and_then(|it| it.downcast_ref::<reqwest::Error>());
+            let cause = error
+                .get_ref()
+                .and_then(|it| it.downcast_ref::<reqwest::Error>());
             return Err(match cause {
                 Some(cause) if !cause.is_status() => OFFLINE.to_string(),
                 _ => format!("Couldn't download Arch Linux: {error}"),
             });
         }
         let wait = 3 * failures;
-        r.error(format!("The download stopped ({error}). Resuming in {wait} s."));
+        r.error(format!(
+            "The download stopped ({error}). Resuming in {wait} s."
+        ));
         thread::sleep(Duration::from_secs(wait));
     }
     fs::rename(&part, &archive).map_err(|e| format!("Couldn't save the download: {e}"))
@@ -239,7 +244,11 @@ fn fetch(
     let start = if resumed { have } else { 0 };
     let total = start + response.content_length().unwrap_or(0);
     if start > 0 {
-        r.log(format!("Resuming at {} of {}", megabytes(start), megabytes(total)));
+        r.log(format!(
+            "Resuming at {} of {}",
+            megabytes(start),
+            megabytes(total)
+        ));
     }
     let mut file = OpenOptions::new()
         .create(true)
@@ -287,7 +296,10 @@ fn unpack_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
     let archive = rootfs_archive();
     let extracted = data_dir.join("archlinux-aarch64");
     // Left by an app that was closed here. Some of its folders are read-only.
-    let _ = Command::new("chmod").args(["-R", "u+w"]).arg(&extracted).status();
+    let _ = Command::new("chmod")
+        .args(["-R", "u+w"])
+        .arg(&extracted)
+        .status();
     let _ = fs::remove_dir_all(&extracted);
 
     let file = File::open(&archive).map_err(|e| format!("Couldn't open the download: {e}"))?;
@@ -432,7 +444,9 @@ fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
         };
         if attempt < ATTEMPTS {
             let next = attempt + 1;
-            r.log(format!("Trying again in 5 s (attempt {next} of {ATTEMPTS})"));
+            r.log(format!(
+                "Trying again in 5 s (attempt {next} of {ATTEMPTS})"
+            ));
             thread::sleep(Duration::from_secs(5));
         }
     }
@@ -447,7 +461,11 @@ fn mend_package_records() {
         return;
     }
     let mut finished = Vec::new();
-    for record in fs::read_dir(package_records()).into_iter().flatten().flatten() {
+    for record in fs::read_dir(package_records())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
         let path = record.path();
         // PRoot's owner records are in there too.
         if !path.is_dir() {
@@ -481,7 +499,11 @@ fn mend_package_records() {
                 || line.contains('\t'));
             !is_file || owned.insert(line.to_string())
         };
-        let kept: String = list.lines().filter(mine).flat_map(|line| [line, "\n"]).collect();
+        let kept: String = list
+            .lines()
+            .filter(mine)
+            .flat_map(|line| [line, "\n"])
+            .collect();
         if kept != list {
             let _ = fs::write(&path, kept);
         }
@@ -560,49 +582,6 @@ pub(super) fn open_asset(android_app: &AndroidApp, name: &str) -> Option<Asset> 
     android_app.asset_manager().open(&CString::new(name).ok()?)
 }
 
-/// Turnip (Vulkan on KGSL) and Zink built by `patches/build-mesa`, unpacked to
-/// `/opt/localdesktop-mesa`. Takes seconds after an update of the app.
-pub fn setup_guest_mesa(android_app: &AndroidApp) {
-    // KGSL is Qualcomm's GPU device and the only one Android lets apps open.
-    if File::open("/dev/kgsl-3d0").is_err() {
-        return;
-    }
-    let Some(mut asset) = open_asset(android_app, "guest-mesa.tar.xz") else {
-        return;
-    };
-    let fs_root = Path::new(arch_fs_root());
-    // Unpack again only when the APK carries a different build.
-    let stamp = format!("# {} {}\n", config::VERSION, asset.length());
-    if fs::read_to_string(fs_root.join(&GPU_SESSION[1..])).is_ok_and(|it| it.ends_with(&stamp)) {
-        return;
-    }
-
-    let _ = fs::remove_dir_all(fs_root.join("opt/localdesktop-mesa"));
-    let unpacked = asset
-        .buffer()
-        .and_then(|bytes| Archive::new(XzDecoder::new(bytes)).unpack(fs_root));
-    if let Err(error) = unpacked {
-        log::warn!("Failed to unpack the guest GPU drivers: {error}");
-        return;
-    }
-
-    // glvnd finds GLX vendors by library name, so `__GLX_VENDOR_LIBRARY_NAME=localdesktop`
-    // needs the library on the default search path.
-    let glx = fs_root.join("usr/lib/libGLX_localdesktop.so.0");
-    let _ = fs::remove_file(&glx);
-    let _ = symlink("/opt/localdesktop-mesa/lib/libGLX_localdesktop.so.0", &glx);
-
-    // env.sh turns the drivers on when they find a GPU they support. Looking for it is too slow
-    // for every shell, so keep what it sets.
-    let probe = format!(
-        "{{ env -i sh -c '. /opt/localdesktop-mesa/env.sh; export -p' | grep -vE ' (OLDPWD|PWD|SHLVL)'
-        printf '{}'; }} > {GPU_SESSION}",
-        stamp.escape_default()
-    );
-    let ended = arch(&probe, None).status();
-    log::info!("Installed the guest GPU drivers: {ended:?}");
-}
-
 /// Let the user do things as root, with the password. By name too: a user made by hand in an older
 /// version may not be in the group.
 fn setup_sudo(account: &Account) {
@@ -641,9 +620,6 @@ if [ \"$USER\" = {name} ]; then
     export GTK_MODULES=appmenu-gtk-module
     # It tells its menus only by the numbers of X11 windows.
     export ELECTRON_FORCE_WINDOW_MENU_BAR=1
-    if [ \"$LOCALDESKTOP_GPU\" != 0 ] && [ -r {GPU_SESSION} ]; then
-        . {GPU_SESSION}
-    fi
 fi
 ",
             desktops::chosen().environment
@@ -746,14 +722,18 @@ exec "$@"
 "#,
         0o755,
     );
-    write_file(
-        "usr/local/bin/chromium",
-        r#"#!/bin/sh
-[ -x /usr/bin/chromium ] || { echo "chromium is not installed" >&2; exit 127; }
-exec /usr/bin/chromium --no-sandbox "$@"
-"#,
-        0o755,
-    );
+    for program in ["chromium", "chatgpt"] {
+        write_file(
+            &format!("usr/local/bin/{program}"),
+            format!(
+                "#!/bin/sh
+[ -x /usr/bin/{program} ] || {{ echo '{program} is not installed' >&2; exit 127; }}
+exec /usr/bin/{program} --no-sandbox ${{WAYLAND_DISPLAY:+--ozone-platform=wayland}} \"$@\"
+"
+            ),
+            0o755,
+        );
+    }
 }
 
 /// Files of older versions that would show up as broken apps or start programs that are gone.
@@ -769,9 +749,12 @@ fn remove_leftovers(account: &Account) {
         "usr/local/bin/localdesktop-no-sandbox-entries",
         "usr/local/bin/localdesktop-wlroots-output",
         "usr/local/bin/localdesktop-xfce-session-init",
+        "usr/lib/libGLX_localdesktop.so.0",
     ] {
         let _ = fs::remove_file(fs_root.join(file));
     }
+    // GPU drivers.
+    let _ = fs::remove_dir_all(fs_root.join("opt/localdesktop-mesa"));
     let home = account.home_dir();
     for file in [
         "Desktop/localdesktop-online-docs.desktop",
@@ -789,7 +772,8 @@ fn remove_leftovers(account: &Account) {
     // Copies of app entries with --no-sandbox added, which outlive the apps.
     let entries = fs::read_dir(home.join(".local/share/applications"));
     for entry in entries.into_iter().flatten().flatten() {
-        if fs::read_to_string(entry.path()).is_ok_and(|it| it.contains("X-LocalDesktop-NoSandbox")) {
+        if fs::read_to_string(entry.path()).is_ok_and(|it| it.contains("X-LocalDesktop-NoSandbox"))
+        {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -901,9 +885,14 @@ fn take_answers(r: &Reporter) -> Result<bool, String> {
     let account = match account::current() {
         Some(account) => account,
         None => {
+            let Some(picks) = r.apps() else {
+                return Ok(false);
+            };
             let Some((name, password)) = r.take_account() else {
                 return Ok(false);
             };
+            // First, because nothing is asked anymore once there is an account.
+            apps::pick(&picks).map_err(|e| format!("Couldn't save the choice: {e}"))?;
             match account::create(&name, &password) {
                 Ok(account) => account,
                 Err(problem) => {

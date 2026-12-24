@@ -14,10 +14,9 @@ assets = [
     "assets/unsupported.html",
     "assets/ui",
     "assets/ld-linux-aarch64.so.1",
-    "assets/guest-mesa.tar.xz",
 ]
 # Built in release for the app's target and packaged as lib<name>.so, with - as _.
-bins = [{ manifest = "proot/Cargo.toml", bins = ["localdesktop-proot", "localdesktop-proot-loader"] }]
+bins = [{ manifest = "proot/Cargo.toml", bins = ["proot-rs", "proot-rs-loader"] }]
 
 [profile.release]
 strip = true      # Automatically strip symbols from the binary.

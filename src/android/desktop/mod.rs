@@ -2,10 +2,11 @@
 
 mod apps;
 mod cursor;
-mod dbus;
+pub mod dbus;
 mod entries;
 mod frame_clock;
 mod gestures;
+pub mod gpu;
 mod keys;
 mod menus;
 mod pictures;
@@ -834,6 +835,7 @@ impl Desktop {
 
         let keyboard = self.poll_keyboard();
 
+        self.renderer.give_back_read(wake_for);
         if let Err(error) = self.display.flush_clients() {
             log::warn!("Failed to flush Wayland clients: {error}");
         }
@@ -885,7 +887,8 @@ impl Desktop {
             self.server.resize(Screen { scale, ..screen });
             self.server.resize(screen);
         }
-        for id in self.server.new_pictures() {
+        for id in self.server.new_pictures(wake_for) {
+            self.server.stale_pictures = true;
             if let Some(surface) = self.server.surfaces.get_mut(&id) {
                 self.renderer.upload(surface);
             }

@@ -94,7 +94,13 @@ impl Pacman {
                 self.hooks = (done, total);
             }
         } else if self.phase == Phase::Install {
-            for verb in ["installing ", "upgrading ", "reinstalling ", "downgrading ", "removing "] {
+            for verb in [
+                "installing ",
+                "upgrading ",
+                "reinstalling ",
+                "downgrading ",
+                "removing ",
+            ] {
                 if let Some(name) = text.strip_prefix(verb) {
                     self.changed += 1;
                     self.current = name.trim_end_matches("...").to_string();
@@ -145,11 +151,13 @@ impl Pacman {
         let Some(total) = self.weight() else {
             return 0.0;
         };
-        let done = self.plan().map(|(phase, seconds, part)| match phase.cmp(&self.phase) {
-            Ordering::Less => seconds,
-            Ordering::Equal => seconds * part,
-            Ordering::Greater => 0.0,
-        });
+        let done = self
+            .plan()
+            .map(|(phase, seconds, part)| match phase.cmp(&self.phase) {
+                Ordering::Less => seconds,
+                Ordering::Equal => seconds * part,
+                Ordering::Greater => 0.0,
+            });
         done.iter().sum::<f64>() / total
     }
 
@@ -215,4 +223,3 @@ pub fn cache_size(dir: &Path) -> u64 {
     }
     walk(dir, 1)
 }
-

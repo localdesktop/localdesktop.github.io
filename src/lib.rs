@@ -20,6 +20,7 @@ pub mod android {
     pub mod desktop;
     pub mod proot {
         pub mod account;
+        pub mod apps;
         pub mod desktops;
         pub mod process;
         pub mod setup;

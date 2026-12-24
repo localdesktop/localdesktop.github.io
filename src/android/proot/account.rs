@@ -183,7 +183,7 @@ fn hand_over(folder: &Path, moves: &[(PathBuf, PathBuf)], uid: u32) -> io::Resul
     Ok(())
 }
 
-/// Where PRoot keeps the owner and mode of a file (see `proot/tracer/src/ext/fake_id0/meta.rs`).
+/// Where PRoot keeps the owner and mode of a file (see `proot/src/ext/fake_id0/meta.rs`).
 const OWNER_RECORD: &str = ".proot-meta-file.";
 
 pub(crate) fn is_owner_record(entry: &fs::DirEntry) -> bool {
@@ -202,7 +202,7 @@ pub fn own(path: &Path, mode: u32, uid: u32) -> io::Result<()> {
 }
 
 /// The file behind a hard link: PRoot keeps those as symlinks to where it hides that file (see
-/// `proot/tracer/src/ext/link2symlink.rs`).
+/// `proot/src/ext/link2symlink.rs`).
 pub fn hard_link(path: &Path) -> Option<PathBuf> {
     let file = fs::read_link(path).ok()?;
     file.parent()?.ends_with(".proot.l2s").then_some(file)

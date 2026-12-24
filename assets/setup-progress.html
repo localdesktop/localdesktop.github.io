@@ -42,6 +42,7 @@
       }
       [data-question="desktop"] #desktop-panel,
       [data-question="account"] #account-panel,
+      [data-question="apps"] #apps-panel,
       .is-log-open #log-panel {
         display: flex;
       }
@@ -64,11 +65,11 @@
         color: inherit;
         font: 400 30px/1 "Saira", sans-serif;
       }
-      #desktops {
+      .choices {
         display: grid;
         gap: 10px;
       }
-      #desktop .button {
+      .choices + .button {
         position: sticky;
         bottom: 14px;
       }
@@ -83,6 +84,12 @@
         border-radius: 6px;
         background: #fff;
       }
+      @media (max-width: 380px) {
+        .choice {
+          gap: 8px;
+          padding: 0 12px;
+        }
+      }
       .choice:has(:checked) {
         border-color: var(--ink);
       }
@@ -91,12 +98,18 @@
         height: 20px;
         margin: 0;
         border: 2px solid #c3c7d4;
-        border-radius: 50%;
+        border-radius: 5px;
         appearance: none;
+      }
+      .choice [type="radio"] {
+        border-radius: 50%;
       }
       .choice input:checked {
         border: 6px solid var(--ink);
         background: var(--accent);
+      }
+      .choice strong {
+        white-space: nowrap;
       }
       .choice small {
         color: var(--muted);
@@ -262,10 +275,11 @@
           grid-template-columns: 1fr 1fr auto;
           align-items: end;
         }
-        #desktop {
+        #desktop,
+        #apps {
           grid-template-columns: minmax(0, 720px);
         }
-        #desktops {
+        .choices {
           grid-template-columns: 1fr 1fr;
         }
       }
@@ -319,7 +333,7 @@
         <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
         <h1 class="lid">Choose your desktop</h1>
         <form class="question sheet" id="desktop">
-          <div id="desktops"></div>
+          <div class="choices"></div>
           <button class="button">Continue</button>
         </form>
       </section>
@@ -339,6 +353,14 @@
             <button type="button" id="show">Show</button>
           </label>
           <button class="button">Create</button>
+        </form>
+      </section>
+      <section class="panel" id="apps-panel">
+        <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
+        <h1 class="lid">Add apps</h1>
+        <form class="question sheet" id="apps">
+          <div class="choices"></div>
+          <button class="button"></button>
         </form>
       </section>
       <section class="panel" id="log-panel" aria-label="Setup log">
@@ -383,7 +405,7 @@
           $("step").textContent = "Setup stopped";
           $("detail").textContent = state.error;
         } else {
-          const waits = !active && state.form !== null && state.steps.some((s) => s.status === "done");
+          const waits = !active && (state.form !== null || state.apps) && state.steps.some((s) => s.status === "done");
           $("step").textContent = active ? active.title : waits ? "Installed" : "Getting ready";
           $("detail").textContent = active ? active.detail : waits ? "Waiting for you" : "";
         }
@@ -395,8 +417,8 @@
         // Another desktop may install where this one failed
         const other = state.desktop && state.desktop !== state.desktops[0].id;
         const chooses = form === null ? failed && other : goesBack || !state.desktop;
-        ask(chooses ? "desktop" : form === null ? "" : "account");
-        if (failed && form === null && !chooses && !logOpen()) toggleLog();
+        ask(chooses ? "desktop" : form !== null ? "account" : state.apps ? "apps" : "");
+        if (failed && !document.body.dataset.question && !logOpen()) toggleLog();
       }
 
       function ask(question) {
@@ -405,17 +427,22 @@
         if (question) dataset.question = question;
         else delete dataset.question;
         if (question === "account") $("username").focus();
-        if (question === "desktop") {
-          const chosen = state.desktop || state.desktops[0].id;
-          $("desktops").innerHTML = state.desktops
-            .map(
-              ({ id, name, about, download }) => `<label class="choice">
-                <input type="radio" name="desktop" value="${id}" ${id === chosen ? "checked" : ""} />
-                <strong>${name}</strong><small>${about}</small><span>${download ? `+${download} MB` : ""}</span>
-              </label>`
-            )
-            .join("");
+        if (question === "desktop") offer(question, "radio", state.desktops, state.desktop || state.desktops[0].id);
+        if (question === "apps") {
+          offer(question, "checkbox", state.apps, "paru");
+          showPicks();
         }
+      }
+
+      function offer(question, type, choices, chosen) {
+        document.querySelector(`#${question} .choices`).innerHTML = choices
+          .map(
+            ({ id, name, about, download }) => `<label class="choice">
+              <input type="${type}" name="choice" value="${id}" ${id === chosen ? "checked" : ""} />
+              <strong>${name}</strong><small>${about}</small><span>+${download} MB</span>
+            </label>`
+          )
+          .join("");
       }
 
       function addLines(newLines) {
@@ -445,7 +472,14 @@
       $("desktop").addEventListener("submit", (event) => {
         event.preventDefault();
         goesBack = false;
-        send({ desktop: event.target.elements.desktop.value });
+        send({ desktop: event.target.elements.choice.value });
+      });
+      const picks = () => new FormData($("apps")).getAll("choice");
+      const showPicks = () => ($("apps").lastElementChild.textContent = picks().length ? "Continue" : "Skip");
+      $("apps").addEventListener("change", showPicks);
+      $("apps").addEventListener("submit", (event) => {
+        event.preventDefault();
+        send({ apps: picks() });
       });
       $("back").addEventListener("click", () => {
         goesBack = true;

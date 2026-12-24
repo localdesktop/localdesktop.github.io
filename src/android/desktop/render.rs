@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     ffi::{c_char, c_void, CString},
+    os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
     ptr::{null, null_mut},
     sync::Arc,
 };
@@ -16,8 +17,13 @@ use egui_glow::{
     Painter,
 };
 use ndk::native_window::NativeWindow;
+use rustix::event::{poll, PollFd, PollFlags};
+use wayland_server::protocol::wl_buffer::WlBuffer;
 
-use super::server::{Area, Buffer, Picture, Screen, Surface};
+use super::{
+    gpu::{look_for_hint, share},
+    server::{Area, Buffer, Picture, Screen, Surface},
+};
 
 type Egl = *mut c_void;
 
@@ -46,6 +52,22 @@ extern "C" {
     fn eglSwapBuffers(display: Egl, surface: Egl) -> u32;
     fn eglGetError() -> i32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
+    fn eglCreateImageKHR(
+        display: Egl,
+        context: Egl,
+        kind: u32,
+        buffer: *const c_void,
+        attributes: *const i32,
+    ) -> Egl;
+    fn eglDestroyImageKHR(display: Egl, image: Egl) -> u32;
+    fn eglCreateSyncKHR(display: Egl, kind: u32, attributes: *const i32) -> Egl;
+    fn eglDestroySyncKHR(display: Egl, sync: Egl) -> u32;
+    fn eglDupNativeFenceFDANDROID(display: Egl, sync: Egl) -> i32;
+}
+
+#[link(name = "GLESv2")]
+extern "C" {
+    fn glEGLImageTargetTexture2DOES(target: u32, image: Egl);
 }
 
 const NONE: i32 = 0x3038;
@@ -53,6 +75,29 @@ const CONTEXT_LOST: i32 = 0x300e;
 
 /// The texture of our own mouse pointers. egui counts its textures from 0.
 pub const CURSOR: TextureId = TextureId::Managed(u64::MAX);
+
+/// Memory of a client that our GPU can read.
+pub struct Image {
+    display: Egl,
+    image: Egl,
+}
+
+impl Image {
+    fn of(display: Egl, pixels: &Buffer) -> Option<Self> {
+        const NATIVE_BUFFER: u32 = 0x3140;
+        let size = (pixels.width, pixels.height);
+        let image = share(pixels.memory()?, size, pixels.stride, |buffer| unsafe {
+            eglCreateImageKHR(display, null_mut(), NATIVE_BUFFER, buffer, [NONE].as_ptr())
+        })?;
+        (!image.is_null()).then_some(Self { display, image })
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        unsafe { eglDestroyImageKHR(self.display, self.image) };
+    }
+}
 
 pub struct Renderer {
     display: Egl,
@@ -66,6 +111,8 @@ pub struct Renderer {
     /// next frame may still have the old size.
     pub size: (i32, i32),
     painter: Painter,
+    /// The buffers of clients that the GPU still reads, and what tells when it is done.
+    in_use: Vec<(OwnedFd, WlBuffer)>,
     /// What textures were made from, except for the one with the letters: egui has its picture.
     images: HashMap<TextureId, ImageDelta>,
     max_texture: i32,
@@ -114,6 +161,10 @@ impl Renderer {
             let size = [0x3057, 1, 0x3056, 1, NONE];
             let spare = eglCreatePbufferSurface(display, config, size.as_ptr());
             let (context, painter) = start(display, config, spare)?;
+            look_for_hint(|| {
+                painter.gl().clear(glow::COLOR_BUFFER_BIT);
+                painter.gl().flush();
+            });
             Ok(Self {
                 display,
                 config,
@@ -123,6 +174,7 @@ impl Renderer {
                 size: (0, 0),
                 max_texture: painter.gl().get_parameter_i32(glow::MAX_TEXTURE_SIZE),
                 painter,
+                in_use: Vec::new(),
                 images: HashMap::new(),
                 is_lost: false,
             })
@@ -256,39 +308,95 @@ impl Renderer {
         }
     }
 
-    /// Bring what a client drew to the GPU, and give it its buffer back.
+    /// Bring what a client drew to the GPU, and give it its buffer back when nothing needs it.
     pub fn upload(&mut self, surface: &mut Surface) {
         let Some(buffer) = surface.buffer.take() else {
             return;
         };
         let damage = std::mem::take(&mut surface.damage);
+        let mut is_shared = false;
         if let Some(pixels) = Buffer::of(&buffer) {
             let (width, height) = (pixels.width, pixels.height);
             if width <= self.max_texture && height <= self.max_texture {
-                let picture = self.picture(surface.picture, (width, height), pixels.opaque);
-                let all = Some(picture) != surface.picture;
-                let areas = if all {
-                    vec![[0, 0, width, height]]
-                } else {
-                    damage
+                let image = pixels.image.get_or_init(|| Image::of(self.display, pixels));
+                is_shared = image.is_some();
+                let picture = Picture {
+                    texture: TextureId::default(),
+                    size: (width, height),
+                    opaque: pixels.opaque,
+                    is_shared,
                 };
-                self.write(picture.texture, pixels, &areas);
+                let picture = self.picture(surface.picture, picture);
+                if let Some(image) = image {
+                    self.share(picture.texture, image);
+                } else if Some(picture) == surface.picture {
+                    self.write(picture.texture, pixels, &damage);
+                } else {
+                    self.write(picture.texture, pixels, &[[0, 0, width, height]]);
+                }
                 surface.picture = Some(picture);
             }
         }
-        buffer.release();
+        let last = surface.shown.take();
+        if let Some(last) = last.filter(|it| *it != buffer) {
+            self.give_back(last);
+        }
+        if is_shared {
+            surface.shown = Some(buffer);
+        } else {
+            buffer.release();
+        }
     }
 
-    /// The last picture if it still fits, or an empty new one.
-    fn picture(&mut self, last: Option<Picture>, size: (i32, i32), opaque: bool) -> Picture {
-        if let Some(last) = last.filter(|it| it.size == size && it.opaque == opaque) {
+    /// The GPU may still read it for the last frame.
+    fn give_back(&mut self, buffer: WlBuffer) {
+        const NATIVE_FENCE: u32 = 0x3144;
+        let done = unsafe {
+            let fence = eglCreateSyncKHR(self.display, NATIVE_FENCE, null());
+            self.painter.gl().flush();
+            let done = eglDupNativeFenceFDANDROID(self.display, fence);
+            eglDestroySyncKHR(self.display, fence);
+            done
+        };
+        if done >= 0 {
+            let done = unsafe { OwnedFd::from_raw_fd(done) };
+            self.in_use.push((done, buffer));
+        } else {
+            unsafe { self.painter.gl().finish() };
+            buffer.release();
+        }
+    }
+
+    /// Give back what the GPU has read by now. `wait` gets what tells when it has read the others.
+    pub fn give_back_read(&mut self, mut wait: impl FnMut(BorrowedFd)) {
+        self.in_use.retain(|(done, buffer)| {
+            let reads = poll(&mut [PollFd::new(done, PollFlags::IN)], 0) == Ok(0);
+            if reads {
+                wait(done.as_fd());
+            } else {
+                buffer.release();
+            }
+            reads
+        });
+    }
+
+    /// The last picture if it still fits, or a new one like this without anything in it.
+    fn picture(&mut self, last: Option<Picture>, new: Picture) -> Picture {
+        if let Some(last) = last.filter(|it| {
+            Picture {
+                texture: it.texture,
+                ..new
+            } == *it
+        }) {
             return last;
         }
         let gl = self.painter.gl().clone();
         let texture = unsafe {
             let texture = gl.create_texture().expect("Out of GPU memory");
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA8, size.0, size.1);
+            if !new.is_shared {
+                gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA8, new.size.0, new.size.1);
+            }
             #[rustfmt::skip]
             let parameters = [
                 (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
@@ -298,7 +406,7 @@ impl Renderer {
                 // Linux apps draw blue first.
                 (glow::TEXTURE_SWIZZLE_R, glow::BLUE),
                 (glow::TEXTURE_SWIZZLE_B, glow::RED),
-                (glow::TEXTURE_SWIZZLE_A, if opaque { glow::ONE } else { glow::ALPHA }),
+                (glow::TEXTURE_SWIZZLE_A, if new.opaque { glow::ONE } else { glow::ALPHA }),
             ];
             for (name, value) in parameters {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
@@ -312,15 +420,22 @@ impl Renderer {
             }
             None => self.painter.register_native_texture(texture),
         };
-        Picture {
-            texture,
-            size,
-            opaque,
+        Picture { texture, ..new }
+    }
+
+    fn share(&self, texture: TextureId, image: &Image) {
+        let gl = self.painter.gl();
+        unsafe {
+            gl.bind_texture(glow::TEXTURE_2D, self.painter.texture(texture));
+            glEGLImageTargetTexture2DOES(glow::TEXTURE_2D, image.image);
         }
     }
 
     fn write(&self, texture: TextureId, buffer: &Buffer, areas: &[Area]) {
-        let Some(bytes) = buffer.bytes() else { return };
+        buffer.read(|bytes| self.write_bytes(texture, buffer, bytes, areas));
+    }
+
+    fn write_bytes(&self, texture: TextureId, buffer: &Buffer, bytes: &[u8], areas: &[Area]) {
         let gl = self.painter.gl();
         unsafe {
             gl.bind_texture(glow::TEXTURE_2D, self.painter.texture(texture));
