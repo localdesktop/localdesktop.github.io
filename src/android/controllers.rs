@@ -38,6 +38,8 @@ const RIGHT_TRIGGER: u16 = 5;
 static CONTROLLERS: Mutex<Vec<Controller>> = Mutex::new(Vec::new());
 /// Whether a Linux app has the keys. Otherwise the controllers do nothing.
 static HEARD: AtomicBool = AtomicBool::new(true);
+/// Since `was_used` was called last.
+static USED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct Controller {
@@ -99,13 +101,22 @@ fn describe(number: usize) -> io::Result<()> {
     symlink("input", about.join("subsystem"))
 }
 
+/// Before the session starts. Only the desktop's process does it: the settings in App info have
+/// their own, and would take away what is connected.
+pub fn start() {
+    drop(prepare());
+}
+
 /// Options of PRoot.
 pub fn binds() -> [String; 2] {
-    drop(prepare());
     [
         format!("--bind={}:/dev/input", devices().display()),
         format!("--bind={}:/sys/class/input", descriptions().display()),
     ]
+}
+
+pub fn was_used() -> bool {
+    USED.swap(false, Ordering::Relaxed)
 }
 
 pub fn set_heard(heard: bool) {
@@ -183,6 +194,7 @@ pub fn on_motion(device: i32, axes: [f32; 24]) {
 
 /// Returns whether Linux has the device.
 fn change(device: i32, change: impl FnOnce(&mut Controller)) -> bool {
+    USED.store(true, Ordering::Relaxed);
     let mut controllers = controllers();
     let Some(it) = controllers.iter_mut().find(|it| it.device == Some(device)) else {
         return false;

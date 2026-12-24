@@ -97,7 +97,11 @@ pub fn start(android_app: &AndroidApp) {
     }
 }
 
-/// Nobody films while the user doesn't see the desktop. Android only sees to that if our
+pub fn is_visible() -> bool {
+    VISIBLE.load(Ordering::Relaxed)
+}
+
+/// Nobody films or records while the user doesn't see the desktop. Android only sees to that if our
 /// accessibility service is off.
 pub fn set_visible(visible: bool) {
     VISIBLE.store(visible, Ordering::Relaxed);
@@ -179,7 +183,7 @@ impl Camera {
             }
             let on = taken.elapsed() < PATIENCE;
             in_use::set(NAMES[self.which], on);
-            if on && VISIBLE.load(Ordering::Relaxed) {
+            if on && is_visible() {
                 call_java(android_app, "Camera", "film", |_| {
                     let [width, height] = size.map(|it| (it as jint).into());
                     Ok(vec![(self.which as jint).into(), width, height])

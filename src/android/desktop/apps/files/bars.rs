@@ -20,7 +20,7 @@ use crate::android::{
     desktop::{
         server::Files,
         shell::{
-            clipboard, icons, theme,
+            clipboard, icons, launcher, theme,
             widgets::{
                 self, icon_button, menu_line, search_field, section, segments, sidebar_item,
                 sidebar_offer, TabWish,
@@ -268,9 +268,7 @@ impl Browser {
         if response.changed() {
             tab.search_for(words, self.view.hidden_files, &self.tools);
         }
-        if ui.input(|it| it.key_pressed(Key::Escape)) {
-            tab.stop_search();
-        } else if response.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter)) {
+        if response.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter)) {
             self.asked.push(Command::Open);
         }
     }
@@ -302,7 +300,10 @@ impl Browser {
                 return;
             }
             self.tell(ui, "This folder doesn't exist");
-        } else if !response.lost_focus() || clipboard::is_open(ui.ctx()) {
+        } else if !response.lost_focus()
+            || clipboard::is_open(ui.ctx())
+            || launcher::is_shown(ui.ctx())
+        {
             tab.typed_path = Some(path);
         }
     }

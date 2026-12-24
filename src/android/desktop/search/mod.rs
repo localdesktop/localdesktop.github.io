@@ -36,7 +36,6 @@ use super::{
     entries::Entry,
     pictures::host_path,
     server::{Content, CopiedPicture, Server},
-    session::quote,
     shell::{phone::open, Action, Shared},
 };
 
@@ -591,8 +590,7 @@ impl Search {
             Verb::Run(command) if choice.terminal => {
                 Action::Open(OurApp::Terminal(Some(command.clone())))
             }
-            // One with a mistake doesn't end the shell of the session.
-            Verb::Run(command) => Action::Run(format!("sh -c {}", quote(command))),
+            Verb::Run(command) => Action::Run(command.clone()),
             Verb::Start(entry, None) => entry.start(None),
             Verb::Start(entry, Some(command)) => entry.run(command, None),
             Verb::Enter(id) => {

@@ -461,7 +461,8 @@ impl Browser {
             }
             self.job = task.map(|it| Job::start(it, &self.tools));
         }
-        if self.job.is_some() {
+        let asks = matches!(self.dialog, Some(Dialog::Conflict(..)));
+        if self.job.is_some() && !asks {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         let settings = &shared.settings;

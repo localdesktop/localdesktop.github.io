@@ -152,7 +152,10 @@ impl Arrival {
             }
             self.done = Some(error.map_or_else(|| Ok(files[..].into()), Err));
         }
-        ctx.request_repaint_after(Duration::from_millis(100));
+        // An error only waits for the user.
+        if !matches!(self.done, Some(Err(_))) {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         match (&self.done, &self.job) {
             (Some(Ok(what)), _) => {
                 let To::App(to, at) = &self.to else {

@@ -24,7 +24,7 @@ use crate::{
 };
 use android_activity::AndroidApp;
 use egui::Color32;
-use pacman::{Pacman, IN_BACKGROUND};
+use pacman::{Pacman, IN_BACKGROUND, UNTOUCHED};
 use progress::{megabytes, Meter};
 use std::{
     cell::LazyCell,
@@ -62,6 +62,10 @@ const PACKAGES: &[&str] = &[
 
 /// Vulkan for the phone's GPU, if there is one for Linux. OpenGL comes with Mesa.
 const GPU_PACKAGE: &str = "vulkan-freedreno";
+
+/// Only sharing the screen on our desktop needs these. An older installation gets them in the
+/// background.
+const LATER: [&str; 2] = ["wireplumber", "xdg-desktop-portal-wlr"];
 
 /// Of the packages, the ones that don't come back when the user removes them.
 const REMOVABLE: &[&str] = &[
@@ -166,7 +170,7 @@ pub fn installed() -> HashSet<String> {
 
 /// The packages that the desktop needs and doesn't have. What the user removed isn't missing:
 /// pacman wrote down that it was there.
-fn missing_packages() -> Vec<&'static str> {
+pub fn missing_packages() -> Vec<&'static str> {
     let installed = installed();
     let log = LazyCell::new(|| {
         let log = fs::read(Path::new(arch_fs_root()).join("var/log/pacman.log"));
@@ -189,12 +193,14 @@ pub fn is_needed(package: &str) -> bool {
 
 /// Whether an install was cut short.
 pub fn is_unfinished() -> bool {
-    Path::new(arch_fs_root()).join(PACMAN_COPY).exists()
+    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
+    copy.exists() && !copy.join(UNTOUCHED).exists()
 }
 
 fn desktop_installed() -> bool {
     let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
-    (!copy.exists() || copy.join(IN_BACKGROUND).exists()) && missing_packages().is_empty()
+    let can_wait = |it: &&str| desktops::chosen().command.is_none() && LATER.contains(it);
+    (!copy.exists() || copy.join(IN_BACKGROUND).exists()) && missing_packages().iter().all(can_wait)
 }
 
 fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {

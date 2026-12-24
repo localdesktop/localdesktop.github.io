@@ -330,6 +330,10 @@ fn keep_reading(
     while send(tools.list(path, true)) && watching {
         watching = watch.as_deref().is_some_and(wait_for_change);
         thread::sleep(CALM);
+        // Nobody looks at it anymore.
+        if watch.as_ref().is_some_and(|it| Arc::strong_count(it) == 1) {
+            return;
+        }
     }
 }
 

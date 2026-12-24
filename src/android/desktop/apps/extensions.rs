@@ -1,6 +1,6 @@
 //! The page about search in Settings: what was added to it, and what there is to add.
 
-use egui::{Button, Label, Margin, RichText, TextEdit, Ui};
+use egui::{Button, Label, RichText, Ui};
 
 use super::{
     settings::{title, value},
@@ -63,7 +63,7 @@ impl ExtensionsPage {
                     shared.actions.push(clone(address));
                     self.address.clear();
                 }
-                field(ui, &mut self.address, "https://", false);
+                widgets::field(ui, &mut self.address, "https://", false);
             });
         });
     }
@@ -85,16 +85,6 @@ fn clone(address: &str) -> Action {
          {{ command -v git >/dev/null || sudo pacman -Syu --needed git; }} && \
          git clone -- {address}"
     ))))
-}
-
-fn field(ui: &mut Ui, text: &mut String, hint: &str, secret: bool) -> bool {
-    let field = TextEdit::singleline(text)
-        .hint_text(hint)
-        .password(secret)
-        .background_color(theme::palette(ui.visuals()).paper)
-        .margin(Margin::symmetric(8, 6))
-        .desired_width(200.0);
-    ui.add(field).changed()
 }
 
 /// Returns whether there is more to see about it.
@@ -145,7 +135,7 @@ fn extension(
         about(ui, [it.about.clone(), by, origin.into(), trust.into()]);
         widgets::row(ui, "Keyword", |ui| {
             let mut keyword = it.keyword.clone();
-            if field(ui, &mut keyword, "", false) {
+            if widgets::field(ui, &mut keyword, "", false).changed() {
                 keyword.retain(|it| !it.is_whitespace());
                 changes.keyword = Some(keyword);
             }
@@ -153,7 +143,7 @@ fn extension(
         for option in &it.options {
             widgets::row(ui, &option.title, |ui| {
                 let answer = changes.options.entry(option.name.clone()).or_default();
-                field(ui, answer, "", option.secret);
+                widgets::field(ui, answer, "", option.secret);
             });
         }
         if !it.is_ours {

@@ -847,7 +847,7 @@ impl Server {
         }
     }
 
-    fn focus_top(&mut self) {
+    pub fn focus_top(&mut self) {
         let top = self.windows.iter().rev().find(|it| it.is_shown(self));
         self.set_focus(top.map(|it| it.id));
     }
@@ -1108,10 +1108,6 @@ impl Server {
             self.configure(id);
         }
         self.announce_all_screens();
-        if self.focus.is_none() {
-            // The screen that went away may have shown an empty virtual desktop.
-            self.focus_top();
-        }
         self.stale_layout = true;
     }
 

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use egui::{
     emath::easing, lerp, pos2, vec2, Align2, Area, Color32, Context, Event, EventFilter, Frame, Id,
-    Key, Modifiers, Order, Popup, Rect, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2,
+    Key, LayerId, Modifiers, Order, Popup, Rect, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2,
 };
 
 use super::{clipboard::Before, icons, results::Details, theme, widgets, Action, Shared};
@@ -54,6 +54,12 @@ pub struct Launcher {
 
 pub(super) fn field() -> Id {
     Id::unique("launcher search")
+}
+
+/// It has the keys for now, and then the field that had them before gets them back.
+pub fn is_shown(ctx: &Context) -> bool {
+    let layer = LayerId::new(Order::Foreground, Id::unique("launcher"));
+    ctx.memory(|it| it.areas().is_visible(&layer))
 }
 
 impl Launcher {

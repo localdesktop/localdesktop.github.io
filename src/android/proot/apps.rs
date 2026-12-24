@@ -5,7 +5,7 @@ use super::{
     account,
     process::arch,
     setup::{
-        is_pacman_running, is_unfinished, mend_package_records,
+        is_pacman_running, is_unfinished, mend_package_records, missing_packages,
         pacman::{self, Pacman, CLEAN},
         write_file,
     },
@@ -234,7 +234,17 @@ impl Job {
         match line.strip_prefix('-') {
             Some(id) => Self::Remove(id.into()),
             None if line == "*" => Self::Update,
-            None => Self::Install(line.into()),
+            None => Self::Install(
+                // What version 4.1 called them.
+                match line {
+                    "paru" => "paru-bin",
+                    "claude" => "claude-desktop",
+                    "codex" => "chatgpt-bin",
+                    "opencode" => "opencode-desktop-bin",
+                    id => id,
+                }
+                .into(),
+            ),
         }
     }
 }
@@ -330,6 +340,10 @@ pub fn start() {
     let mut queue = queue();
     if queue.jobs.is_empty() && is_unfinished() {
         queue.jobs.push(Job::Update);
+    }
+    let missing = Job::Install(missing_packages().join(" "));
+    if missing != Job::Install(String::new()) && !queue.jobs.contains(&missing) {
+        queue.jobs.push(missing);
     }
     drop(queue);
     work();

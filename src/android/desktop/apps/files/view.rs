@@ -14,7 +14,7 @@ use crate::android::{
     desktop::{
         pictures,
         server::{Files, Selection},
-        shell::{clipboard, file_icons, icons, theme, widgets, Action, Shared},
+        shell::{clipboard, file_icons, icons, launcher, theme, widgets, Action, Shared},
     },
 };
 
@@ -512,7 +512,7 @@ impl Browser {
             .margin(vec2(6.0, 3.0));
         ui.spacing_mut().interact_size.y = rect.height();
         let response = ui.put(rect, field);
-        if clipboard::is_open(ui.ctx()) {
+        if clipboard::is_open(ui.ctx()) || launcher::is_shown(ui.ctx()) {
             return;
         }
         if ui.input(|it| it.key_pressed(egui::Key::Escape)) {

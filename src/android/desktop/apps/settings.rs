@@ -11,8 +11,7 @@ use std::{
 
 use egui::{
     pos2, vec2, Align, Align2, Button, Context, Frame, Id, Image, Key, Label, Layout, Margin,
-    Popup, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    Vec2,
+    Popup, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
 };
 
 use super::{
@@ -30,6 +29,7 @@ use crate::{
             shell::{
                 icons,
                 layout::Chrome,
+                phone,
                 shortcuts::{is_free, SHORTCUTS, WITH_MOUSE},
                 theme,
                 widgets::{self, icon_button, menu_line},
@@ -156,6 +156,9 @@ pub struct SettingsPage {
 
 impl App for SettingsPage {
     fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, chrome: Chrome) {
+        if !chrome.focused {
+            self.waits = None;
+        }
         if let Some(page) = shared.settings_page.take() {
             self.open(page);
         }
@@ -633,8 +636,8 @@ impl SettingsPage {
             }
             widgets::row(ui, "Website", |ui| {
                 if ui.link("localdesktop.github.io").clicked() {
-                    let open = "xdg-open https://localdesktop.github.io";
-                    shared.actions.push(Action::Run(open.into()));
+                    let open = phone::open("https://localdesktop.github.io");
+                    shared.actions.push(open);
                 }
             });
         });
@@ -854,12 +857,8 @@ fn accents(ui: &mut Ui, settings: &mut Settings) {
 
 /// Returns whether Enter was pressed in it.
 fn field(ui: &mut Ui, text: &mut String, hidden: bool) -> bool {
-    let field = TextEdit::singleline(text)
-        .password(hidden)
-        .background_color(theme::palette(ui.visuals()).paper)
-        .margin(Margin::symmetric(8, 6))
-        .desired_width(200.0);
-    ui.add(field).lost_focus() && ui.input(|it| it.key_pressed(Key::Enter))
+    let field = widgets::field(ui, text, "", hidden);
+    field.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter))
 }
 
 /// A button below a card, and how things are. Returns whether it was clicked.

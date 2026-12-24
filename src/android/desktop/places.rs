@@ -2,8 +2,7 @@
 
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, Sender},
-    thread,
+    sync::mpsc::Sender,
     time::{Duration, Instant},
 };
 
@@ -78,15 +77,9 @@ pub struct Places {
 
 impl Places {
     pub fn load() -> Self {
-        let (save, changed) = mpsc::channel::<Saved>();
-        thread::spawn(move || {
-            while let Ok(saved) = changed.recv() {
-                settings::save(NAME, &changed.try_iter().last().unwrap_or(saved));
-            }
-        });
         Self {
             saved: settings::load(NAME),
-            save,
+            save: settings::saver(NAME),
             awaited: Vec::new(),
             reopened: Instant::now(),
             quits: false,

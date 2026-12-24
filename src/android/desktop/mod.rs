@@ -220,7 +220,7 @@ impl Desktop {
             WindowEvent::PenLifted => self.tapped(self.over),
             WindowEvent::PenGone => self.pen_gone_at = Some(Instant::now() + PEN_TOUCHES),
             WindowEvent::Resized => self.resize(),
-            WindowEvent::Focused(true) => {}
+            WindowEvent::Focused(true) => self.look_again(),
             WindowEvent::Focused(false) => self.release_input(),
             WindowEvent::Touch(touch) => {
                 self.shell.set_has_mouse(false);
@@ -260,6 +260,9 @@ impl Desktop {
 
     /// Returns when to look next whether someone is still there.
     fn poll_away(&mut self) -> Option<Instant> {
+        if controllers::was_used() {
+            self.used();
+        }
         if self.used_at.elapsed() >= AWAY {
             let plays = self.shell.notices.bus.players.any_plays();
             match plays || in_use::any() || self.trackpad || self.server.stays_awake() {
@@ -319,9 +322,15 @@ impl Desktop {
             screens.push(phone);
         }
         if !screens.is_empty() {
+            let is_there = |old: &Screen| screens.iter().any(|it| it.id == old.id);
+            let gone = !self.server.screens.iter().all(is_there);
             let resized = self.server.set_screens(screens);
             self.shell.measure(&mut self.server);
             self.server.arrange(&resized);
+            if gone && self.server.focus.is_none() {
+                // It may have shown an empty virtual desktop.
+                self.server.focus_top();
+            }
         }
         self.redraw();
     }

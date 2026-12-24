@@ -69,7 +69,11 @@ impl PolarBearApp {
             AppUserEvent::Key { scancode, pressed } => {
                 desktop.handle(WindowEvent::Key { scancode, pressed })
             }
-            AppUserEvent::ExternalDisplayChanged => desktop.on_external_display(),
+            AppUserEvent::ExternalDisplayChanged => {
+                desktop.on_external_display();
+                let on_phone = self.android_app.native_window().is_some();
+                camera::set_visible(on_phone || desktop.is_trackpad());
+            }
             AppUserEvent::ExternalPointer(event) => desktop.handle(WindowEvent::Pointer(event)),
             AppUserEvent::ReleaseInput => desktop.release_held(),
             AppUserEvent::KeyboardInset { covered, end } => {
@@ -126,8 +130,9 @@ impl PolarBearApp {
             } else {
                 external_display::stop(&self.android_app);
                 sound::pause(&self.android_app);
-                camera::set_visible(false);
             }
+            // The wireless display may have no viewer.
+            camera::set_visible(desktop.is_trackpad());
         }
     }
 }

@@ -122,8 +122,7 @@ impl Browser {
         })
     }
 
-    /// The folder may be there again, and Android doesn't tell about everything in its own. It does
-    /// say when the user is back: see `bridges::refresh`.
+    /// See `Desktop::look_again`.
     pub fn look_again(&mut self) {
         self.tabs[self.active].refresh(&self.tools);
     }

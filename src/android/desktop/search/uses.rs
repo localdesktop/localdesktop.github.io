@@ -2,11 +2,7 @@
 
 use std::{
     collections::HashMap,
-    sync::{
-        mpsc::{self, Sender},
-        Arc,
-    },
-    thread,
+    sync::{mpsc::Sender, Arc},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -57,15 +53,9 @@ fn today() -> f64 {
 
 impl Uses {
     pub fn load() -> Self {
-        let (saver, changed) = mpsc::channel::<Arc<All>>();
-        thread::spawn(move || {
-            while let Ok(all) = changed.recv() {
-                settings::save(NAME, &*changed.try_iter().last().unwrap_or(all));
-            }
-        });
         Self {
             all: Arc::new(settings::load(NAME)),
-            saver,
+            saver: settings::saver(NAME),
         }
     }
 

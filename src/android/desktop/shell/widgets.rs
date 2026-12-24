@@ -99,6 +99,16 @@ pub fn segments(ui: &mut Ui, all: &[(&str, &str, bool)], chosen: Option<usize>) 
     clicked
 }
 
+pub fn field(ui: &mut Ui, text: &mut String, hint: &str, secret: bool) -> Response {
+    let field = TextEdit::singleline(text)
+        .hint_text(hint)
+        .password(secret)
+        .background_color(theme::palette(ui.visuals()).paper)
+        .margin(Margin::symmetric(8, 6))
+        .desired_width(200.0);
+    ui.add(field)
+}
+
 /// A field to type what to look for, as wide as it says.
 pub fn search_field(ui: &mut Ui, id: Id, words: &mut String, width: f32) -> Response {
     let field = TextEdit::singleline(words)

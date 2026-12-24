@@ -25,12 +25,11 @@ use self::{
 use super::{files, App, OurApp};
 use crate::android::desktop::{
     menus::{self, menu, Menu},
-    session::quote,
     shell::{
         icons,
         layout::Chrome,
         pan::EXTRA_KEYS_HEIGHT,
-        theme,
+        phone, theme,
         widgets::{self, TabWish, TABS},
         Action, Shared,
     },
@@ -247,7 +246,7 @@ impl App for Terminal {
         }
         let mut opens = false;
         match wish {
-            Some(Wish::Open(link)) => open_link(shared, &link),
+            Some(Wish::Open(link)) => shared.actions.push(phone::open(&link)),
             Some(Wish::Menu(at)) => {
                 self.menu = (at, view.link(at).map(|(_, link)| link));
                 opens = true;
@@ -305,11 +304,6 @@ impl App for Terminal {
         }
         self.is_done()
     }
-}
-
-fn open_link(shared: &mut Shared, link: &str) {
-    let command = format!("xdg-open {}", quote(link));
-    shared.actions.push(Action::Run(command));
 }
 
 impl Terminal {
@@ -437,7 +431,7 @@ impl Terminal {
             ui.set_min_width(220.0);
             if let Some(link) = &link {
                 if widgets::menu_line(ui, None, "Open link", "Ctrl+click") {
-                    open_link(shared, link);
+                    shared.actions.push(phone::open(link));
                 }
                 if widgets::menu_item(ui, "Copy link") {
                     ui.ctx().copy_text(link.clone());

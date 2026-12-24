@@ -275,8 +275,14 @@ fn desktop(
             add_row((page.title(), symbol, "settings"), "", "Settings", action);
         }
     }
+    let has_english = shared.settings.english_apps || !entries.language.words.starts_with("en_");
     for (page, name, words) in SETTINGS {
-        let action = Action::ShowSettings(*page);
+        let page = match *name {
+            "Size" if several => Page::Displays,
+            "Linux apps in English" if !has_english => continue,
+            _ => *page,
+        };
+        let action = Action::ShowSettings(page);
         add_row((name, "settings", words), page.title(), "Settings", action);
     }
     for bridge in Bridge::ALL {

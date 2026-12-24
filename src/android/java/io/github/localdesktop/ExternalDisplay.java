@@ -263,8 +263,7 @@ public final class ExternalDisplay {
         @Override
         public boolean dispatchKeyEvent(KeyEvent event) {
             // A keyboard typing while the desktop on this display has focus.
-            TrackpadControls.forwardKey(event);
-            return true;
+            return TrackpadControls.forwardKey(event) || super.dispatchKeyEvent(event);
         }
 
         @Override

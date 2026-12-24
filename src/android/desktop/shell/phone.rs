@@ -36,14 +36,22 @@ impl Desktop {
             let open = Action::Open(OurApp::Files(Some(volume.path)));
             let open = Action::Connect(Bridge::Files, Some(Box::new(open)));
             shell.notices.tell(&shell.ctx, title, vec![("Open", open)]);
+            // The folder on the desktop may be there again.
+            if let Some(icons) = &mut shell.icons {
+                icons.look_again();
+            }
         }
         shell.shared.settings.android_layout = bridges::keyboard_layout();
         shell.shared.entries.android = android_apps::all();
         shell.speak();
-        if let Some(icons) = &mut shell.icons {
+        shell.repaint();
+    }
+
+    /// Android doesn't tell about everything that changes in its folders.
+    pub fn look_again(&mut self) {
+        if let Some(icons) = &mut self.shell.icons {
             icons.look_again();
         }
-        shell.repaint();
     }
 
     /// One of Linux that Android showed.

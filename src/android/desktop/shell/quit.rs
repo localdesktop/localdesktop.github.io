@@ -160,7 +160,7 @@ impl Shell {
         };
         let mut apps = lock(list);
         *apps = self.running(server, &apps);
-        let screen = server.in_sight(server.pointer_screen());
+        let screen = server.in_sight(server.screen(self.menus_on));
         let shared = &mut self.shared;
         widgets::dialog(ctx, id(), screen, WIDTH, |ui, height| {
             ui.heading("Force quit");

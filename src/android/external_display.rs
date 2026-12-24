@@ -9,16 +9,16 @@ use std::{
 
 use jni::{
     objects::{JClass, JObject, JString},
-    sys::{jboolean, jfloat, jint, jlong, JNI_TRUE},
+    sys::{jboolean, jfloat, jint, jlong, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
 use ndk::native_window::NativeWindow;
 
 use crate::android::{
-    accessibility::is_new_key,
+    accessibility::{is_for_android, is_new_key},
     app::event_loop::{send_event, AppUserEvent},
     controllers,
-    desktop::scancode,
+    desktop::{scancode, system},
     utils::ndk::call_java,
 };
 
@@ -178,26 +178,35 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeOnPoint
     }));
 }
 
-/// A key from the Android keyboard, or one that reached another window than the desktop's.
+/// A key from the Android keyboard, or one that reached another window than the desktop's. Returns
+/// whether it isn't Android's.
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_TrackpadControls_nativeOnKey(
     _env: JNIEnv,
     _class: JClass,
     device: jint,
     down: jboolean,
+    repeats: jboolean,
     key_code: jint,
     scan_code: jint,
     time: jlong,
-) {
+) -> jboolean {
     let (key, pressed) = (Keycode::from(key_code as u32), down == JNI_TRUE);
-    if controllers::on_key(device, key, pressed) {
-        return;
+    if is_for_android(key) {
+        // It may change the volume, and we show it.
+        system::refresh();
+        return JNI_FALSE;
+    }
+    // Apps on the desktop repeat held keys themselves.
+    if repeats == JNI_TRUE || controllers::on_key(device, key, pressed) {
+        return JNI_TRUE;
     }
     if let Some(scancode) = scancode(key, scan_code) {
         if is_new_key(scan_code, pressed, time) {
             send_event(AppUserEvent::Key { scancode, pressed });
         }
     }
+    JNI_TRUE
 }
 
 #[no_mangle]

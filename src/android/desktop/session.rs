@@ -21,7 +21,7 @@ use super::{
     shell::Action, system,
 };
 use crate::android::{
-    camera,
+    camera, controllers,
     proot::{
         account, apps, desktops,
         process::{arch, run_logged},
@@ -79,6 +79,7 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
     let android_app = android_app.clone();
     thread::spawn(move || {
         camera::start(&android_app);
+        controllers::start();
         let language = Language::of(&android_app, Settings::load().english_apps);
         apps::speak(&language.words);
         thread::spawn(|| {
@@ -194,7 +195,8 @@ fn run_with_log(script: &str, name: &str) -> Result<()> {
 
 /// Run a shell command as the user, in the background.
 pub fn run(command: &str) {
-    tell(&format!("{{ {command}\n}} </dev/null &\n"));
+    // One with a mistake doesn't end the shell of the session.
+    tell(&format!("sh -c {} </dev/null &\n", quote(command)));
 }
 
 /// Use this language from now on.

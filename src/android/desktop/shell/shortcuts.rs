@@ -243,11 +243,11 @@ impl Shell {
     pub fn press(&mut self, server: &mut Server) {
         self.shortcuts.super_alone = false;
         let screen = server.pointer_screen().id;
-        if screen != self.menus_on {
+        if screen != server.screen(self.menus_on).id {
             // The next one opens on this screen.
             egui::Popup::close_all(&self.ctx);
         }
-        if self.launcher.open && screen != self.launcher.screen {
+        if self.launcher.open && screen != server.screen(self.launcher.screen).id {
             self.launcher.open = false;
             server.stale_layout = true;
         }
@@ -307,6 +307,7 @@ impl Shell {
             Some(Act::Do(act)) => act(self, server),
             Some(Act::Switch { in_app }) => {
                 server.close_popups(None);
+                self.launcher.open = false;
                 let entries = &self.shared.entries;
                 self.switcher.step(server, entries, *in_app, back);
             }
@@ -334,6 +335,7 @@ impl Shell {
 
     /// Show all windows, or leave that.
     pub fn overview(&mut self, server: &mut Server) {
+        egui::Popup::close_all(&self.ctx);
         server.close_popups(None);
         self.launcher.open = false;
         self.switcher.open = !self.switcher.open;

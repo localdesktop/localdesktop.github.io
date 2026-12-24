@@ -367,7 +367,7 @@ fn read_entry(text: &str, keys: &[String]) -> Option<Entry> {
         icon: unescape(text("Icon")),
         keywords,
         mime_types: list(text("MimeType")),
-        command: Some(unescape(main.get("Exec")?)),
+        command: Some(unescape(main.get("Exec").filter(|it| !it.is_empty())?)),
         window_class: unescape(text("StartupWMClass")),
         actions: actions.collect(),
         in_terminal: is("Terminal"),

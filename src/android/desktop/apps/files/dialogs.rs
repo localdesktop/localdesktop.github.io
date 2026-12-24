@@ -12,7 +12,8 @@ use std::{
 };
 
 use egui::{
-    pos2, vec2, Align, Align2, Grid, Key, Label, Layout, Rect, RichText, ScrollArea, Sense, Ui,
+    pos2, vec2, Align, Align2, Grid, Key, Label, Layout, Popup, Rect, RichText, ScrollArea, Sense,
+    Ui,
 };
 
 use super::{
@@ -239,7 +240,9 @@ impl Browser {
             }
         };
         let mut ui = chrome.dialog(ui, vec2(wanted, height));
-        let key = |key| chrome.focused && ui.input(|it| it.key_pressed(key));
+        let key = |key| {
+            chrome.focused && !Popup::is_any_open(ui.ctx()) && ui.input(|it| it.key_pressed(key))
+        };
         let (escape, enter) = (key(Key::Escape), key(Key::Enter));
         let done = match &mut dialog {
             Dialog::OpenWith {
@@ -486,7 +489,7 @@ pub fn confirm(ui: &mut Ui, text: &str, yes: &str, focused: bool) -> Option<bool
         let cancel = ui.button("Cancel").clicked();
         (yes || cancel).then_some(yes)
     });
-    let key = |key| focused && ui.input(|it| it.key_pressed(key));
+    let key = |key| focused && !Popup::is_any_open(ui.ctx()) && ui.input(|it| it.key_pressed(key));
     clicked
         .or(key(Key::Enter).then_some(true))
         .or(key(Key::Escape).then_some(false))

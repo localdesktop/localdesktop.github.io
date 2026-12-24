@@ -189,8 +189,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             return super.dispatchKeyEvent(event);
         }
-        forwardKey(event);
-        return true;
+        return forwardKey(event) || super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -545,18 +544,20 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         }
     }
 
-    /** Passes a key on to the desktop, from the Android keyboard or one typing on the monitor. */
-    static void forwardKey(KeyEvent event) {
-        // Apps on the desktop repeat held keys themselves.
-        if (event.getRepeatCount() > 0) {
-            return;
+    /**
+     * Passes a key on to the desktop, from the Android keyboard or one typing on the monitor.
+     * Returns whether it isn't Android's.
+     */
+    static boolean forwardKey(KeyEvent event) {
+        int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) {
+            return true;
         }
-        if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
-            nativeOnKey(event.getDeviceId(), event.getAction() == KeyEvent.ACTION_DOWN,
-                    event.getKeyCode(), event.getScanCode(), event.getEventTime());
-        }
+        return nativeOnKey(event.getDeviceId(), action == KeyEvent.ACTION_DOWN,
+                event.getRepeatCount() > 0, event.getKeyCode(), event.getScanCode(),
+                event.getEventTime());
     }
 
-    private static native void nativeOnKey(
-            int device, boolean down, int keyCode, int scanCode, long time);
+    private static native boolean nativeOnKey(
+            int device, boolean down, boolean repeats, int keyCode, int scanCode, long time);
 }

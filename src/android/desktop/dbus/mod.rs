@@ -8,6 +8,7 @@ pub mod tray;
 mod wire;
 
 use std::{
+    fs,
     io::{Error, Read, Result},
     path::PathBuf,
     sync::{
@@ -361,13 +362,7 @@ impl Service {
         let [app, replaces, icon, title, body, actions, hints, time] = args else {
             return None;
         };
-        let hint = |name: &str| {
-            let mut hints = hints.list().iter();
-            hints.find_map(|it| match it.list() {
-                [key, value] if key.text() == Some(name) => Some(value),
-                _ => None,
-            })
-        };
+        let hint = |name: &str| menus::get(hints, name);
         let id = match replaces.number()? {
             0 => {
                 self.last_id += 1;
@@ -510,7 +505,11 @@ NoDisplay=true
     entry("settings", "Settings", "preferences-system", "");
     let types = FOR_ANDROID.map(|it| format!("x-scheme-handler/{it}"));
     let links = format!(" %u\nMimeType={};", types.join(";"));
-    entry("android", "Android", "phone", &links);
+    if desktops::chosen().command.is_none() {
+        entry("android", "Android", "phone", &links);
+    } else {
+        let _ = fs::remove_file(host_path("/usr/local/share/applications/android.desktop"));
+    }
     let links = types.map(|it| format!("{it}=android.desktop\n")).concat();
     // The defaults of this desktop alone, below the user's own.
     write_file(

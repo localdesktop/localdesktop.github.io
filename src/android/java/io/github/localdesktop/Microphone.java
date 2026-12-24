@@ -69,7 +69,10 @@ public final class Microphone {
         }
     }
 
-    /** Until nobody took anything for a second. Silence until the user allows more. */
+    /**
+     * Until nobody took anything for a second. Silence until the user allows more, and while no
+     * screen shows the desktop.
+     */
     private static void record(Activity activity, FileDescriptor pipe)
             throws ErrnoException, IOException, InterruptedException {
         byte[] chunk = new byte[CHUNK];
@@ -78,7 +81,12 @@ public final class Microphone {
         try {
             int full = 0;
             for (int turn = 0; full < 100; turn++) {
-                if (record == null && turn % 50 == 0) {
+                boolean may = nativeMayRecord();
+                if (record != null && !may) {
+                    record.release();
+                    record = null;
+                }
+                if (record == null && may && turn % 50 == 0) {
                     if (Bridges.state(activity, "Microphone") == 1) {
                         record = open();
                     } else if (!asked) {
@@ -127,6 +135,8 @@ public final class Microphone {
         record.release();
         return null;
     }
+
+    private static native boolean nativeMayRecord();
 
     private static native void nativeOnUse(boolean on);
 }

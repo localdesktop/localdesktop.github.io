@@ -47,6 +47,12 @@ const DATABASES: usize = 4;
 /// `apps.rs` finishes what was cut short.
 pub const IN_BACKGROUND: &str = "in-background";
 
+/// A file in the copy while no package is half changed. The copies of older versions don't have it.
+pub const UNTOUCHED: &str = "untouched";
+
+/// Ends a transaction for `Pacman::line`. Packages print lines with an arrow too.
+const END: &str = "==> pacman is done";
+
 /// What packages are downloaded to and built in takes as much room as the apps. While someone else
 /// installs, it stays.
 pub const CLEAN: &str = "
@@ -66,16 +72,19 @@ pub fn run(
     mend_package_records();
     let root = Path::new(arch_fs_root());
     let copy = root.join(PACMAN_COPY);
-    let cut_short = copy.exists();
+    let untouched = copy.join(UNTOUCHED);
+    let cut_short = copy.exists() && !untouched.exists();
+    if !cut_short {
+        let _ = fs::create_dir_all(&copy).and_then(|_| File::create(&untouched));
+    }
     let mark = copy.join(IN_BACKGROUND);
     if !in_background {
         let _ = fs::remove_file(mark);
     } else if !cut_short {
-        let _ = fs::create_dir_all(&copy).and_then(|_| File::create(mark));
+        let _ = File::create(mark);
     }
     // If Android ended us in the middle of a package, its files are there, but nobody owns them:
-    // hence --overwrite, which only -S and -U know. The scripts of others get this pacman too. The
-    // arrow ends a transaction for `Pacman::line`.
+    // hence --overwrite, which only -S and -U know. The scripts of others get this pacman too.
     //
     // --ask 4 says yes to replacing pipewire-pulse, which PulseAudio can't be next to. An empty
     // package that needs it would stop that, so it goes first.
@@ -94,7 +103,7 @@ pub fn run(
         pacman() {{
             case $1 in -[SU]*) set -- --overwrite '*' \"$@\" ;; esac
             stdbuf -oL $copy/ld-linux-aarch64.so.1 --library-path $copy $copy/pacman \
-                --noconfirm \"$@\" && echo '==>' >&2
+                --noconfirm \"$@\" && echo '{END}' >&2
         }}
         export -f pacman
         pacman -V > /dev/null 2>&1 || {{
@@ -142,7 +151,14 @@ pub fn run(
         let _ = read_lines(&mut child, |line| {
             log(&line);
             let mut pacman = pacman.lock().unwrap();
+            let could_stop = pacman.can_stop();
             pacman.line(&line);
+            if !cut_short && could_stop != pacman.can_stop() {
+                let _ = match could_stop {
+                    true => fs::remove_file(&untouched),
+                    false => File::create(&untouched).map(drop),
+                };
+            }
             report(&pacman);
         });
         running.store(false, Relaxed);
@@ -152,7 +168,7 @@ pub fn run(
         return Ok(());
     }
     let pacman = pacman.into_inner().unwrap();
-    if !cut_short && pacman.can_stop() {
+    if untouched.exists() {
         // Nothing to finish.
         let _ = fs::remove_dir_all(&copy);
     }
@@ -220,7 +236,10 @@ impl Pacman {
             self.error = Some(error.to_string());
         } else if let Some(error) = text.strip_prefix("==> ERROR: ") {
             self.error.get_or_insert(error.to_string());
-        } else if let Some(step) = text.strip_prefix("==>") {
+        } else if let Some(step) = text
+            .strip_prefix("==>")
+            .filter(|_| text == END || self.can_stop())
+        {
             // From makepkg and our own scripts.
             let step = step.trim();
             let (phase, current) = match step.split(' ').next() {

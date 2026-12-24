@@ -421,7 +421,9 @@ impl Shell {
             settings.save();
             let sizes = |it: &Settings| (it.extra_scale, it.displays.clone());
             self.resizes |= sizes(settings) != sizes(&before);
-            self.speak();
+            if settings.english_apps != before.english_apps {
+                self.speak();
+            }
             self.repaint();
         }
     }
@@ -448,6 +450,8 @@ impl Shell {
         self.shared.drag = server.dragged(ctx);
         self.shared.copied = server.data.selection.clone();
         self.shared.records = false;
+        // On top of everything, so it takes its keys first.
+        self.screenshots(ctx, server);
         self.icons(ctx, server);
         self.windows(ctx, server);
         self.splits(ctx, server);
@@ -462,7 +466,6 @@ impl Shell {
         self.show_clipboard(ctx, server);
         self.show_list(ctx, server);
         self.show_picker(ctx, server);
-        self.screenshots(ctx, server);
         self.drag(ctx, server);
         self.order(ctx, server);
         for window in &server.windows {

@@ -26,6 +26,7 @@ use rustix::{
 };
 
 use super::{
+    app::event_loop::{send_event, AppUserEvent},
     proot::{account::own, setup::write_file},
     utils::ndk::call_java,
 };
@@ -40,6 +41,11 @@ fn asked() -> MutexGuard<'static, Option<Question>> {
     ASKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Android's prompt needs the keys.
+pub fn is_open() -> bool {
+    asked().is_some()
+}
+
 /// Do `then` with the answer. `without` is that of a phone without a lock.
 pub fn ask(
     android_app: &AndroidApp,
@@ -52,6 +58,8 @@ pub fn ask(
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     // Only one fits on the screen.
     let before = asked().replace((number, Box::new(then)));
+    // The prompt may get the release of what is held.
+    send_event(AppUserEvent::ReleaseInput);
     if let Some((_, then)) = before {
         then(false);
     }

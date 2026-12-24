@@ -16,6 +16,7 @@ use super::{
     app::event_loop::{send_event, AppUserEvent},
     controllers,
     desktop::dbus::players::takes_media_keys,
+    device_lock,
     external_display::with_surfaces,
 };
 use android_activity::input::Keycode;
@@ -39,6 +40,7 @@ pub fn set_focused(focused: bool) {
 /// With the desktop on an external display, that has the focus, or the trackpad's buttons do.
 fn takes_keys() -> bool {
     RUNTIME_ACTIVE.load(Ordering::Relaxed)
+        && !device_lock::is_open()
         && (FOCUSED.load(Ordering::Relaxed) || with_surfaces(|it| !it.is_empty()))
 }
 

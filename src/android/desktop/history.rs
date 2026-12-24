@@ -3,17 +3,14 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{
-        mpsc::{channel, Sender},
-        Arc,
-    },
+    sync::{mpsc::Sender, Arc},
     thread,
 };
 
 use super::{
     apps::files::name,
     server::Content,
-    settings::{load, save},
+    settings::{load, saver},
 };
 use crate::{
     android::{
@@ -50,17 +47,10 @@ pub struct History {
 
 impl History {
     pub fn load() -> Self {
-        let (saver, pinned) = channel::<Vec<Arc<Content>>>();
-        thread::spawn(move || {
-            for pinned in pinned {
-                let pinned: Vec<_> = pinned.iter().map(Arc::as_ref).collect();
-                save(NAME, &pinned);
-            }
-        });
         let mut history = Self {
             entries: Vec::new(),
             last: 0,
-            saver,
+            saver: saver(NAME),
         };
         for content in load::<Vec<Content>>(NAME) {
             let entry = history.entry(content.into(), true);

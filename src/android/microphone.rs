@@ -11,7 +11,7 @@ use rustix::{
     pipe::fcntl_setpipe_size,
 };
 
-use super::{desktop::shell::in_use, utils::ndk::call_java};
+use super::{camera, desktop::shell::in_use, utils::ndk::call_java};
 use crate::core::config::arch_fs_root;
 
 /// Before PulseAudio starts, which makes the FIFO itself and fails if there is one.
@@ -36,6 +36,14 @@ pub fn start(android_app: &AndroidApp) {
         }
         log::error!("PulseAudio has no microphone");
     });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_localdesktop_Microphone_nativeMayRecord(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jboolean {
+    camera::is_visible().into()
 }
 
 #[no_mangle]

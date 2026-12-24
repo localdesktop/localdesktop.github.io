@@ -5,10 +5,12 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::mpsc::{channel, Sender},
+    thread,
 };
 
 use egui::Color32;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 use super::{
     apps::files::{Sort, View},
@@ -46,6 +48,7 @@ pub struct Settings {
     /// The other screens there were, from left to right, and the same for them.
     pub displays: Vec<(String, f32)>,
     /// Of the keyboard: see `Keyboard::new`. `ANDROID` is that of the one Android has.
+    #[serde(alias = "layout", deserialize_with = "layouts")]
     pub layouts: Vec<String>,
     /// Which of them is on.
     #[serde(skip)]
@@ -151,6 +154,32 @@ pub fn save(name: &str, what: &impl Serialize) {
     if let Err(error) = write() {
         log::warn!("Failed to save {name}: {error}");
     }
+}
+
+/// Saves the newest of what it gets, on a thread.
+pub fn saver<T: Serialize + Send + 'static>(name: &'static str) -> Sender<T> {
+    let (sender, changed) = channel();
+    thread::spawn(move || {
+        while let Ok(it) = changed.recv() {
+            save(name, &changed.try_iter().last().unwrap_or(it));
+        }
+    });
+    sender
+}
+
+/// Up to version 4.1.1 there was one, and "us" unless the user chose another.
+fn layouts<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Layouts {
+        One(String),
+        All(Vec<String>),
+    }
+    Ok(match Layouts::deserialize(from)? {
+        Layouts::One(it) if it == "us" => vec![ANDROID.into()],
+        Layouts::One(it) => vec![it],
+        Layouts::All(all) => all,
+    })
 }
 
 /// Write a file. On a full disk the old one stays.
