@@ -1,4 +1,4 @@
-mod pacman;
+pub mod pacman;
 mod progress;
 
 pub use progress::Reporter;
@@ -24,7 +24,7 @@ use crate::{
 };
 use android_activity::AndroidApp;
 use egui::Color32;
-use pacman::{cache_size, Pacman};
+use pacman::{Pacman, IN_BACKGROUND};
 use progress::{megabytes, Meter};
 use std::{
     cell::LazyCell,
@@ -35,10 +35,6 @@ use std::{
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
     thread,
     time::Duration,
 };
@@ -145,12 +141,12 @@ fn rootfs_archive() -> PathBuf {
         .join("archlinux-fs.tar.xz")
 }
 
-fn package_records() -> PathBuf {
+pub fn package_records() -> PathBuf {
     Path::new(arch_fs_root()).join("var/lib/pacman/local")
 }
 
 /// The name in a record's `name-version-release`.
-fn package_name(record: &str) -> Option<&str> {
+pub fn package_name(record: &str) -> Option<&str> {
     record.rsplitn(3, '-').nth(2)
 }
 
@@ -184,8 +180,21 @@ fn missing_packages() -> Vec<&'static str> {
         .collect()
 }
 
+/// Without these the desktop doesn't start, or they would come back.
+pub fn is_needed(package: &str) -> bool {
+    let all = PACKAGES.iter().chain(desktops::chosen().packages);
+    let mut all = all.chain(&["base", GPU_PACKAGE]);
+    all.any(|it| *it == package) && !REMOVABLE.contains(&package)
+}
+
+/// Whether an install was cut short.
+pub fn is_unfinished() -> bool {
+    Path::new(arch_fs_root()).join(PACMAN_COPY).exists()
+}
+
 fn desktop_installed() -> bool {
-    !Path::new(arch_fs_root()).join(PACMAN_COPY).exists() && missing_packages().is_empty()
+    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
+    (!copy.exists() || copy.join(IN_BACKGROUND).exists()) && missing_packages().is_empty()
 }
 
 fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
@@ -353,98 +362,28 @@ fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
     // For the name servers.
     call_java(&r.android_app(), "Bridges", "watchNetwork", |_| Ok(vec![]));
     replace_known_key();
-    let cache = Path::new(arch_fs_root()).join("var/cache/pacman/pkg");
-    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
-
     const ATTEMPTS: u32 = 3;
     let mut problem = String::new();
     for attempt in 1..=ATTEMPTS {
-        mend_package_records();
-        let cut_short = copy.exists();
-        // --ask 4 says yes to replacing pipewire-pulse, which PulseAudio can't be next to. An empty
-        // package that needs it would stop that, so it goes first.
-        //
-        // pacman downloads into a new folder every time, and only finds what is outside of those.
-        //
-        // The hooks of an install that was cut short never ran: installing the packages they
-        // come from again runs them.
-        //
-        // Older versions held PipeWire back, which breaks an upgrade.
-        let command = format!(
-            "exec 2>&1
-            copy=/{PACMAN_COPY}
-            run() {{
-                stdbuf -oL $copy/ld-linux-aarch64.so.1 --library-path $copy $copy/pacman --noconfirm \"$@\"
-            }}
-            run -V > /dev/null 2>&1 || {{
-                rm -rf $copy
-                mkdir -p $copy
-                cp -L /usr/bin/pacman $(ldd /usr/bin/pacman | sed -n 's/.*=> \\(.*\\) (.*/\\1/p') $copy || exit
-            }}
-            sed -i -E -e 's|^#NoExtract .*|NoExtract = {NO_EXTRACT}|' \
-                -e '/^IgnorePkg/s/ [^ ]*(pipewire|wireplumber)[^ ]*//g' /etc/pacman.conf
-            run -Rdd pulse-native-provider > /dev/null 2>&1
-            cd /var/cache/pacman/pkg
-            rm -f download-*/*.part
-            mv download-*/* . 2> /dev/null
-            run -Syu --needed --noprogressbar --overwrite '*' --ask 4 --assume-installed qt6-webengine {} || exit
-            {cut_short} && run -S $(run -Qqo /usr/share/libalpm/hooks/*) > /dev/null 2>&1
-            sync
-            rm -rf /var/cache/pacman/pkg/* $copy",
-            missing_packages().join(" ")
-        );
-        let pacman = Mutex::new(Pacman::default());
+        let log = |line: &str| match line.starts_with("error:") {
+            true => r.error(line),
+            false => r.log(line),
+        };
         let report = |pacman: &Pacman| {
             if let Some(weight) = pacman.weight() {
                 r.set_weight(step, weight);
             }
             r.update(step, pacman.fraction(), pacman.detail());
         };
-        let running = AtomicBool::new(true);
-        let ended = thread::scope(|scope| {
-            scope.spawn(|| {
-                while running.load(Ordering::Relaxed) {
-                    let mut pacman = pacman.lock().unwrap();
-                    if pacman.is_downloading() {
-                        pacman.set_cache_size(cache_size(&cache));
-                        report(&pacman);
-                    }
-                    drop(pacman);
-                    thread::sleep(Duration::from_millis(250));
-                }
-            });
-            let ended = run_logged(arch(&command, None), |line| {
-                if line.starts_with("error:") {
-                    r.error(&line);
-                } else {
-                    r.log(&line);
-                }
-                let mut pacman = pacman.lock().unwrap();
-                pacman.line(&line);
-                report(&pacman);
-            });
-            running.store(false, Ordering::Relaxed);
-            ended
-        });
-
+        let command = format!("upgrade {}", missing_packages().join(" "));
+        let ended = pacman::run(&command, false, log, report);
         if desktop_installed() {
             return Ok(());
         }
-
-        let pacman = pacman.into_inner().unwrap();
-        if !cut_short && !pacman.has_changed_packages() {
-            // Nothing to finish.
-            let _ = fs::remove_dir_all(&copy);
-        }
-        let reason = pacman.error.unwrap_or_else(|| match ended {
-            Ok(status) if status.success() => "some packages are still missing".to_string(),
-            Ok(status) => format!("pacman stopped ({status})"),
-            Err(error) => error.to_string(),
-        });
-        problem = if pacman.is_offline {
-            OFFLINE.to_string()
-        } else {
-            format!("Couldn't install the desktop: {reason}")
+        problem = match ended {
+            Err(reason) if reason == OFFLINE => reason,
+            Err(reason) => format!("Couldn't install the desktop: {reason}"),
+            Ok(()) => "Couldn't install the desktop: some packages are still missing".into(),
         };
         if attempt < ATTEMPTS {
             let next = attempt + 1;
@@ -457,11 +396,19 @@ fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
     Err(problem)
 }
 
-/// Clean up after a pacman that was killed, such as by closing the app. Nothing runs in the guest
-/// yet.
-fn mend_package_records() {
+/// Whether a pacman holds its lock. One that was killed leaves the file behind.
+pub fn is_pacman_running() -> bool {
+    const LOCK: &str = "var/lib/pacman/db.lck";
+    let is_lock = |it: fs::DirEntry| fs::read_link(it.path()).is_ok_and(|it| it.ends_with(LOCK));
+    let folders = |path: PathBuf| fs::read_dir(path).into_iter().flatten().flatten();
+    Path::new(arch_fs_root()).join(LOCK).exists()
+        && folders("/proc".into()).any(|it| folders(it.path().join("fd")).any(is_lock))
+}
+
+/// Clean up after a pacman that was killed, such as by closing the app.
+pub fn mend_package_records() {
     let lock = Path::new(arch_fs_root()).join("var/lib/pacman/db.lck");
-    if !lock.exists() {
+    if !lock.exists() || is_pacman_running() {
         return;
     }
     let mut finished = Vec::new();
@@ -916,7 +863,7 @@ fn take_answers(r: &Reporter) -> Result<bool, String> {
                 return Ok(false);
             };
             // First, because nothing is asked anymore once there is an account.
-            apps::pick(&picks).map_err(|e| format!("Couldn't save the choice: {e}"))?;
+            apps::pick(&picks);
             match account::create(&name, &password) {
                 Ok(account) => account,
                 Err(problem) => {

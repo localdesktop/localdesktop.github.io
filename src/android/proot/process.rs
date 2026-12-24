@@ -10,7 +10,7 @@ use crate::android::{
 use crate::core::config;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 /// Files that Android hides from apps: where ours are, which they stand for and what they say.
 pub const FAKE_FILES: &[(&str, &str, &str)] = &[
@@ -132,6 +132,11 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
 /// Run it to the end, and pass on every line it prints.
 pub fn run_logged(mut process: Command, log: impl Fn(String)) -> io::Result<ExitStatus> {
     let mut child = process.stdout(Stdio::piped()).spawn()?;
+    read_lines(&mut child, log)?;
+    child.wait()
+}
+
+pub fn read_lines(child: &mut Child, log: impl Fn(String)) -> io::Result<()> {
     if let Some(output) = child.stdout.take() {
         for line in BufReader::new(output).split(b'\n') {
             log(String::from_utf8_lossy(&line?)
@@ -139,5 +144,5 @@ pub fn run_logged(mut process: Command, log: impl Fn(String)) -> io::Result<Exit
                 .to_string());
         }
     }
-    child.wait()
+    Ok(())
 }

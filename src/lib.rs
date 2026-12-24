@@ -29,6 +29,7 @@ pub mod android {
         pub mod account;
         pub mod apps;
         pub mod desktops;
+        pub mod packages;
         pub mod process;
         pub mod setup;
     }

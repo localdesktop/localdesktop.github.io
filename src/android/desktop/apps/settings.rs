@@ -1,5 +1,7 @@
 //! What can be changed about the desktop.
 
+mod apps;
+
 use std::{
     fs,
     path::Path,
@@ -53,6 +55,7 @@ const SMALLEST: f32 = 320.0;
 pub enum Page {
     #[default]
     General,
+    Apps,
     Displays,
     Keyboard,
     Layouts,
@@ -64,8 +67,9 @@ pub enum Page {
     About,
 }
 
-pub const PAGES: [(Page, &str); 8] = [
+pub const PAGES: [(Page, &str); 9] = [
     (Page::General, "settings"),
+    (Page::Apps, "grid"),
     (Page::Displays, "display"),
     (Page::Keyboard, "keyboard"),
     (Page::Mouse, "mouse"),
@@ -88,6 +92,9 @@ pub const ROWS: &[(Page, &str, &str)] = &[
     (Page::General, "Linux apps in English", "language locale"),
     (Page::General, "Size", "scale zoom larger smaller text"),
     (Page::General, "Volume", "sound loud"),
+    (Page::Apps, "Install apps", "software store packages get"),
+    (Page::Apps, "Remove apps", "uninstall delete"),
+    (Page::Apps, "Updates", "upgrade pacman packages"),
     (Page::Keyboard, "Keyboard layouts", "language input"),
     (Page::Keyboard, "Key repeat", "delay speed"),
     (Page::Keyboard, "Shortcuts", "keys"),
@@ -107,6 +114,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Apps => "Apps",
             Self::Displays => "Displays",
             Self::Keyboard => "Keyboard",
             Self::Layouts => "Add layout",
@@ -143,6 +151,7 @@ pub struct SettingsPage {
     extensions: ExtensionsPage,
     about: Vec<(&'static str, String)>,
     asked: Option<Receiver<Vec<(&'static str, String)>>>,
+    apps: apps::Apps,
 }
 
 impl App for SettingsPage {
@@ -153,6 +162,9 @@ impl App for SettingsPage {
         let several = shared.screens.len() > 1;
         if self.page == Page::Displays && !several {
             self.open(Page::General);
+        }
+        if let Some(app) = shared.removes.take() {
+            self.apps.removes = Some(app);
         }
         let content = UiBuilder::new().max_rect(Chrome::content(ui));
         let scrolled = self.page(&mut ui.new_child(content), shared);
@@ -170,6 +182,7 @@ impl App for SettingsPage {
         if let Some(mut sidebar) = chrome.sidebar(ui, &mut self.sidebar) {
             ScrollArea::vertical().show(&mut sidebar, |ui| self.pages(ui, several));
         }
+        self.apps.question(ui, shared, &chrome);
     }
 
     fn title(&self) -> String {
@@ -204,6 +217,7 @@ impl SettingsPage {
         self.search.clear();
         self.focus_search = matches!(page, Page::Layouts | Page::NewShortcut);
         self.waits = None;
+        self.apps = apps::Apps::default();
     }
 
     /// Returns whether it is scrolled.
@@ -217,10 +231,11 @@ impl SettingsPage {
         if self.layouts.is_empty() {
             self.layouts = layouts();
         }
-        if matches!(page, Page::Layouts | Page::NewShortcut) {
+        if matches!(page, Page::Layouts | Page::NewShortcut | Page::Apps) {
             let column = column(ui);
             let ui = &mut ui.new_child(column);
             return match page {
+                Page::Apps => self.apps.ui(ui, shared),
                 Page::Layouts => self.new_layout(ui, shared),
                 _ => self.new_shortcut(ui, shared),
             };

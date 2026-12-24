@@ -1,4 +1,4 @@
-//! How far a pacman transaction is, from the lines pacman prints when it isn't on a terminal:
+//! Runs pacman, and tells how far it is, from the lines it prints when it isn't on a terminal:
 //!
 //! ```text
 //! :: Synchronizing package databases...
@@ -18,16 +18,163 @@
 //! pacman prints no byte counts there, so download progress comes from the size of its cache
 //! folder instead (see [`cache_size`]).
 
-use super::progress::Meter;
-use std::{cmp::Ordering, fs, path::Path};
+use super::{
+    mend_package_records,
+    progress::{megabytes, Meter},
+    NO_EXTRACT, OFFLINE, PACMAN_COPY,
+};
+use crate::{
+    android::proot::process::{arch, read_lines},
+    core::config::arch_fs_root,
+};
+use std::{
+    cmp::Ordering,
+    fs::{self, File},
+    path::Path,
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
 
 const MIB: f64 = 1024.0 * 1024.0;
 const DATABASES: usize = 4;
+
+/// A file in the copy of pacman, unless the setup made it: then the desktop starts, and the queue in
+/// `apps.rs` finishes what was cut short.
+pub const IN_BACKGROUND: &str = "in-background";
+
+/// What packages are downloaded to and built in takes as much room as the apps. While someone else
+/// installs, it stays.
+pub const CLEAN: &str = "
+[ -e /var/lib/pacman/db.lck ] || rm -rf /var/cache/pacman/pkg/* /var/cache/localdesktop
+";
+
+/// Run shell commands as root, with these two for packages:
+/// - `pacman` is a copy of the real one, which may not start again if it is killed while it upgrades
+///   itself. So it stays until everything is done.
+/// - `upgrade` upgrades everything, and installs what it is given.
+pub fn run(
+    commands: &str,
+    in_background: bool,
+    log: impl Fn(&str),
+    report: impl Fn(&Pacman) + Sync,
+) -> Result<(), String> {
+    mend_package_records();
+    let root = Path::new(arch_fs_root());
+    let copy = root.join(PACMAN_COPY);
+    let cut_short = copy.exists();
+    let mark = copy.join(IN_BACKGROUND);
+    if !in_background {
+        let _ = fs::remove_file(mark);
+    } else if !cut_short {
+        let _ = fs::create_dir_all(&copy).and_then(|_| File::create(mark));
+    }
+    // If Android ended us in the middle of a package, its files are there, but nobody owns them:
+    // hence --overwrite, which only -S and -U know. The scripts of others get this pacman too. The
+    // arrow ends a transaction for `Pacman::line`.
+    //
+    // --ask 4 says yes to replacing pipewire-pulse, which PulseAudio can't be next to. An empty
+    // package that needs it would stop that, so it goes first.
+    //
+    // pacman downloads into a new folder every time, and only finds what is outside of those.
+    //
+    // The hooks of an install that was cut short never ran: installing the packages they
+    // come from again runs them. Only an `upgrade` finishes it, so a removal keeps the copy.
+    //
+    // Older versions held PipeWire back, which breaks an upgrade.
+    let script = format!(
+        "exec 2>&1
+        set -e
+        export copy=/{PACMAN_COPY}
+        cut_short={cut_short}
+        pacman() {{
+            case $1 in -[SU]*) set -- --overwrite '*' \"$@\" ;; esac
+            stdbuf -oL $copy/ld-linux-aarch64.so.1 --library-path $copy $copy/pacman \
+                --noconfirm \"$@\" && echo '==>' >&2
+        }}
+        export -f pacman
+        pacman -V > /dev/null 2>&1 || {{
+            mkdir -p $copy
+            cp -L /usr/bin/pacman $(ldd /usr/bin/pacman | sed -n 's/.*=> \\(.*\\) (.*/\\1/p') $copy
+        }}
+        upgrade() {{
+            sed -i -E -e 's|^#NoExtract .*|NoExtract = {NO_EXTRACT}|' \
+                -e '/^IgnorePkg/s/ [^ ]*(pipewire|wireplumber)[^ ]*//g' /etc/pacman.conf
+            pacman -Rdd pulse-native-provider > /dev/null 2>&1 || true
+            (cd /var/cache/pacman/pkg && rm -f download-*/*.part && mv download-*/* .) 2> /dev/null || true
+            pacman -Syu --needed --ask 4 --assume-installed qt6-webengine \"$@\"
+            $cut_short && pacman -S $(pacman -Qqo /usr/share/libalpm/hooks/*) || true
+            cut_short=false
+        }}
+        {commands}
+        cd /
+        sync
+        {CLEAN}
+        $cut_short || rm -rf $copy"
+    );
+    let mut child = arch(&script, None)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let pacman = Mutex::new(Pacman {
+        process: child.id(),
+        ..Default::default()
+    });
+    let running = AtomicBool::new(true);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let folders = ["var/cache/pacman/pkg", "var/cache/localdesktop"];
+            while running.load(Relaxed) {
+                let mut pacman = pacman.lock().unwrap();
+                if matches!(pacman.phase, Phase::Fetch | Phase::Download) {
+                    let sizes = folders.map(|it| cache_size(&root.join(it)));
+                    pacman.set_cache_size(sizes.iter().sum());
+                }
+                report(&pacman);
+                drop(pacman);
+                thread::sleep(Duration::from_millis(250));
+            }
+        });
+        let _ = read_lines(&mut child, |line| {
+            log(&line);
+            let mut pacman = pacman.lock().unwrap();
+            pacman.line(&line);
+            report(&pacman);
+        });
+        running.store(false, Relaxed);
+    });
+    let ended = child.wait();
+    if ended.as_ref().is_ok_and(|it| it.success()) {
+        return Ok(());
+    }
+    let pacman = pacman.into_inner().unwrap();
+    if !cut_short && pacman.can_stop() {
+        // Nothing to finish.
+        let _ = fs::remove_dir_all(&copy);
+    }
+    Err(match (pacman.is_offline, pacman.error, ended) {
+        (true, ..) => OFFLINE.into(),
+        (_, Some(error), _) if error.contains("disk space") || error.contains("writing") => {
+            "There isn't enough free space".into()
+        }
+        (_, Some(error), _) => error,
+        (.., Ok(status)) => format!("pacman stopped ({status})"),
+        (.., Err(error)) => error.to_string(),
+    })
+}
 
 #[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd)]
 enum Phase {
     #[default]
     Start,
+    /// Between two transactions, such as while a package is built.
+    Prepare,
+    /// Something that isn't in the repositories.
+    Fetch,
     Sync,
     Download,
     Check,
@@ -38,6 +185,7 @@ enum Phase {
 
 #[derive(Default)]
 pub struct Pacman {
+    process: u32,
     phase: Phase,
     databases: usize,
     packages: usize,
@@ -51,9 +199,9 @@ pub struct Pacman {
     current: String,
     hooks: (usize, usize),
     /// It couldn't reach the servers.
-    pub is_offline: bool,
+    is_offline: bool,
     /// The last one it printed.
-    pub error: Option<String>,
+    error: Option<String>,
 }
 
 impl Pacman {
@@ -63,6 +211,29 @@ impl Pacman {
             self.is_offline |= error.starts_with("failed retrieving file")
                 && !error.contains("URL returned error");
             self.error = Some(error.to_string());
+        } else if let Some((code, error)) = text
+            .split_once("curl: (")
+            .and_then(|it| it.1.split_once(") "))
+        {
+            // Maybe behind its progress. 22 is an answer of the server, 23 a full disk.
+            self.is_offline |= !matches!(code, "22" | "23");
+            self.error = Some(error.to_string());
+        } else if let Some(error) = text.strip_prefix("==> ERROR: ") {
+            self.error.get_or_insert(error.to_string());
+        } else if let Some(step) = text.strip_prefix("==>") {
+            // From makepkg and our own scripts.
+            let step = step.trim();
+            let (phase, current) = match step.split(' ').next() {
+                Some("Downloading" | "Retrieving") => (Phase::Fetch, ""),
+                Some("Waiting") => (Phase::Prepare, step),
+                _ => (Phase::Prepare, "Preparing"),
+            };
+            *self = Self {
+                process: self.process,
+                phase,
+                current: current.into(),
+                ..Default::default()
+            };
         } else if text.starts_with(":: Synchronizing package databases") {
             self.phase = Phase::Sync;
         } else if text.starts_with(":: Retrieving packages") {
@@ -110,16 +281,18 @@ impl Pacman {
         }
     }
 
-    pub fn is_downloading(&self) -> bool {
-        self.phase == Phase::Download
+    /// It isn't changing packages right now.
+    pub fn can_stop(&self) -> bool {
+        !matches!(self.phase, Phase::Install | Phase::Hooks)
     }
 
-    pub fn has_changed_packages(&self) -> bool {
-        self.phase >= Phase::Install
+    /// All that it started ends with PRoot.
+    pub fn stop(&self) {
+        unsafe { libc::kill(self.process as i32, libc::SIGKILL) };
     }
 
     /// Tell it how large its cache is by now, while it downloads.
-    pub fn set_cache_size(&mut self, size: u64) {
+    fn set_cache_size(&mut self, size: u64) {
         let before = *self.cached.get_or_insert(size);
         self.downloaded.set(size.saturating_sub(before));
     }
@@ -163,6 +336,8 @@ impl Pacman {
 
     pub fn detail(&self) -> String {
         match self.phase {
+            Phase::Prepare => self.current.clone(),
+            Phase::Fetch => format!("Downloading, {}", megabytes(self.downloaded.done)),
             Phase::Sync => format!(
                 "Updating the package lists ({} of {DATABASES})",
                 self.databases.min(DATABASES)
@@ -181,13 +356,13 @@ impl Pacman {
             }
             Phase::Hooks => "Finishing up".to_string(),
             Phase::Done => "Everything is already installed".to_string(),
-            Phase::Start => String::new(),
+            Phase::Start => "Preparing".to_string(),
         }
     }
 }
 
 /// `   480.12 MiB` as bytes.
-fn parse_size(text: &str) -> u64 {
+pub fn parse_size(text: &str) -> u64 {
     let mut parts = text.split_whitespace();
     let number: f64 = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0.0);
     let unit = match parts.next().unwrap_or("B") {
@@ -207,7 +382,7 @@ fn parse_counter(text: &str) -> Option<(usize, usize)> {
 }
 
 /// Bytes in pacman's package cache, including files still downloading.
-pub fn cache_size(dir: &Path) -> u64 {
+fn cache_size(dir: &Path) -> u64 {
     fn walk(dir: &Path, depth: u8) -> u64 {
         let Ok(entries) = fs::read_dir(dir) else {
             return 0;

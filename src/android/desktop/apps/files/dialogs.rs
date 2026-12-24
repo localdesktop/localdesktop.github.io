@@ -436,10 +436,11 @@ fn heading(ui: &mut Ui, text: &str) {
 /// How large the dialog around `confirm` is.
 pub const QUESTION: (f32, f32) = (280.0, 156.0);
 
-/// Whether to do it, once there is an answer. `focused`: it gets the keys.
+/// Whether to do it, once there is an answer. With an empty `yes` that can't be said. `focused`: it
+/// gets the keys.
 pub fn confirm(ui: &mut Ui, text: &str, yes: &str, focused: bool) -> Option<bool> {
     let clicked = question(ui, text, |ui| {
-        let yes = primary_button(ui, yes).clicked();
+        let yes = !yes.is_empty() && primary_button(ui, yes).clicked();
         let cancel = ui.button("Cancel").clicked();
         (yes || cancel).then_some(yes)
     });

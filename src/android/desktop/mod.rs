@@ -19,7 +19,7 @@ mod processes;
 mod render;
 mod search;
 mod server;
-mod session;
+pub mod session;
 pub mod settings;
 pub mod shell;
 pub mod system;

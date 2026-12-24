@@ -164,6 +164,8 @@ pub struct Shared {
     pub hanging: Vec<WindowId>,
     /// What Settings has to show.
     pub settings_page: Option<Page>,
+    /// The id of an app that the settings ask about, to remove it from Linux.
+    pub removes: Option<String>,
 }
 
 /// Of the apps it opens again: Android ends us if we have more than 32 processes.
@@ -252,6 +254,7 @@ impl Shell {
                 recorded: None,
                 hanging: Vec::new(),
                 settings_page: None,
+                removes: None,
             },
             menus_on: PHONE,
             resizes: false,

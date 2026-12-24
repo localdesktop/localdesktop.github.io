@@ -9,9 +9,9 @@ use egui::{
 
 use super::{clipboard::Before, icons, results::Details, theme, widgets, Action, Shared};
 use crate::android::desktop::{
-    apps::files,
+    apps::{files, settings::Page},
     entries::{is_new_window, Entry},
-    pictures,
+    pictures::{self, host_path},
     search::Search,
     server::Server,
     settings::Settings,
@@ -421,6 +421,11 @@ fn entry_menu(ui: &mut Ui, entry: &Entry, is_open: bool, shared: &mut Shared) {
         if widgets::menu_item(ui, text) {
             shared.actions.push(Action::ToggleIcon(entry.id.clone()));
         }
+    }
+    let file = format!("/usr/share/applications/{}.desktop", entry.id);
+    if host_path(&file).exists() && widgets::menu_item(ui, "Remove") {
+        shared.removes = Some(entry.id.clone());
+        shared.actions.push(Action::ShowSettings(Page::Apps));
     }
 }
 

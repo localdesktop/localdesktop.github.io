@@ -76,13 +76,15 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
     };
     let desktop = desktops::chosen();
     let android_app = android_app.clone();
-    thread::spawn(|| {
-        replace_known_key();
-        apps::install_picks();
-    });
     thread::spawn(move || {
         camera::start(&android_app);
-        let language = Language::of(&android_app, Settings::load().english_apps).script();
+        let language = Language::of(&android_app, Settings::load().english_apps);
+        apps::speak(&language.words);
+        thread::spawn(|| {
+            replace_known_key();
+            apps::start();
+        });
+        let language = language.script();
         let command = format!("cd; unset LANG; {language}exec sh -l");
         let mut command = arch(&command, Some(&account));
         command.stdin(Stdio::from(commands));
@@ -195,6 +197,7 @@ pub fn run(command: &str) {
 
 /// Use this language from now on.
 pub fn speak(language: Language) {
+    apps::speak(&language.words);
     thread::spawn(move || tell(&language.script()));
 }
 
