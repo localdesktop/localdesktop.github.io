@@ -3,6 +3,7 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Write},
     os::unix::{
         ffi::OsStrExt,
@@ -40,6 +41,9 @@ const FROM_NOWHERE: &str = "nobody knows where it was";
 const NOT_OPEN: &str = "Android couldn't open them";
 const SAME_NAMES: &str = "two names in it only differ in case";
 const NO_LINKS: &str = "Android's storage can't hold links";
+const TAKEN: &str = "something else has its old name";
+const CHANGED: &str = "it changed since then";
+const REPLACED: &str = "it replaced another file";
 
 pub enum Task {
     Copy(Vec<PathBuf>, PathBuf),
@@ -53,20 +57,42 @@ pub enum Task {
     Extract(String, PathBuf),
     /// Copy files from Android into a folder.
     Receive(Received, PathBuf),
+    Undo(Change),
 }
 
 impl Task {
-    fn label(&self) -> &'static str {
+    /// What it does, and how a menu calls that.
+    fn label(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Copy(..) | Self::Receive(..) => "Copying",
-            Self::Move(..) => "Moving",
-            Self::Trash(_) => "Moving to the trash",
-            Self::Restore(_) => "Restoring",
-            Self::Delete(_) => "Deleting",
-            Self::Compress(..) => "Compressing",
-            Self::Extract(..) => "Extracting",
+            Self::Copy(..) | Self::Receive(..) => ("Copying", "copy"),
+            Self::Move(..) => ("Moving", "move"),
+            Self::Trash(_) => ("Moving to the trash", "move to trash"),
+            Self::Restore(_) => ("Restoring", "restore"),
+            Self::Delete(_) => ("Deleting", "delete"),
+            Self::Compress(..) => ("Compressing", "compress"),
+            Self::Extract(..) => ("Extracting", "extract"),
+            Self::Undo(change) => ("Undoing", change.name),
         }
     }
+}
+
+/// What is needed to undo something.
+#[derive(Clone)]
+pub struct Change {
+    /// Such as "move", for menus.
+    pub name: &'static str,
+    /// Where they are now.
+    pub files: Vec<(PathBuf, Origin)>,
+}
+
+#[derive(Clone)]
+pub enum Origin {
+    /// It was there before.
+    Moved(PathBuf),
+    /// It is new, and this is its `print`.
+    New(u64),
+    /// It is new, and the file that had its name is gone.
+    Replaced,
 }
 
 /// What to do about a file that is there already.
@@ -80,6 +106,8 @@ pub enum Answer {
 pub enum News {
     /// There already is a file with this name. Others may follow.
     Conflict(String, bool),
+    /// It can be undone.
+    Change(Change),
     /// These are new, unless something went wrong.
     Done(Vec<PathBuf>, Option<String>),
 }
@@ -106,7 +134,7 @@ impl Job {
         let progress = Arc::<Progress>::default();
         let (sender, news) = channel();
         let (answers, receiver) = channel();
-        let label = task.label();
+        let (label, _) = task.label();
         let worker = Worker {
             tools: tools.clone(),
             progress: progress.clone(),
@@ -146,12 +174,12 @@ struct Worker {
     answers: Receiver<(Answer, bool)>,
     for_all: Option<Answer>,
     several: bool,
-    made: Vec<PathBuf>,
+    made: Vec<(PathBuf, Origin)>,
 }
 
 impl Worker {
     fn run(mut self, task: Task) {
-        let label = task.label();
+        let (label, name) = task.label();
         let result = match task {
             Task::Copy(files, folder) => {
                 self.expect(&files);
@@ -206,6 +234,14 @@ impl Worker {
                     }),
                 }
             }
+            Task::Undo(Change { mut files, .. }) => {
+                // The last one first: it can be from a folder that moved after it.
+                let paths = files.iter().rev().map(|(it, _)| it.clone()).collect();
+                self.each(paths, |it, file| match files.pop() {
+                    Some((_, origin)) => it.undo(file, origin),
+                    None => Ok(()),
+                })
+            }
         };
         let error = result.err().filter(|_| self.step(0).is_ok());
         let error = error.map(|(at, error)| {
@@ -221,7 +257,15 @@ impl Worker {
             let more = if start == at { "" } else { "…" };
             format!("{label} {start}{more}: {reason}")
         });
-        let _ = self.news.send(News::Done(self.made, error));
+        // Not what a failed command left behind and `remove` took away.
+        let linux = self.tools.linux.clone();
+        self.made.retain(|(it, _)| exists(&linux.host(it)));
+        let made = self.made.iter().map(|(it, _)| it.clone()).collect();
+        if !self.made.is_empty() {
+            let files = self.made;
+            let _ = self.news.send(News::Change(Change { name, files }));
+        }
+        let _ = self.news.send(News::Done(made, error));
         self.tools.ctx.request_repaint();
     }
 
@@ -275,7 +319,8 @@ impl Worker {
         if moves && into.join(&name) == source {
             return Ok(false);
         }
-        self.make(&source, folder, name, &|it, target| match moves {
+        let origin = moves.then(|| Origin::Moved(from.to_owned()));
+        self.make(&source, folder, name, origin, &|it, target| match moves {
             true => it.shift(from, &source, target),
             false => it.whole(target, it.copy(&source, target)),
         })
@@ -288,26 +333,28 @@ impl Worker {
             name = "File".into();
         }
         let nowhere = Path::new("");
-        self.make(nowhere, folder, name.into(), &|it, target| {
+        self.make(nowhere, folder, name.into(), None, &|it, target| {
             it.whole(target, it.copy_content(content, target, 0o644))
         })
         .map(drop)
     }
 
-    /// Let `run` make a file with this name in a folder. Returns false if it was skipped.
+    /// Let `run` make a file with this name in a folder. Without an `origin` it is a new one.
+    /// Returns false if it was skipped.
     fn make(
         &mut self,
         source: &Path,
         folder: &Path,
         name: OsString,
+        origin: Option<Origin>,
         run: &dyn Fn(&Self, &Path) -> io::Result<()>,
     ) -> io::Result<bool> {
         let mut target = self.linux().content(folder).join(&name);
         // What gets replaced stays until that worked.
         let mut old = None;
-        if target == source {
+        if origin.is_none() && is_same(source, &target) {
             target = free(&target);
-        } else if exists(&target) {
+        } else if is_taken(&target, source) {
             let mount = self.linux().real(folder).join(&name);
             match self.ask(name.to_string_lossy().into_owned())? {
                 Answer::Skip => {
@@ -330,6 +377,7 @@ impl Worker {
             }
         }
         let result = run(self, &target);
+        let replaced = old.is_some();
         match old {
             Some(old) if result.is_ok() => self.remove(&old, false)?,
             Some(old) if !exists(&target) => rename(&old, &target)?,
@@ -337,7 +385,11 @@ impl Worker {
         }
         result?;
         let made = folder.join(target.file_name().unwrap_or_default());
-        self.made.push(made);
+        let origin = origin.unwrap_or_else(|| match replaced {
+            true => Origin::Replaced,
+            false => Origin::New(print(&target)),
+        });
+        self.made.push((made, origin));
         Ok(true)
     }
 
@@ -519,12 +571,32 @@ impl Worker {
         let from = text.lines().find_map(|it| it.strip_prefix("Path="));
         let from = from.and_then(|it| dbus::path(&format!("file://{it}")));
         let from = from.ok_or_else(|| io::Error::other(FROM_NOWHERE))?;
+        self.bring_back(path, &from)
+    }
+
+    fn bring_back(&mut self, path: &Path, from: &Path) -> io::Result<()> {
         let folder = from.parent().unwrap_or(Path::new("/"));
-        linux.create_folders(&linux.content(folder))?;
-        if self.put(path, folder, raw_name(&from), true)? {
-            self.remove(&info, false)?;
+        let host = self.linux().content(folder);
+        self.linux().create_folders(&host)?;
+        if self.put(path, folder, raw_name(from), true)? {
+            self.forget(path);
         }
         Ok(())
+    }
+
+    fn undo(&mut self, path: &Path, origin: Origin) -> io::Result<()> {
+        let host = self.linux().host(path);
+        fs::symlink_metadata(&host)?;
+        match origin {
+            Origin::Moved(from) if from.parent() == Some(&self.linux().trash()) => self.trash(path),
+            Origin::Moved(from) if is_taken(&self.linux().host(&from), &host) => {
+                Err(io::Error::other(TAKEN))
+            }
+            Origin::Moved(from) => self.bring_back(path, &from),
+            Origin::New(before) if print(&host) == before => self.remove(&host, false),
+            Origin::New(_) => Err(io::Error::other(CHANGED)),
+            Origin::Replaced => Err(io::Error::other(REPLACED)),
+        }
     }
 
     fn command(&mut self, command: &str, made: &Path) -> io::Result<()> {
@@ -544,7 +616,8 @@ impl Worker {
         if self.progress.cancelled.load(Relaxed) {
             let _ = self.remove(&self.linux().host(made), false);
         }
-        self.made.push(made.to_owned());
+        let origin = Origin::New(print(&self.linux().host(made)));
+        self.made.push((made.to_owned(), origin));
         match status.success() {
             true => Ok(()),
             false => Err(io::Error::other("it didn't work")),
@@ -554,6 +627,12 @@ impl Worker {
 
 /// Within Android's storage or within that of Linux, along with what PRoot knows about a file.
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    if is_same(from, to) {
+        // Android's storage ignores case, and renaming a file to itself does nothing.
+        let aside = free(to);
+        fs::rename(from, &aside)?;
+        return fs::rename(aside, to);
+    }
     fs::rename(from, to)?;
     // Whoever had this name before may have left one.
     let _ = fs::remove_file(owner_record(to));
@@ -597,12 +676,35 @@ pub fn weigh(host: &Path, count: &mut dyn FnMut(&Path, u64) -> bool) -> bool {
     count(host, 0) && entries.all(|it| weigh(&it.path(), count))
 }
 
-pub fn exists(host: &Path) -> bool {
+/// What tells whether anything in there changed.
+pub fn print(host: &Path) -> u64 {
+    let mut all = 0_u64;
+    weigh(host, &mut |path, size| {
+        let mut hasher = DefaultHasher::new();
+        path.strip_prefix(host).ok().hash(&mut hasher);
+        let about = fs::symlink_metadata(path).ok();
+        // PRoot's records also change the date of a folder.
+        if let Some(it) = about.filter(|it| !it.is_dir()) {
+            (size, it.ino(), it.mtime(), it.mtime_nsec()).hash(&mut hasher);
+        }
+        // They can come in any order.
+        all = all.wrapping_add(hasher.finish());
+        true
+    });
+    all
+}
+
+fn exists(host: &Path) -> bool {
     fs::symlink_metadata(host).is_ok()
 }
 
+/// By something else than this file, which can have the same name in other letters.
+pub fn is_taken(host: &Path, file: &Path) -> bool {
+    exists(host) && !is_same(host, file)
+}
+
 /// Both names lead to one file.
-pub fn is_same(one: &Path, other: &Path) -> bool {
+fn is_same(one: &Path, other: &Path) -> bool {
     let id = |it| fs::symlink_metadata(it).map(|it| (it.dev(), it.ino())).ok();
     id(one) == id(other)
 }

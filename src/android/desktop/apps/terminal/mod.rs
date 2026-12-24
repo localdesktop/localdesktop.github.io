@@ -23,11 +23,17 @@ use super::{App, OurApp};
 use crate::android::desktop::{
     menus::{self, menu, Menu},
     session::quote,
-    shell::{icons, layout::Chrome, pan::EXTRA_KEYS_HEIGHT, theme, widgets, Action, Shared},
+    shell::{
+        icons,
+        layout::Chrome,
+        pan::EXTRA_KEYS_HEIGHT,
+        theme,
+        widgets::{self, TabWish, TABS},
+        Action, Shared,
+    },
 };
 
 const FONT_SIZE: f32 = 14.0;
-const TAB_STRIP: f32 = 36.0;
 
 /// What a touch keyboard lacks: what is on it, and what it types.
 const EXTRA_KEYS: [(&str, Extra); 12] = [
@@ -132,7 +138,7 @@ impl App for Terminal {
             self.keys(ui, shared, rect);
         }
         if self.views.len() > 1 {
-            let strip = rect.with_max_y(rect.top() + TAB_STRIP);
+            let strip = rect.with_max_y(rect.top() + TABS);
             rect.min.y = strip.bottom();
             self.tabs(ui, strip);
         }
@@ -324,47 +330,12 @@ impl Terminal {
     }
 
     fn tabs(&mut self, ui: &mut Ui, strip: Rect) {
-        let strip = strip.shrink2(vec2(6.0, 0.0));
-        let plus = strip.with_min_x(strip.right() - TAB_STRIP);
-        let width = (plus.left() - strip.left()) / self.views.len() as f32;
-        let mut closed = None;
-        for index in 0..self.views.len() {
-            let left = strip.left() + index as f32 * width;
-            let tab = Rect::from_min_size(pos2(left, strip.top()), vec2(width, TAB_STRIP));
-            let id = ui.scope_id().with(("tab", index));
-            let response = ui.interact(tab, id, Sense::click());
-            let active = index == self.active;
-            let ground = tab.shrink2(vec2(2.0, 3.0));
-            widgets::ground(ui, &response, ground, theme::LIGHT, active);
-            let color = theme::LIGHT.gamma_multiply(if active { 0.9 } else { 0.55 });
-            let cross = tab.with_max_x(tab.left() + TAB_STRIP.min(width));
-            // On a narrow one it would leave no place to choose the tab.
-            let has_cross = active || width > 3.0 * TAB_STRIP;
-            let margin = if has_cross { TAB_STRIP } else { 8.0 };
-            let room = tab.shrink2(vec2(margin, 0.0));
-            let (align, title) = (Align2::CENTER_CENTER, self.views[index].title());
-            widgets::text(ui, room, align, title, theme::small_font(), color);
-            if has_cross {
-                let close = ui.interact(cross, id.with("close"), Sense::click());
-                icons::paint(ui, "close", cross.center(), 12.0, color);
-                if close.clicked() {
-                    closed = Some(index);
-                }
-            }
-            if response.clicked() {
-                self.active = index;
-            }
-            if response.middle_clicked() {
-                closed = Some(index);
-            }
-        }
-        let new = ui.interact(plus, ui.scope_id().with("new tab"), Sense::click());
-        widgets::ground(ui, &new, plus.shrink(3.0), theme::LIGHT, false);
-        icons::paint(ui, "plus", plus.center(), 15.0, theme::LIGHT);
-        if let Some(index) = closed {
-            self.close(index);
-        } else if new.clicked() {
-            self.open(ui, self.views[self.active].rect);
+        let titles: Vec<_> = self.views.iter().map(View::title).collect();
+        match widgets::tabs(ui, strip, &titles, self.active, theme::LIGHT, |_, _, _| {}) {
+            Some(TabWish::Show(index)) => self.active = index,
+            Some(TabWish::Close(index)) => self.close(index),
+            Some(TabWish::New) => self.open(ui, self.views[self.active].rect),
+            None => {}
         }
     }
 

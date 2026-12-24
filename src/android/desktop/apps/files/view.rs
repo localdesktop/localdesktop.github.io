@@ -94,10 +94,13 @@ impl Browser {
         }
         self.grid = (layout.columns, (all.height() / layout.cell.y) as usize);
 
-        let rows = self.shown.len().div_ceil(layout.columns);
+        let tab = self.tab();
+        let rows = tab.shown.len().div_ceil(layout.columns);
         let height = (rows as f32 * layout.cell.y + 2.0 * MARGIN).max(all.height());
-        let mut area = ScrollArea::vertical().auto_shrink(false);
-        if self.reveal && self.cursor.is_none() {
+        let mut area = ScrollArea::vertical()
+            .id_salt(tab.opened)
+            .auto_shrink(false);
+        if tab.reveal && tab.cursor.is_none() {
             area = area.vertical_scroll_offset(0.0);
         }
         let mut inner = part(ui, "area", all);
@@ -108,7 +111,8 @@ impl Browser {
             self.drop_in(ui, all, &layout);
             let first = ((viewport.top() / layout.cell.y) as usize).saturating_sub(1);
             let last = (viewport.bottom() / layout.cell.y) as usize + 1;
-            let visible = first * layout.columns..(last * layout.columns).min(self.shown.len());
+            let visible =
+                first * layout.columns..(last * layout.columns).min(self.tab().shown.len());
             for index in visible {
                 self.file(ui, index, &layout);
             }
@@ -121,10 +125,11 @@ impl Browser {
     }
 
     fn empty(&self, ui: &Ui, all: Rect) {
-        let text = match &self.listing {
+        let tab = self.tab();
+        let text = match &tab.listing {
             Err(problem) => problem,
-            _ if !self.shown.is_empty() => return,
-            _ if self.search.as_ref().is_some_and(|it| !it.is_empty()) => "Nothing found",
+            _ if !tab.shown.is_empty() => return,
+            _ if tab.search.as_ref().is_some_and(|it| !it.is_empty()) => "Nothing found",
             Ok(_) => "Empty",
         };
         let color = theme::palette(ui.visuals()).muted;
@@ -141,15 +146,7 @@ impl Browser {
         content: Rect,
         layout: &Layout,
     ) -> Response {
-        let (pointer, touched) = ui.input(|it| {
-            let touch = |it: &egui::Event| matches!(it, egui::Event::Touch { .. });
-            (
-                it.pointer.latest_pos(),
-                it.any_touches() || it.events.iter().any(touch),
-            )
-        });
-        // Fingers scroll, and mice drag. Before a finger is down there is no pointer.
-        let mouse = pointer.is_some() && !touched;
+        let (pointer, mouse) = (ui.input(|it| it.pointer.latest_pos()), is_mouse(ui));
         // Without `FOCUSABLE`, which would make Enter a click.
         let sense = if mouse {
             Sense::CLICK | Sense::DRAG
@@ -157,44 +154,44 @@ impl Browser {
             Sense::CLICK
         };
         let response = ui.interact(content, ui.scope_id().with("files"), sense);
-        let count = self.shown.len();
+        let tab = &mut self.tabs[self.active];
+        let count = tab.shown.len();
         let hit = |at: Option<Pos2>| at.and_then(|it| layout.at(it, count));
-        let file =
-            hit(pointer.or(response.interact_pointer_pos())).map(|it| self.shown[it].clone());
+        let file = hit(pointer.or(response.interact_pointer_pos())).map(|it| tab.shown[it].clone());
 
-        if response.clicked() && self.renaming.is_none() {
+        if response.clicked() && tab.renaming.is_none() {
             let modifiers = ui.input(|it| it.modifiers);
-            self.picking &= touched;
+            tab.picking &= !mouse;
             match &file {
-                Some(file) if self.picking || modifiers.ctrl => {
-                    if !self.selected.remove(&file.path) {
-                        self.selected.insert(file.path.clone());
+                Some(file) if tab.picking || modifiers.ctrl => {
+                    if !tab.selected.remove(&file.path) {
+                        tab.selected.insert(file.path.clone());
                     }
-                    self.cursor = Some(file.path.clone());
-                    self.anchor = self.cursor.clone();
-                    self.picking &= !self.selected.is_empty();
+                    tab.cursor = Some(file.path.clone());
+                    tab.anchor = tab.cursor.clone();
+                    tab.picking &= !tab.selected.is_empty();
                 }
-                Some(file) if modifiers.shift => self.select_to(&file.path),
-                Some(file) => self.select_only(&file.path),
+                Some(file) if modifiers.shift => tab.select_to(&file.path),
+                Some(file) => tab.select_only(&file.path),
                 None => {
-                    self.selected.clear();
-                    self.picking = false;
+                    tab.selected.clear();
+                    tab.picking = false;
                 }
             }
             // One tap is enough, and the second of two must not open it again.
-            let opens = response.double_clicked() != touched && !(touched && self.picking);
+            let opens = response.double_clicked() == mouse && !tab.picking;
             if opens && file.is_some() {
                 self.asked.push(Command::Open);
             }
         }
         if response.secondary_clicked() {
             match &file {
-                Some(file) if !self.selected.contains(&file.path) => self.select_only(&file.path),
-                None => self.selected.clear(),
+                Some(file) if !tab.selected.contains(&file.path) => tab.select_only(&file.path),
+                None => tab.selected.clear(),
                 _ => {}
             }
-            self.picking = touched && file.is_some();
-            self.held = self.picking;
+            tab.picking = !mouse && file.is_some();
+            self.held = tab.picking;
             // From now on that finger doesn't scroll.
             ui.ctx().stop_dragging();
         }
@@ -207,27 +204,27 @@ impl Browser {
         let mut drags = response.drag_started_by(egui::PointerButton::Primary);
         if self.held && moved {
             self.held = false;
-            self.picking = false;
+            tab.picking = false;
             drags = true;
             Popup::close_all(ui.ctx());
         }
         if drags {
-            match hit(from).map(|it| self.shown[it].clone()) {
+            match hit(from).map(|it| tab.shown[it].clone()) {
                 Some(file) => {
-                    if !self.selected.contains(&file.path) {
-                        self.select_only(&file.path);
+                    if !tab.selected.contains(&file.path) {
+                        tab.select_only(&file.path);
                     }
                     let pixels = (layout.picture() * ui.pixels_per_point()).round() as u32;
                     let picture = self.thumbnails.get(&file, pixels);
                     let picture = picture.unwrap_or_else(|| {
                         file_icons::picture(ui.ctx(), file.is_folder, file.symbol, TILE_PICTURE)
                     });
-                    let files = self.selection().into_iter().map(|it| it.path);
+                    let files = tab.selection().into_iter().map(|it| it.path);
                     shared.actions.push(Action::Drag(files.collect(), picture));
                 }
                 None => {
                     if !ui.input(|it| it.modifiers.ctrl) {
-                        self.selected.clear();
+                        tab.selected.clear();
                     }
                     self.band = Some(from.unwrap_or_default() - layout.origin.to_vec2());
                 }
@@ -235,6 +232,11 @@ impl Browser {
         }
         if !down {
             self.band = None;
+        }
+        if let (true, Some(folder)) = (response.middle_clicked(), file) {
+            if folder.is_folder {
+                self.open_tab(folder.path);
+            }
         }
         response
     }
@@ -245,10 +247,11 @@ impl Browser {
         let Some(at) = at.filter(|it| visible.contains(*it)) else {
             return;
         };
-        let over = layout.at(at, self.shown.len()).map(|it| &self.shown[it]);
+        let tab = self.tab();
+        let over = layout.at(at, tab.shown.len()).map(|it| &tab.shown[it]);
         let folder = over.filter(|it| it.is_folder).map(|it| it.path.clone());
         let shown = folder.is_none();
-        let folder = folder.unwrap_or_else(|| self.place.clone());
+        let folder = folder.unwrap_or_else(|| tab.place.clone());
         if self.drop_on(ui, visible, &folder) && shown {
             ring(ui, visible);
         }
@@ -256,10 +259,11 @@ impl Browser {
 
     /// Bring the cursor into sight.
     fn scroll(&mut self, ui: &Ui, layout: &Layout) {
-        if !std::mem::take(&mut self.reveal) {
+        let tab = &mut self.tabs[self.active];
+        if !std::mem::take(&mut tab.reveal) {
             return;
         }
-        if let Some(index) = self.index_of(&self.cursor) {
+        if let Some(index) = tab.index_of(&tab.cursor) {
             ui.scroll_to_rect(layout.cell(index).expand(MARGIN), None);
         }
     }
@@ -270,12 +274,13 @@ impl Browser {
             return;
         };
         let band = Rect::from_two_pos(from + layout.origin.to_vec2(), to);
-        for (index, file) in self.shown.iter().enumerate() {
+        let tab = &mut self.tabs[self.active];
+        for (index, file) in tab.shown.iter().enumerate() {
             let covered = layout.cell(index).shrink(6.0).intersects(band);
             if covered {
-                self.selected.insert(file.path.clone());
+                tab.selected.insert(file.path.clone());
             } else if !ui.input(|it| it.modifiers.ctrl) {
-                self.selected.remove(&file.path);
+                tab.selected.remove(&file.path);
             }
         }
         let palette = theme::palette(ui.visuals());
@@ -287,10 +292,11 @@ impl Browser {
 
     fn file(&mut self, ui: &mut Ui, index: usize, layout: &Layout) {
         let cell = layout.cell(index);
-        let file = &self.shown[index];
+        let tab = self.tab();
+        let file = &tab.shown[index];
         let path = file.path.clone();
         let mut palette = theme::palette(ui.visuals());
-        let mut selected = self.selected.contains(&path);
+        let mut selected = tab.selected.contains(&path);
         if self.drop.as_ref() == Some(&path) {
             palette = theme::palette(&ui.ctx().global_style().visuals);
             selected = true;
@@ -328,7 +334,12 @@ impl Browser {
             cell.shrink2(vec2(8.0, 0.0))
                 .with_min_y(picture.bottom() + 7.0)
         };
-        if self.renaming.as_ref().is_some_and(|it| it.path == path) {
+        if self
+            .tab()
+            .renaming
+            .as_ref()
+            .is_some_and(|it| it.path == path)
+        {
             return self.rename_field(ui, text, layout.list);
         }
         let (color, muted, ground) = match selected {
@@ -408,7 +419,8 @@ impl Browser {
     }
 
     fn rename_field(&mut self, ui: &mut Ui, room: Rect, list: bool) {
-        let Some(renaming) = &mut self.renaming else {
+        let tab = &mut self.tabs[self.active];
+        let Some(renaming) = &mut tab.renaming else {
             return;
         };
         let id = Id::unique("rename a file");
@@ -447,7 +459,7 @@ impl Browser {
         ui.spacing_mut().interact_size.y = rect.height();
         let response = ui.put(rect, field);
         if ui.input(|it| it.key_pressed(egui::Key::Escape)) {
-            self.renaming = None;
+            tab.renaming = None;
         } else if !response.has_focus() {
             self.finish_renaming(ui);
         }
@@ -553,6 +565,14 @@ impl Browser {
             None => {}
         }
     }
+}
+
+/// Fingers scroll, and mice drag. Before a finger is down there is no pointer.
+pub fn is_mouse(ui: &Ui) -> bool {
+    let touch = |it: &egui::Event| matches!(it, egui::Event::Touch { .. });
+    ui.input(|it| {
+        it.pointer.latest_pos().is_some() && !it.any_touches() && !it.events.iter().any(touch)
+    })
 }
 
 /// Around where files are about to be dropped, even in a window without the focus.

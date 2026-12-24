@@ -5,14 +5,15 @@ mod dialogs;
 mod folder;
 mod jobs;
 mod linux;
+mod tab;
 mod thumbnails;
 mod types;
 mod view;
 pub mod words;
 
 use std::{
-    collections::{HashSet, VecDeque},
-    fs,
+    collections::VecDeque,
+    fs, iter,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -24,9 +25,10 @@ use serde::{Deserialize, Serialize};
 pub use self::jobs::{Job, News};
 use self::{
     dialogs::Dialog,
-    folder::{File, Folder, Listing, Search, Tools},
-    jobs::{Answer, Task},
+    folder::{File, Tools, PLACES},
+    jobs::{Answer, Change, Origin, Task},
     linux::Linux,
+    tab::{Renaming, Tab},
     thumbnails::Thumbnails,
 };
 use super::{App, OurApp};
@@ -36,7 +38,11 @@ use crate::android::{
         menus::{menu, Item, Menu},
         server::{Dragged, Received},
         session::quote,
-        shell::{layout::Chrome, Action, Shared},
+        shell::{
+            layout::Chrome,
+            widgets::{TabWish, TABS},
+            Action, Shared,
+        },
     },
     proot::account::hard_link,
     utils::ndk::call_java,
@@ -48,13 +54,28 @@ const NOTICE: f64 = 8.0;
 const SHELL: &str = "\"$SHELL\"; true";
 
 /// How the user wants to see folders.
-#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct View {
     pub list: bool,
     pub hidden_files: bool,
     pub sort: Sort,
     pub backwards: bool,
+    /// The folders in the sidebar, as paths from the user's home.
+    pub favorites: Vec<String>,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        let places = PLACES.map(|(name, _)| name.into());
+        Self {
+            list: false,
+            hidden_files: false,
+            sort: Sort::default(),
+            backwards: false,
+            favorites: iter::once(String::new()).chain(places).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -69,6 +90,7 @@ pub enum Sort {
 #[derive(Clone, Copy, PartialEq)]
 enum Command {
     Open,
+    OpenInTab,
     OpenWith,
     Run,
     Cut,
@@ -86,6 +108,7 @@ enum Command {
     Extract,
     Terminal,
     Share,
+    Keep,
     Properties,
     SelectAll,
     HiddenFiles,
@@ -94,6 +117,12 @@ enum Command {
     Back,
     Forward,
     Up,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PreviousTab,
+    Undo,
+    Redo,
 }
 
 impl Command {
@@ -101,6 +130,7 @@ impl Command {
     fn look(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Open => ("open", "Open", "Enter"),
+            Self::OpenInTab => ("plus", "Open in new tab", ""),
             Self::OpenWith => ("grid", "Open with", ""),
             Self::Run => ("play", "Run", ""),
             Self::Cut => ("cut", "Cut", "Ctrl+X"),
@@ -118,6 +148,7 @@ impl Command {
             Self::Extract => ("folder", "Extract", ""),
             Self::Terminal => ("terminal", "Open in terminal", ""),
             Self::Share => ("share", "Share", ""),
+            Self::Keep => ("sidebar", "Add to sidebar", ""),
             Self::Properties => ("info", "Properties", "Alt+Enter"),
             Self::SelectAll => ("", "Select all", "Ctrl+A"),
             Self::HiddenFiles => ("", "Hidden files", "Ctrl+H"),
@@ -126,6 +157,12 @@ impl Command {
             Self::Back => ("back", "Back", "Alt+Left"),
             Self::Forward => ("forward", "Forward", "Alt+Right"),
             Self::Up => ("up", "Up", "Alt+Up"),
+            Self::NewTab => ("plus", "New tab", "Ctrl+T"),
+            Self::CloseTab => ("close", "Close tab", "Ctrl+W"),
+            Self::NextTab => ("forward", "Next tab", "Ctrl+Tab"),
+            Self::PreviousTab => ("back", "Previous tab", "Ctrl+Shift+Tab"),
+            Self::Undo => ("", "Undo", "Ctrl+Z"),
+            Self::Redo => ("", "Redo", "Ctrl+Shift+Z"),
         }
     }
 }
@@ -137,44 +174,20 @@ struct Clip {
     cut: bool,
 }
 
-struct Renaming {
-    path: PathBuf,
-    name: String,
-    /// The text field still has to get the focus.
-    fresh: bool,
+/// What happened to files, in any window, the last change at the end.
+#[derive(Clone, Default)]
+struct History {
+    done: Vec<Change>,
+    undone: Vec<Change>,
 }
 
 pub struct Browser {
     tools: Tools,
-    /// The open folder.
-    place: PathBuf,
-    back: Vec<PathBuf>,
-    ahead: Vec<PathBuf>,
-    folder: Folder,
-    listing: Listing,
+    tabs: Vec<Tab>,
+    active: usize,
     view: View,
-    /// The folder can be changed.
-    writable: bool,
-    search: Option<String>,
-    deeper: Option<Search>,
-    typed_path: Option<String>,
-    /// Sorted, and without those that shouldn't be seen.
-    shown: Vec<File>,
-    stale: bool,
-    selected: HashSet<PathBuf>,
-    /// Where the arrow keys go on from.
-    cursor: Option<PathBuf>,
-    /// The other end of what Shift selects.
-    anchor: Option<PathBuf>,
-    /// To select as soon as they are there.
-    awaited: Vec<PathBuf>,
-    /// Scroll to the cursor.
-    reveal: bool,
     /// How many files are next to and above each other.
     grid: (usize, usize),
-    /// Taps select instead of open, after a long press.
-    picking: bool,
-    renaming: Option<Renaming>,
     /// Where the rubber band starts, relative to the first file.
     band: Option<Pos2>,
     /// A finger rests on a file, and drags it once it moves.
@@ -184,63 +197,70 @@ pub struct Browser {
     drop: Option<PathBuf>,
     dialog: Option<Dialog>,
     sidebar: bool,
+    /// The line of the sidebar that is dragged to another place.
+    moved: Option<PathBuf>,
     job: Option<Job>,
     tasks: VecDeque<Task>,
+    /// `Undo` or `Redo`, if that is what happens now.
+    turn: Option<Command>,
     /// A message, and until when it stays.
     notice: Option<(String, f64)>,
     thumbnails: Thumbnails,
     /// To do once everything is drawn, or there would be an empty picture in between.
     asked: Vec<Command>,
     next: Option<PathBuf>,
+    done: bool,
 }
 
 impl Browser {
     /// In a folder, or in that of a file, which gets selected.
     pub fn new(ctx: &Context, start: Option<PathBuf>) -> Option<Self> {
         let tools = Tools::new(ctx)?;
-        let linux = tools.linux.clone();
-        let start = start.unwrap_or_else(|| linux.home.clone());
-        let is_folder = linux.content(&start).is_dir();
-        let place = start
-            .parent()
-            .filter(|_| !is_folder)
-            .unwrap_or(&start)
-            .to_owned();
+        let start = start.unwrap_or_else(|| tools.linux.home.clone());
         Some(Self {
-            folder: Folder::open(&place, &tools),
-            listing: Ok(Vec::new()),
-            view: View::default(),
-            writable: linux.may_change(&place),
+            tabs: vec![Tab::open(start, &tools)],
+            active: 0,
             tools,
-            back: Vec::new(),
-            ahead: Vec::new(),
-            search: None,
-            deeper: None,
-            typed_path: None,
-            shown: Vec::new(),
-            stale: true,
-            selected: HashSet::new(),
-            cursor: None,
-            anchor: None,
-            awaited: (!is_folder).then_some(start).into_iter().collect(),
-            place,
-            reveal: false,
+            view: View::default(),
             grid: (1, 1),
-            picking: false,
-            renaming: None,
             band: None,
             held: false,
             dragged: None,
             drop: None,
             dialog: None,
             sidebar: false,
+            moved: None,
             job: None,
             tasks: VecDeque::new(),
+            turn: None,
             notice: None,
             thumbnails: Thumbnails::default(),
             asked: Vec::new(),
             next: None,
+            done: false,
         })
+    }
+
+    fn tab(&self) -> &Tab {
+        &self.tabs[self.active]
+    }
+
+    /// Behind the others.
+    fn open_tab(&mut self, place: PathBuf) {
+        self.tabs.push(Tab::open(place, &self.tools));
+        self.sidebar = false;
+    }
+
+    /// Close a tab, or the window with the last one.
+    fn close_tab(&mut self, index: usize) {
+        if self.tabs.len() == 1 {
+            self.done = true;
+            return;
+        }
+        self.tabs.remove(index);
+        if self.active > index || self.active == self.tabs.len() {
+            self.active -= 1;
+        }
     }
 
     fn linux(&self) -> &Linux {
@@ -248,7 +268,7 @@ impl Browser {
     }
 
     fn in_trash(&self) -> bool {
-        self.place == self.linux().trash()
+        self.tab().place == self.linux().trash()
     }
 
     /// What people call a folder.
@@ -268,25 +288,31 @@ impl Browser {
 
     /// Take in what threads found out.
     fn update(&mut self, ui: &Ui, shared: &Shared) {
-        if let Some(listing) = self.folder.news() {
-            self.listing = listing;
-            self.stale = true;
-        }
-        self.stale |= self.deeper.as_mut().is_some_and(|it| it.update());
+        self.tabs.iter_mut().for_each(Tab::update);
         let news: Vec<_> = self.job.iter().flat_map(|it| it.news.try_iter()).collect();
         for news in news {
             match news {
                 News::Conflict(name, several) => {
                     self.dialog = Some(Dialog::Conflict(name, several.then_some(false)));
                 }
+                News::Change(change) => {
+                    let turn = self.turn.take();
+                    self.remember(change, turn);
+                }
                 News::Done(made, error) => {
                     self.job = None;
-                    if made.iter().any(|it| it.parent() == Some(&self.place)) {
-                        // It could hide them.
-                        self.stop_search();
+                    if self.turn.take().is_some() {
+                        // The next ones built on it.
+                        self.history(|it| it.undone.clear());
                     }
-                    self.awaited = made;
-                    self.refresh();
+                    for tab in &mut self.tabs {
+                        if made.iter().any(|it| it.parent() == Some(&tab.place)) {
+                            // It could hide them.
+                            tab.stop_search();
+                            tab.awaited = made.clone();
+                        }
+                    }
+                    self.tabs[self.active].refresh(&self.tools);
                     if let Some(error) = error {
                         self.tell(ui, error);
                     }
@@ -295,6 +321,10 @@ impl Browser {
         }
         if self.job.is_none() {
             let task = self.tasks.pop_front();
+            if matches!(task, Some(Task::Delete(_))) {
+                // Undo could take away the last copy of one.
+                self.history(std::mem::take);
+            }
             self.job = task.map(|it| Job::start(it, &self.tools));
         }
         if self.job.is_some() {
@@ -302,190 +332,36 @@ impl Browser {
         }
         if self.view != shared.settings.files {
             self.view = shared.settings.files.clone();
-            self.stale = true;
+            self.tabs.iter_mut().for_each(|it| it.stale = true);
         }
+    }
+
+    fn history<R>(&self, run: impl FnOnce(&mut History) -> R) -> R {
+        let id = Id::unique("what happened to files");
+        let ctx = &self.tools.ctx;
+        ctx.data_mut(|it| run(it.get_temp_mut_or_default(id)))
+    }
+
+    /// `turn` is `Undo` or `Redo` if this only goes back or forth.
+    fn remember(&self, change: Change, turn: Option<Command>) {
+        self.history(|it| match turn {
+            Some(Command::Undo) => it.undone.push(change),
+            Some(_) => it.done.push(change),
+            None => {
+                it.undone.clear();
+                it.done.push(change);
+            }
+        });
+    }
+
+    fn is_busy(&self) -> bool {
+        self.job.is_some() || !self.tasks.is_empty()
     }
 
     fn tell(&mut self, ui: &Ui, text: impl Into<String>) {
         let now = ui.input(|it| it.time);
         self.notice = Some((text.into(), now + NOTICE));
         ui.ctx().request_repaint();
-    }
-
-    /// Find out what to show, and in which order.
-    fn arrange(&mut self) {
-        if !std::mem::take(&mut self.stale) {
-            return;
-        }
-        let view = &self.view;
-        let words = self.search.as_deref().unwrap_or_default().to_lowercase();
-        let files = self.listing.as_deref().unwrap_or_default().iter();
-        let files = files.filter(|it| view.hidden_files || !it.is_dotfile());
-        let files = files.filter(|it| it.name.to_lowercase().contains(&words));
-        self.shown = files.cloned().collect();
-        self.shown.sort_by(|a, b| {
-            let order = match view.sort {
-                Sort::Name => a.key.cmp(&b.key),
-                Sort::Size => b.size.cmp(&a.size).then_with(|| a.key.cmp(&b.key)),
-                Sort::Modified => b.modified.cmp(&a.modified).then_with(|| a.key.cmp(&b.key)),
-            };
-            let order = if view.backwards {
-                order.reverse()
-            } else {
-                order
-            };
-            b.is_folder.cmp(&a.is_folder).then(order)
-        });
-        let deeper = self.deeper.iter().flat_map(|it| &it.found);
-        self.shown.extend(deeper.cloned());
-
-        let there: HashSet<_> = self.shown.iter().map(|it| &it.path).collect();
-        let awaited = self.awaited.iter().filter(|it| there.contains(it));
-        let awaited: HashSet<_> = awaited.cloned().collect();
-        self.selected.retain(|it| there.contains(it));
-        if !awaited.is_empty() {
-            self.awaited.clear();
-            self.cursor = self
-                .shown
-                .iter()
-                .map(|it| &it.path)
-                .find(|it| awaited.contains(*it))
-                .cloned();
-            self.anchor = self.cursor.clone();
-            self.selected = awaited;
-            self.reveal = true;
-        } else if !words.is_empty() && self.selected.is_empty() {
-            // So that Enter opens it.
-            self.cursor = self.shown.first().map(|it| it.path.clone());
-            self.selected.extend(self.cursor.clone());
-        }
-        self.picking &= !self.selected.is_empty();
-    }
-
-    /// Don't wait until the change is noticed.
-    fn refresh(&mut self) {
-        self.folder = Folder::open(&self.place, &self.tools);
-        if let Some(listing) = self.folder.news() {
-            self.listing = listing;
-        }
-        self.stale = true;
-    }
-
-    fn show_folder(&mut self, path: PathBuf) {
-        self.writable = self.linux().may_change(&path);
-        if path == self.linux().trash() {
-            let host = self.linux().content(&path);
-            let _ = self.linux().create_folders(&host);
-        }
-        self.place = path;
-        self.listing = Ok(Vec::new());
-        self.stop_search();
-        self.typed_path = None;
-        self.renaming = None;
-        self.sidebar = false;
-        self.selected.clear();
-        self.cursor = None;
-        self.anchor = None;
-        self.awaited.clear();
-        // From the top again.
-        self.reveal = true;
-        self.shown.clear();
-        self.refresh();
-    }
-
-    fn go(&mut self, path: PathBuf) {
-        self.stop_search();
-        if path != self.place {
-            self.back.push(self.place.clone());
-            self.ahead.clear();
-            self.show_folder(path);
-        }
-        self.sidebar = false;
-    }
-
-    /// Through the folders seen before.
-    fn go_back(&mut self, back: bool) {
-        let from = if back {
-            &mut self.back
-        } else {
-            &mut self.ahead
-        };
-        if let Some(path) = from.pop() {
-            let to = if back {
-                &mut self.ahead
-            } else {
-                &mut self.back
-            };
-            to.push(self.place.clone());
-            let last = self.place.clone();
-            self.show_folder(path);
-            self.awaited.push(last);
-        }
-    }
-
-    fn go_up(&mut self) {
-        let above = self.place.parent().map(Path::to_owned);
-        if let Some(above) = above.filter(|_| !self.in_trash()) {
-            let last = self.place.clone();
-            self.go(above);
-            self.awaited.push(last);
-        }
-    }
-
-    /// Show what has these words in its name. Without any, everything is there again.
-    fn search_for(&mut self, words: String) {
-        self.deeper = (!words.is_empty()).then(|| {
-            Search::start(
-                &self.place,
-                words.to_lowercase(),
-                self.view.hidden_files,
-                &self.tools,
-            )
-        });
-        self.search = Some(words);
-        self.selected.clear();
-        self.reveal = true;
-        self.stale = true;
-    }
-
-    fn stop_search(&mut self) {
-        self.search = None;
-        self.deeper = None;
-        self.reveal = true;
-        self.stale = true;
-    }
-
-    /// The selected files, in the order they are shown.
-    fn selection(&self) -> Vec<File> {
-        let selected = self
-            .shown
-            .iter()
-            .filter(|it| self.selected.contains(&it.path));
-        selected.cloned().collect()
-    }
-
-    /// Its place among the files that are shown.
-    fn index_of(&self, path: &Option<PathBuf>) -> Option<usize> {
-        let path = path.as_ref()?;
-        self.shown.iter().position(|it| it.path == *path)
-    }
-
-    fn select_only(&mut self, path: &Path) {
-        self.selected = HashSet::from([path.to_owned()]);
-        self.cursor = Some(path.to_owned());
-        self.anchor = self.cursor.clone();
-    }
-
-    /// Everything between the last one that was chosen alone and this one.
-    fn select_to(&mut self, path: &Path) {
-        let place = Some(path.to_owned());
-        let (from, to) = (self.index_of(&self.anchor), self.index_of(&place));
-        let (Some(from), Some(to)) = (from, to) else {
-            return self.select_only(path);
-        };
-        let range = from.min(to)..=from.max(to);
-        self.selected = self.shown[range].iter().map(|it| it.path.clone()).collect();
-        self.cursor = place;
     }
 
     fn may_change(&self, files: &[File]) -> bool {
@@ -503,23 +379,32 @@ impl Browser {
     }
 
     fn act(&mut self, command: Command, ui: &Ui, shared: &mut Shared) {
-        let files = self.selection();
+        self.finish_renaming(ui);
+        let files = self.tab().selection();
         let paths: Vec<_> = files.iter().map(|it| it.path.clone()).collect();
         let changeable = !files.is_empty() && self.may_change(&files);
+        let (in_trash, busy) = (self.in_trash(), self.is_busy());
         let clip = Id::unique("files to paste");
         if matches!(command, Command::Open | Command::OpenWith) {
             // Perhaps an app for it was installed just now.
             shared.entries.refresh(ui.ctx());
         }
+        let count = self.tabs.len();
+        let tab = &mut self.tabs[self.active];
         match command {
             Command::Open => match &files[..] {
-                [folder] if folder.is_folder => self.go(folder.path.clone()),
+                [folder] if folder.is_folder => tab.go(folder.path.clone(), &self.tools),
                 files => {
                     for file in files.iter().filter(|it| !it.is_folder) {
                         self.open(file, shared);
                     }
                 }
             },
+            Command::OpenInTab => {
+                if let [folder] = &files[..] {
+                    self.open_tab(folder.path.clone());
+                }
+            }
             Command::OpenWith => {
                 if let [file] = &files[..] {
                     self.dialog = Some(self.open_with(file, shared));
@@ -527,7 +412,7 @@ impl Browser {
             }
             Command::Run => {
                 if let [file] = &files[..] {
-                    let folder = quote(file.path.parent().unwrap_or(&self.place));
+                    let folder = quote(file.path.parent().unwrap_or(&tab.place));
                     let path = quote(&file.path);
                     shared.actions.push(if is_app_image(&file.name) {
                         // Without FUSE, which doesn't work in PRoot.
@@ -548,37 +433,38 @@ impl Browser {
             }
             Command::Paste => {
                 let files: Option<Clip> = ui.data(|it| it.get_temp(clip));
-                if let Some(files) = files.filter(|_| self.writable) {
+                if let Some(files) = files.filter(|_| tab.writable) {
                     if files.cut {
                         ui.data_mut(|it| it.remove::<Clip>(clip));
                     }
-                    self.bring(files, self.place.clone());
+                    let folder = tab.place.clone();
+                    self.bring(files, folder);
                 }
             }
             Command::CopyPath => {
                 let paths = if paths.is_empty() {
-                    vec![self.place.clone()]
+                    vec![tab.place.clone()]
                 } else {
                     paths
                 };
                 let paths: Vec<_> = paths.iter().map(|it| it.to_string_lossy()).collect();
                 ui.ctx().copy_text(paths.join("\n"));
             }
-            Command::Rename if !self.in_trash() => {
+            Command::Rename if !in_trash => {
                 if let ([file], true) = (&files[..], changeable) {
                     self.rename(&file.path);
                 }
             }
-            Command::Trash if self.in_trash() => return self.act(Command::Delete, ui, shared),
+            Command::Trash if in_trash => return self.act(Command::Delete, ui, shared),
             Command::Trash if changeable => self.tasks.push_back(Task::Trash(paths)),
             Command::Delete if changeable => self.dialog = Some(Dialog::Delete(paths)),
             Command::Restore => self.tasks.push_back(Task::Restore(paths)),
             Command::Empty => {
-                let all = self.listing.as_deref().unwrap_or_default();
+                let all = tab.listing.as_deref().unwrap_or_default();
                 let all: Vec<_> = all.iter().map(|it| it.path.clone()).collect();
                 self.dialog = (!all.is_empty()).then_some(Dialog::Delete(all));
             }
-            Command::NewFolder | Command::NewFile if self.writable => {
+            Command::NewFolder | Command::NewFile if tab.writable => {
                 self.create(command == Command::NewFolder, ui);
             }
             Command::Compress if changeable => {
@@ -587,18 +473,18 @@ impl Browser {
                     [one] => jobs::split_name(&one.name).0,
                     _ => "Archive",
                 };
-                let archive = self.place.join(format!("{name}.zip"));
+                let archive = tab.place.join(format!("{name}.zip"));
                 // Without `./`, names that start with `@` or `-C` mean something else.
                 let names = files.iter().map(|it| quote(&Path::new(".").join(&it.name)));
                 let names: Vec<_> = names.collect();
                 let command = format!(
                     "cd {} && bsdtar -s ',^\\./,,' -acf \"$made\" {}",
-                    quote(&self.place),
+                    quote(&tab.place),
                     names.join(" ")
                 );
                 self.tasks.push_back(Task::Compress(command, archive));
             }
-            Command::Extract if self.writable => {
+            Command::Extract if tab.writable => {
                 for file in files.iter().filter(|it| types::is_archive(&it.name)) {
                     let name = jobs::split_name(&file.name).0;
                     let path = quote(&file.path);
@@ -606,14 +492,14 @@ impl Browser {
                         true => format!("bsdcat {path} > \"$made\""),
                         false => format!("mkdir \"$made\" && bsdtar -xf {path} -C \"$made\""),
                     };
-                    let wished = self.place.join(name);
+                    let wished = tab.place.join(name);
                     self.tasks.push_back(Task::Extract(command, wished));
                 }
             }
             Command::Terminal => {
                 let folder = match &files[..] {
                     [folder] if folder.is_folder => &folder.path,
-                    _ => &self.place,
+                    _ => &tab.place,
                 };
                 let command = format!("cd {}; {SHELL}", quote(folder));
                 shared
@@ -626,55 +512,90 @@ impl Browser {
                     Ok(vec![env.new_string(files)?.into()])
                 });
             }
+            Command::Keep => {
+                if let [folder] = &files[..] {
+                    let home = &self.tools.linux.home;
+                    shared.settings.files.keep(home, &folder.path);
+                }
+            }
             Command::Properties => self.dialog = Some(self.properties(files)),
             Command::SelectAll => {
-                self.selected = self.shown.iter().map(|it| it.path.clone()).collect();
+                tab.selected = tab.shown.iter().map(|it| it.path.clone()).collect();
             }
             Command::HiddenFiles => {
                 let view = &mut shared.settings.files;
                 view.hidden_files = !view.hidden_files;
             }
-            Command::Search => self.search_for(String::new()),
-            Command::TypePath => {
-                self.stop_search();
-                self.typed_path = Some(self.place.to_string_lossy().into_owned());
+            Command::Search => {
+                tab.search_for(String::new(), self.view.hidden_files, &self.tools);
             }
-            Command::Back => self.go_back(true),
-            Command::Forward => self.go_back(false),
-            Command::Up => self.go_up(),
+            Command::TypePath => {
+                tab.stop_search();
+                tab.typed_path = Some(tab.place.to_string_lossy().into_owned());
+            }
+            Command::Back => tab.go_back(true, &self.tools),
+            Command::Forward => tab.go_back(false, &self.tools),
+            Command::Up => tab.go_up(&self.tools),
+            Command::NewTab => {
+                let place = tab.place.clone();
+                self.open_tab(place);
+                self.active = count;
+            }
+            Command::CloseTab => self.close_tab(self.active),
+            Command::NextTab => self.active = (self.active + 1) % count,
+            Command::PreviousTab => self.active = (self.active + count - 1) % count,
+            Command::Undo | Command::Redo if !busy => {
+                let change = self.history(|it| match command {
+                    Command::Undo => it.done.pop(),
+                    _ => it.undone.pop(),
+                });
+                if let Some(change) = change {
+                    self.turn = Some(command);
+                    self.tasks.push_back(Task::Undo(change));
+                }
+            }
             _ => {}
         }
+        self.sidebar = false;
         ui.ctx().request_repaint();
     }
 
     fn create(&mut self, folder: bool, ui: &Ui) {
-        let name = if folder { "New folder" } else { "New file" };
-        let path = self.linux().free(&self.place.join(name));
+        let (title, name) = match folder {
+            true => ("New folder", "new folder"),
+            false => ("New file", "new file"),
+        };
+        let path = self.linux().free(&self.tab().place.join(title));
         let host = self.linux().host(&path);
         let made = match folder {
             true => self.linux().create_folder(&host, 0o755),
             false => fs::File::create_new(&host).and_then(|_| self.linux().own(&host, 0o644)),
         };
         if made.is_err() {
-            return self.tell(ui, format!("{name}: it didn't work"));
+            return self.tell(ui, format!("{title}: it didn't work"));
         }
-        self.stop_search();
-        self.awaited = vec![path.clone()];
-        self.refresh();
+        let files = vec![(path.clone(), Origin::New(jobs::print(&host)))];
+        self.remember(Change { name, files }, None);
+        let tab = &mut self.tabs[self.active];
+        tab.stop_search();
+        tab.awaited = vec![path.clone()];
+        tab.refresh(&self.tools);
         self.rename(&path);
     }
 
     fn rename(&mut self, path: &Path) {
-        self.renaming = Some(Renaming {
+        let tab = &mut self.tabs[self.active];
+        tab.renaming = Some(Renaming {
             path: path.to_owned(),
             name: jobs::name(path),
             fresh: true,
         });
-        self.picking = false;
+        tab.picking = false;
     }
 
     fn finish_renaming(&mut self, ui: &Ui) {
-        let Some(Renaming { path, name, .. }) = self.renaming.take() else {
+        let tab = &mut self.tabs[self.active];
+        let Some(Renaming { path, name, .. }) = tab.renaming.take() else {
             return;
         };
         let unchanged = name == jobs::name(&path);
@@ -683,26 +604,21 @@ impl Browser {
             return;
         }
         let new = path.with_file_name(name);
-        let (from, to) = (self.linux().host(&path), self.linux().host(&new));
+        let linux = &self.tools.linux;
+        let (from, to) = (linux.host(&path), linux.host(&new));
         let bad = name.contains('/') || name == "." || name == ".." || linux::is_hidden(name);
-        // Android's storage ignores case, and renaming a file to itself does nothing.
-        let same = jobs::is_same(&from, &to);
-        let rename = || match same {
-            true => {
-                let aside = jobs::free(&to);
-                jobs::rename(&from, &aside).and_then(|_| jobs::rename(&aside, &to))
-            }
-            false => jobs::rename(&from, &to),
-        };
         let problem = if bad {
             "This name isn't possible"
-        } else if jobs::exists(&to) && !same {
+        } else if jobs::is_taken(&to, &from) {
             "This name is taken"
-        } else if rename().is_err() {
+        } else if jobs::rename(&from, &to).is_err() {
             "It didn't work"
         } else {
-            self.awaited = vec![new];
-            return self.refresh();
+            tab.awaited = vec![new.clone()];
+            tab.refresh(&self.tools);
+            let files = vec![(new, Origin::Moved(path))];
+            let name = "rename";
+            return self.remember(Change { name, files }, None);
         };
         self.tell(ui, problem);
     }
@@ -744,7 +660,7 @@ impl Browser {
         const CTRL: Modifiers = Modifiers::COMMAND;
         const SHIFT: Modifiers = Modifiers::SHIFT;
         const ALT: Modifiers = Modifiers::ALT;
-        const ALWAYS: [(Modifiers, Key, Command); 7] = [
+        const ALWAYS: [(Modifiers, Key, Command); 11] = [
             (CTRL, Key::F, Command::Search),
             (CTRL, Key::L, Command::TypePath),
             (CTRL, Key::H, Command::HiddenFiles),
@@ -752,12 +668,18 @@ impl Browser {
             (ALT, Key::ArrowLeft, Command::Back),
             (ALT, Key::ArrowRight, Command::Forward),
             (ALT, Key::ArrowUp, Command::Up),
+            (CTRL, Key::T, Command::NewTab),
+            (CTRL, Key::W, Command::CloseTab),
+            (CTRL.plus(SHIFT), Key::Tab, Command::PreviousTab),
+            (CTRL, Key::Tab, Command::NextTab),
         ];
-        const WHILE_NOT_TYPING: [(Modifiers, Key, Command); 10] = [
+        const WHILE_NOT_TYPING: [(Modifiers, Key, Command); 12] = [
             (CTRL, Key::A, Command::SelectAll),
             (CTRL, Key::X, Command::Cut),
             (CTRL, Key::C, Command::Copy),
             (CTRL, Key::V, Command::Paste),
+            (CTRL.plus(SHIFT), Key::Z, Command::Redo),
+            (CTRL, Key::Z, Command::Undo),
             (ALT, Key::Enter, Command::Properties),
             (NONE, Key::Enter, Command::Open),
             (NONE, Key::Backspace, Command::Up),
@@ -790,19 +712,20 @@ impl Browser {
         for command in pressed {
             self.act(command, ui, shared);
         }
-        let searching = self.search.is_some() && self.renaming.is_none();
+        let tab = &mut self.tabs[self.active];
+        let searching = tab.search.is_some() && tab.renaming.is_none();
         if !typing || searching {
-            self.move_cursor(ui, typing);
+            tab.move_cursor(ui, self.grid, typing);
         }
         if typing {
             return;
         }
         if ui.input_mut(|it| it.consume_key(NONE, Key::Escape)) {
-            if self.search.is_some() {
-                self.stop_search();
+            if tab.search.is_some() {
+                tab.stop_search();
             } else {
-                self.selected.clear();
-                self.picking = false;
+                tab.selected.clear();
+                tab.picking = false;
             }
         }
         let text: String = ui.input(|it| {
@@ -813,61 +736,8 @@ impl Browser {
             text.collect()
         });
         if !text.trim().is_empty() {
-            self.search_for(text);
+            tab.search_for(text, self.view.hidden_files, &self.tools);
         }
-    }
-
-    /// With the arrow keys and such.
-    fn move_cursor(&mut self, ui: &Ui, typing: bool) {
-        let (columns, rows) = self.grid;
-        let count = self.shown.len();
-        let now = self.index_of(&self.cursor);
-        let now = now.filter(|_| !self.selected.is_empty());
-        let step = |key| match key {
-            Key::ArrowDown => Some(columns as isize),
-            Key::ArrowUp => Some(-(columns as isize)),
-            Key::PageDown => Some((columns * rows) as isize),
-            Key::PageUp => Some(-((columns * rows) as isize)),
-            _ if typing => None,
-            Key::ArrowRight if columns > 1 => Some(1),
-            Key::ArrowLeft if columns > 1 => Some(-1),
-            Key::Home => Some(-(count as isize)),
-            Key::End => Some(count as isize),
-            _ => None,
-        };
-        let mut moved = None;
-        ui.input_mut(|input| {
-            input.events.retain(|event| {
-                let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } = event
-                else {
-                    return true;
-                };
-                let step = step(*key).filter(|_| !modifiers.alt && !modifiers.ctrl);
-                let Some(step) = step else { return true };
-                moved = Some((step, modifiers.shift));
-                false
-            });
-        });
-        let Some((step, extend)) = moved.filter(|_| count > 0) else {
-            return;
-        };
-        let last = count as isize - 1;
-        let next = match now {
-            Some(now) => (now as isize + step).clamp(0, last) as usize,
-            None if step == count as isize => last as usize,
-            None => 0,
-        };
-        let path = self.shown[next].path.clone();
-        match extend {
-            true => self.select_to(&path),
-            false => self.select_only(&path),
-        }
-        self.reveal = true;
     }
 }
 
@@ -878,13 +748,21 @@ impl App for Browser {
         if chrome.focused && idle {
             self.keys(ui, shared);
         }
-        self.arrange();
+        self.tabs[self.active].arrange(&self.view);
 
         let narrow = Chrome::is_narrow(ui);
         self.drop = None;
         let takes = chrome.dragged && self.dialog.is_none();
-        self.dragged = shared.drag.take_if(|_| takes);
+        // What an open sidebar covers doesn't take any.
+        self.dragged = shared.drag.take_if(|_| takes && !self.sidebar);
         let mut middle = Chrome::content(ui);
+        let mut wish = None;
+        let has_tabs = self.tabs.len() > 1;
+        if has_tabs {
+            let strip = middle.with_max_y(middle.top() + TABS);
+            middle.min.y = strip.bottom();
+            wish = self.strip(ui, strip);
+        }
         let folders = self.folders();
         if self.has_footer(ui) {
             let footer = middle.with_min_y(middle.bottom() - bars::FOOTER);
@@ -896,10 +774,13 @@ impl App for Browser {
             self.path(&mut part(ui, "path", path), folders);
         }
         let scrolled = self.files(&mut part(ui, "files", middle), shared, narrow);
-        let mut toolbar = chrome.toolbar(ui, scrolled, &mut self.sidebar);
+        let mut toolbar = chrome.toolbar(ui, scrolled && !has_tabs, &mut self.sidebar);
         self.toolbar(&mut toolbar, shared, narrow);
         if let Some(mut side) = chrome.sidebar(ui, &mut self.sidebar) {
-            self.side(&mut side);
+            if self.dragged.is_none() {
+                self.dragged = shared.drag.take_if(|_| takes);
+            }
+            self.side(&mut side, &mut shared.settings.files);
         }
         self.take();
         if takes {
@@ -911,13 +792,22 @@ impl App for Browser {
             self.act(command, ui, shared);
         }
         if let Some(path) = self.next.take() {
-            self.go(path);
+            self.tabs[self.active].go(path, &self.tools);
+            self.sidebar = false;
             ui.ctx().request_repaint();
         }
+        let Some(wish) = wish else { return };
+        self.finish_renaming(ui);
+        match wish {
+            TabWish::Show(index) => self.active = index,
+            TabWish::Close(index) => self.close_tab(index),
+            TabWish::New => self.act(Command::NewTab, ui, shared),
+        }
+        ui.ctx().request_repaint();
     }
 
     fn title(&self) -> String {
-        self.name_of(&self.place)
+        self.name_of(&self.tab().place)
     }
 
     fn menus(&self, shared: &Shared) -> Vec<Menu> {
@@ -935,12 +825,38 @@ impl App for Browser {
         if let Some(Item::Command(it)) = view.items.first_mut() {
             it.checked = shared.settings.files.hidden_files;
         }
+        let mut edit = menu(
+            "Edit",
+            &[&[Undo, Redo], &[Cut, Copy, Paste], &[SelectAll, Search]],
+        );
+        let last = |it: &Vec<Change>| it.last().map(|it| it.name);
+        let changes = self.history(|it| [last(&it.done), last(&it.undone)]);
+        for (item, change) in edit.items.iter_mut().zip(changes) {
+            if let Item::Command(it) = item {
+                it.disabled = change.is_none() || self.is_busy();
+                it.title = [&it.title, change.unwrap_or_default()].join(" ");
+            }
+        }
         vec![
-            menu("File", &[&[NewFolder], &[Open, Rename, Trash, Properties]]),
-            menu("Edit", &[&[Cut, Copy, Paste], &[SelectAll, Search]]),
+            menu(
+                "File",
+                &[
+                    &[NewFolder, NewTab],
+                    &[Open, Rename, Trash, Properties],
+                    &[CloseTab],
+                ],
+            ),
+            edit,
             view,
-            menu("Go", &[&[Back, Forward, Up], &[TypePath]]),
+            menu(
+                "Go",
+                &[&[Back, Forward, Up], &[NextTab, PreviousTab], &[TypePath]],
+            ),
         ]
+    }
+
+    fn is_done(&self) -> bool {
+        self.done
     }
 }
 

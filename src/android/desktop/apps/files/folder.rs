@@ -156,7 +156,7 @@ impl Tools {
     }
 
     /// The folders everyone has look a little different.
-    fn folder_symbol(&self, path: &Path) -> &'static str {
+    pub fn folder_symbol(&self, path: &Path) -> &'static str {
         if self.linux.shared.iter().any(|it| it == path) {
             return "phone";
         }
@@ -204,6 +204,9 @@ pub struct Folder {
 impl Folder {
     pub fn open(path: &Path, tools: &Tools) -> Self {
         let host = tools.linux.content(path);
+        if path == tools.linux.trash() {
+            let _ = tools.linux.create_folders(&host);
+        }
         let watch = || -> io::Result<_> {
             let inotify = inotify::init(CreateFlags::CLOEXEC)?;
             let changes = WatchFlags::CREATE

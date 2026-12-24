@@ -63,7 +63,7 @@ type Item = Option<Command>;
 impl Browser {
     /// For the selected files, or for the folder without any.
     pub fn menu(&mut self, ui: &mut Ui) {
-        let files = self.selection();
+        let files = self.tab().selection();
         if files.is_empty() {
             return self.menu_of(ui, &self.folder_commands());
         }
@@ -83,6 +83,9 @@ impl Browser {
             items.push(Some(Command::Open));
         }
         if let Some(file) = one {
+            if file.is_folder {
+                items.push(Some(Command::OpenInTab));
+            }
             items.push(Some(match file.is_folder {
                 true => Command::Terminal,
                 false => Command::OpenWith,
@@ -100,6 +103,10 @@ impl Browser {
         items.extend([Command::Copy, Command::CopyPath].map(Some));
         if files.iter().all(|it| !it.is_folder) {
             items.push(Some(Command::Share));
+        }
+        let home = &self.linux().home;
+        if one.is_some_and(|it| it.is_folder && self.view.place_of(home, &it.path).is_none()) {
+            items.push(Some(Command::Keep));
         }
         if changeable {
             items.push(None);
@@ -122,7 +129,7 @@ impl Browser {
             return vec![Some(Command::Empty)];
         }
         let mut items = Vec::new();
-        if self.writable {
+        if self.tab().writable {
             items.extend([Command::NewFolder, Command::NewFile, Command::Paste].map(Some));
             items.push(None);
         }
@@ -254,7 +261,7 @@ impl Browser {
     pub fn properties(&self, mut files: Vec<File>) -> Dialog {
         let linux = self.linux();
         if files.is_empty() {
-            files.extend(self.tools.describe(&self.place));
+            files.extend(self.tools.describe(&self.tab().place));
         }
         let mut lines = Vec::new();
         let mut runs = None;

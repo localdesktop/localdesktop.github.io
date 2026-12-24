@@ -6,15 +6,25 @@ use std::{
 };
 
 use egui::{
-    pos2, vec2, Align, Align2, Id, Key, Label, Layout, Popup, ProgressBar, Rect, RichText,
-    ScrollArea, Sense, Spinner, Stroke, TextEdit, Ui,
+    pos2, vec2, Align, Align2, Id, Key, Label, Layout, Popup, ProgressBar, Rect, Response,
+    RichText, ScrollArea, Sense, Spinner, Stroke, TextEdit, Ui,
 };
+use wayland_server::protocol::wl_data_device_manager::DndAction;
 
-use super::{folder::PLACES, part, view::ring, Browser, Command, Job, Sort};
-use crate::android::desktop::shell::{
-    icons, theme,
-    widgets::{self, icon_button, menu_line, search_field, section, segments, sidebar_item},
-    Shared,
+use super::{
+    part,
+    view::{is_mouse, ring},
+    Browser, Command, Job, Sort, View,
+};
+use crate::android::desktop::{
+    server::Files,
+    shell::{
+        icons, theme,
+        widgets::{
+            self, icon_button, menu_line, search_field, section, segments, sidebar_item, TabWish,
+        },
+        Shared,
+    },
 };
 
 pub const PATH: f32 = 32.0;
@@ -25,56 +35,147 @@ const STEP: f32 = 22.0;
 const JOB_SHOWS: f32 = 0.4;
 
 impl Browser {
-    pub fn side(&mut self, ui: &mut Ui) {
+    /// The open folders, for clicks and to drop files there.
+    pub fn strip(&mut self, ui: &Ui, strip: Rect) -> Option<TabWish> {
+        let palette = theme::palette(ui.visuals());
+        let line = Stroke::new(1.0, palette.line);
+        ui.painter()
+            .hline(strip.x_range(), strip.bottom() - 0.5, line);
+        let places: Vec<_> = self.tabs.iter().map(|it| it.place.clone()).collect();
+        let titles: Vec<_> = places.iter().map(|it| self.name_of(it)).collect();
+        let (active, color) = (self.active, palette.text);
+        widgets::tabs(ui, strip, &titles, active, color, |ui, index, tab| {
+            if self.drop_on(ui, tab, &places[index]) {
+                ring(ui, tab);
+            }
+        })
+    }
+
+    pub fn side(&mut self, ui: &mut Ui, view: &mut View) {
         let linux = self.tools.linux.clone();
-        let known = PLACES.map(|(name, symbol)| (linux.home.join(name), symbol));
-        let known = known.into_iter().filter(|(path, _)| {
-            let host = linux.content(path);
-            match path.ends_with("Desktop") {
+        let favorites = view.favorites.iter().filter_map(|it| {
+            // Without a slash at its end.
+            let path: PathBuf = linux.home.join(it).components().collect();
+            let host = linux.content(&path);
+            let symbol = match self.tools.folder_symbol(&path) {
+                _ if path == linux.home => "home",
+                "" => "folder",
+                it => it,
+            };
+            let shows = match it == "Desktop" {
                 // Ours doesn't show the files there, and most people have none.
                 true => has_files(&host),
                 false => host.is_dir(),
-            }
+            };
+            shows.then_some((path, symbol))
         });
-        let mut favorites = vec![(linux.home.clone(), "home")];
-        favorites.extend(known);
+        let favorites: Vec<_> = favorites.collect();
         let android = linux.shared.first().map(|it| (it.clone(), "phone"));
         let mut locations: Vec<_> = android.into_iter().collect();
         locations.push(("/".into(), "disk"));
         locations.push((linux.trash(), "trash"));
+        self.moved
+            .take_if(|_| !ui.input(|it| it.pointer.any_down()));
         ScrollArea::vertical().show(ui, |ui| {
             for (title, places) in [("Favorites", favorites), ("Locations", locations)] {
                 section(ui, title);
+                let kept = title == "Favorites";
                 for (path, symbol) in places {
                     let name = self.name_of(&path);
-                    let response = sidebar_item(ui, symbol, &name, self.place == path);
-                    if self.drop_on(ui, response.rect, &path) {
-                        ring(ui, response.rect);
+                    let chosen = self.tab().place == path || self.moved.as_ref() == Some(&path);
+                    let line = sidebar_item(ui, symbol, &name, chosen);
+                    if kept {
+                        self.order(ui, &line, &path, view);
                     }
-                    if response.clicked() {
+                    if self.drop_on(ui, line.rect, &path) {
+                        ring(ui, line.rect);
+                    }
+                    Popup::context_menu(&line).show(|ui| {
+                        let (symbol, text, _) = Command::OpenInTab.look();
+                        if menu_line(ui, Some(symbol), text, "") {
+                            self.open_tab(path.clone());
+                        }
+                        if kept && menu_line(ui, Some("close"), "Remove from sidebar", "") {
+                            view.favorites.retain(|it| linux.home.join(it) != path);
+                        }
+                    });
+                    if line.middle_clicked() {
+                        self.open_tab(path);
+                    } else if line.clicked() {
                         self.next = Some(path);
                     }
+                }
+                if kept {
+                    self.new_favorite(ui, view);
                 }
                 ui.add_space(12.0);
             }
         });
     }
 
+    /// Drag a line of the sidebar to another place. A finger has to rest on it first.
+    fn order(&mut self, ui: &Ui, line: &Response, path: &Path, view: &mut View) {
+        let starts = match is_mouse(ui) {
+            true => line.interact(Sense::DRAG).drag_started(),
+            false => line.secondary_clicked(),
+        };
+        if starts {
+            self.moved = Some(path.to_owned());
+            // It doesn't stay below the pointer, and the others don't scroll.
+            ui.ctx().stop_dragging();
+        }
+        let at = ui.input(|it| it.pointer.latest_pos());
+        let here = at.is_some_and(|it| line.rect.y_range().contains(it.y));
+        let Some(moved) = self.moved.as_ref().filter(|it| here && *it != path) else {
+            return;
+        };
+        let home = &self.linux().home;
+        if let (Some(from), Some(to)) = (view.place_of(home, moved), view.place_of(home, path)) {
+            let moved = view.favorites.remove(from);
+            view.favorites.insert(to, moved);
+            Popup::close_all(ui.ctx());
+        }
+    }
+
+    /// Where a folder that isn't in the sidebar can be dropped to keep it there.
+    fn new_favorite(&mut self, ui: &mut Ui, view: &mut View) {
+        let linux = &self.tools.linux;
+        let Some(dragged) = &mut self.dragged else {
+            return;
+        };
+        let Some(Files::Here(files)) = dragged.files.get() else {
+            return;
+        };
+        let [folder] = &files[..] else { return };
+        if view.place_of(&linux.home, folder).is_some() || !linux.content(folder).is_dir() {
+            return;
+        }
+        let (symbol, text, _) = Command::Keep.look();
+        let line = sidebar_item(ui, symbol, text, false).rect;
+        if line.contains(dragged.at) {
+            ring(ui, line);
+            dragged.action = DndAction::Copy;
+            if dragged.dropped {
+                view.keep(&linux.home, folder);
+            }
+        }
+    }
+
     pub fn toolbar(&mut self, ui: &mut Ui, shared: &mut Shared, narrow: bool) {
         if narrow {
-            let up = self.place.parent().is_some() && !self.in_trash();
+            let up = self.tab().place.parent().is_some() && !self.in_trash();
             self.button(ui, Command::Up, up);
         } else {
-            self.button(ui, Command::Back, !self.back.is_empty());
-            self.button(ui, Command::Forward, !self.ahead.is_empty());
+            self.button(ui, Command::Back, !self.tab().back.is_empty());
+            self.button(ui, Command::Forward, !self.tab().ahead.is_empty());
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if self.search.is_some() {
+            if self.tab().search.is_some() {
                 self.search(ui, narrow);
             } else {
                 self.button(ui, Command::Search, true);
             }
-            if narrow && self.search.is_some() {
+            if narrow && self.tab().search.is_some() {
                 return;
             }
             let more = icon_button(ui, "more", "More");
@@ -89,12 +190,12 @@ impl Browser {
             ui.add_space(4.0);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add_space(4.0);
-                if self.typed_path.is_some() {
+                if self.tab().typed_path.is_some() {
                     return self.path_field(ui);
                 }
-                let title = RichText::new(self.name_of(&self.place)).heading();
+                let title = RichText::new(self.name_of(&self.tab().place)).heading();
                 ui.add(Label::new(title).truncate());
-                if !self.writable && self.listing.is_ok() {
+                if !self.tab().writable && self.tab().listing.is_ok() {
                     ui.add_space(4.0);
                     ui.label(RichText::new("Read only").small().weak());
                 }
@@ -116,11 +217,12 @@ impl Browser {
     }
 
     fn search(&mut self, ui: &mut Ui, narrow: bool) {
-        let Some(mut words) = self.search.clone() else {
+        let tab = &mut self.tabs[self.active];
+        let Some(mut words) = tab.search.clone() else {
             return;
         };
         if icon_button(ui, "close", "Stop searching").clicked() {
-            return self.stop_search();
+            return tab.stop_search();
         }
         let id = Id::unique("search files");
         let is_new = ui.ctx().read_response(id).is_none();
@@ -130,17 +232,18 @@ impl Browser {
             response.request_focus();
         }
         if response.changed() {
-            self.search_for(words);
+            tab.search_for(words, self.view.hidden_files, &self.tools);
         }
         if ui.input(|it| it.key_pressed(Key::Escape)) {
-            self.stop_search();
+            tab.stop_search();
         } else if response.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter)) {
             self.asked.push(Command::Open);
         }
     }
 
     fn path_field(&mut self, ui: &mut Ui) {
-        let Some(mut path) = self.typed_path.take() else {
+        let tab = &mut self.tabs[self.active];
+        let Some(mut path) = tab.typed_path.take() else {
             return;
         };
         let id = Id::unique("path of the folder");
@@ -154,19 +257,19 @@ impl Browser {
             response.request_focus();
         }
         if response.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter)) {
-            let home = self.linux().home.clone();
+            let linux = &self.tools.linux;
             let path = match path.trim().strip_prefix('~') {
-                Some(rest) => home.join(rest.trim_start_matches('/')),
-                None => self.place.join(path.trim()),
+                Some(rest) => linux.home.join(rest.trim_start_matches('/')),
+                None => tab.place.join(path.trim()),
             };
-            if self.linux().content(&path).is_dir() {
+            if linux.content(&path).is_dir() {
                 // Without a slash at its end.
                 self.next = Some(path.components().collect());
                 return;
             }
             self.tell(ui, "This folder doesn't exist");
         } else if !response.lost_focus() {
-            self.typed_path = Some(path);
+            tab.typed_path = Some(path);
         }
     }
 
@@ -174,10 +277,11 @@ impl Browser {
     pub fn folders(&self) -> Vec<PathBuf> {
         let start = [self.linux().trash(), self.linux().home.clone()];
         let start = start.into_iter().chain(self.linux().shared.clone());
-        let start = start.filter(|it| self.place.starts_with(it));
+        let place = &self.tab().place;
+        let start = start.filter(|it| place.starts_with(it));
         let start = start.max_by_key(|it| it.components().count());
         let start = start.unwrap_or("/".into());
-        let above = self.place.ancestors().take_while(|it| *it != start);
+        let above = place.ancestors().take_while(|it| *it != start);
         let mut folders: Vec<PathBuf> = above.map(Path::to_owned).collect();
         folders.push(start);
         folders
@@ -221,7 +325,9 @@ impl Browser {
             if index < last {
                 let at = rect.right_center() + vec2((STEP - 12.0) / 2.0, 0.0);
                 icons::paint(ui, "forward", at, 10.0, palette.muted);
-                if response.clicked() {
+                if response.middle_clicked() {
+                    self.open_tab(path);
+                } else if response.clicked() {
                     self.next = Some(path);
                 }
             }
@@ -282,6 +388,19 @@ impl Browser {
             };
             job.show(ui);
         });
+    }
+}
+
+impl View {
+    /// Of a folder in the sidebar.
+    pub fn place_of(&self, home: &Path, folder: &Path) -> Option<usize> {
+        self.favorites.iter().position(|it| home.join(it) == folder)
+    }
+
+    pub fn keep(&mut self, home: &Path, folder: &Path) {
+        let folder = folder.strip_prefix(home).unwrap_or(folder);
+        // The settings can't hold other names.
+        self.favorites.extend(folder.to_str().map(Into::into));
     }
 }
 
