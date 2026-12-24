@@ -1,5 +1,6 @@
 //! The desktop: shows the windows of Linux apps next to our own, and hands them the input.
 
+mod agents;
 pub mod android_apps;
 mod apps;
 mod capture;
@@ -27,6 +28,7 @@ mod typing;
 mod windows;
 mod xdg;
 
+pub use agents::Ask;
 pub use apps::files::{for_android, receive};
 pub use keys::scancode;
 pub use server::{
@@ -54,6 +56,7 @@ use wayland_server::{
 };
 
 use self::{
+    agents::Hands,
     capture::View,
     cursor::Pointer,
     frame_clock::FrameClock,
@@ -163,7 +166,7 @@ impl Desktop {
         let waker = android_app.create_waker();
         // An app that is busy for a while would be disconnected once its events no longer fit.
         display.handle().set_default_max_buffer_size(EVENTS);
-        let server = Server::new(display.handle(), seat, is_guest);
+        let server = Server::new(display.handle(), seat, is_guest, false);
         printing::start(&android_app);
         device_lock::serve_sudo(&android_app);
         if let Some(linux) = apps::files::Linux::new() {
@@ -207,6 +210,9 @@ impl Desktop {
     pub fn handle(&mut self, event: WindowEvent) {
         if !matches!(event, WindowEvent::Resized | WindowEvent::Focused(false)) {
             self.used();
+        }
+        if self.interrupt_agent(&event) {
+            return;
         }
         match event {
             WindowEvent::Key { scancode, pressed } => self.key(scancode, pressed),
@@ -342,6 +348,7 @@ impl Desktop {
             windows.collect::<Vec<_>>()
         });
         let connected = !windows.is_empty();
+        self.user_came(false);
         let switched = connected != self.trackpad;
         // What was held can't be released from the other screen.
         self.trackpad = false;
@@ -961,7 +968,7 @@ impl Desktop {
     /// All events are handled: answer clients, draw what they changed, and return when something
     /// next needs attention, if nothing else happens.
     pub fn idle(&mut self) -> Option<Instant> {
-        self.accept_clients();
+        accept(&self.listener, &self.display);
         if let Err(error) = self.display.dispatch_clients(&mut self.server) {
             log::error!("Failed to dispatch Wayland clients: {error}");
         }
@@ -983,6 +990,7 @@ impl Desktop {
             self.hover_again();
         }
 
+        let agents = self.serve_agents();
         let hang = self.server.check_pings();
 
         let refreshed = self.frame_clock.tick();
@@ -990,6 +998,9 @@ impl Desktop {
         let showing = self.renderer.is_showing();
         if !showing {
             self.shell.hidden();
+            // Agents go on.
+            let dropped = self.server.dropped_pictures.drain(..);
+            self.renderer.free_textures(dropped);
         }
         if showing {
             if refreshed {
@@ -1039,6 +1050,7 @@ impl Desktop {
             self.pen_gone_at,
             repeat,
             repaint,
+            agents,
             hang,
             keyboard,
             away,
@@ -1052,6 +1064,8 @@ impl Desktop {
 
     fn cursor(&self) -> Cursor {
         match self.over {
+            // The agent has its own.
+            _ if self.shell.shared.agents.turn.is_some() => Cursor::Hidden,
             Over::Client if self.server.grab.is_none() => self.server.seat.cursor.clone(),
             _ => Cursor::Icon(self.shell.output.cursor_icon),
         }
@@ -1066,17 +1080,12 @@ impl Desktop {
             _ => false,
         };
         if self.renderer.recover(&self.shell.ctx) {
-            self.server.dropped_pictures.clear();
-            for surface in self.server.surfaces.values_mut() {
-                surface.picture = None;
+            self.server.draw_again();
+            for agent in &self.shell.shared.agents.all {
+                if let Some(screen) = &agent.screen {
+                    screen.borrow_mut().server.draw_again();
+                }
             }
-            // Apps draw everything again when the scale changes.
-            for by in [1.0, -1.0] {
-                let screens = self.server.screens.iter_mut();
-                screens.for_each(|it| it.scale += by);
-                self.server.announce_screens();
-            }
-            self.server.stale_layout = true;
         }
         for id in self.server.new_pictures(wake_for) {
             let Some(surface) = self.server.surfaces.get_mut(&id) else {
@@ -1210,20 +1219,20 @@ impl Desktop {
                     .is_none_or(|it| shown.contains(&it) || server.is_watched(View::Window(it)))
             });
     }
+}
 
-    fn accept_clients(&mut self) {
-        loop {
-            let client = match self.listener.accept() {
-                Ok(Some(stream)) => {
-                    let program = Arc::new(Program::behind(&stream));
-                    self.display.handle().insert_client(stream, program)
-                }
-                Ok(None) => return,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = client {
-                return log::error!("Failed to accept a Wayland client: {error}");
+fn accept(listener: &ListeningSocket, display: &Display<Server>) {
+    loop {
+        let client = match listener.accept() {
+            Ok(Some(stream)) => {
+                let program = Arc::new(Program::behind(&stream));
+                display.handle().insert_client(stream, program)
             }
+            Ok(None) => return,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = client {
+            return log::error!("Failed to accept a Wayland client: {error}");
         }
     }
 }

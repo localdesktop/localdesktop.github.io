@@ -187,7 +187,7 @@ impl Window {
             Content::App(_) => true,
             Content::Client(client) => {
                 let surface = server.surfaces.get(&client.surface.id());
-                surface.is_some_and(|surface| surface.decorated)
+                !server.is_agents && surface.is_some_and(|surface| surface.decorated)
             }
         }
     }
@@ -645,6 +645,7 @@ impl Server {
     fn is_first(&self, window: &Window) -> bool {
         let mut others = self.windows.iter().filter(|it| self.is_main(it));
         !self.is_guest
+            && !self.is_agents
             && !window.app_id.is_empty()
             && window.is_resizable()
             && !others
@@ -705,7 +706,7 @@ impl Server {
         let fills = window.placement == Placement::Floating
             && parent.is_none()
             && window.is_resizable()
-            && (too_large || is_small(area));
+            && (too_large || is_small(area) || self.is_agents);
 
         let asked = size;
         let size = if fills || window.placement != Placement::Floating {

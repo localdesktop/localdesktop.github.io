@@ -3,13 +3,18 @@
 use std::{
     collections::BTreeMap,
     fs, io,
-    os::unix::fs::PermissionsExt,
+    mem::MaybeUninit,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     sync::mpsc::{channel, Sender},
     thread,
 };
 
 use egui::Color32;
+use rustix::{
+    fs::inotify::{self, CreateFlags, WatchFlags},
+    io::Errno,
+};
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 use super::{
@@ -138,10 +143,13 @@ fn path(name: &str) -> Option<PathBuf> {
     )))
 }
 
-pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
+fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
     let text = path(name).and_then(|path| fs::read(path).ok());
     text.and_then(|text| serde_json::from_slice(&text).ok())
-        .unwrap_or_default()
+}
+
+pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
+    read(name).unwrap_or_default()
 }
 
 pub fn save(name: &str, what: &impl Serialize) {
@@ -305,6 +313,47 @@ impl Settings {
 
     pub fn save(&self) {
         save(NAME, self);
+    }
+
+    /// Take over what another program wrote, unless that is no JSON.
+    pub fn reload(&mut self) {
+        if let Some(new) = read::<Self>(NAME) {
+            *self = Self {
+                android_is_dark: self.android_is_dark,
+                android_accent: self.android_accent,
+                layout: self.layout,
+                android_layout: self.android_layout.take(),
+                ..new
+            };
+        }
+    }
+
+    /// Call this whenever the file was written, also by us.
+    pub fn watch(changed: impl Fn() + Send + 'static) {
+        let watch = move || -> io::Result<()> {
+            let path = path(NAME).ok_or(io::ErrorKind::NotFound)?;
+            fs::create_dir_all(path.with_file_name(""))?;
+            let inotify = inotify::init(CreateFlags::CLOEXEC)?;
+            let written = WatchFlags::MOVED_TO | WatchFlags::CLOSE_WRITE;
+            inotify::add_watch(&inotify, path.with_file_name(""), written)?;
+            let mut buffer = [MaybeUninit::uninit(); 4096];
+            let mut events = inotify::Reader::new(&inotify, &mut buffer);
+            loop {
+                let file = match events.next() {
+                    Err(Errno::INTR) => continue,
+                    file => file?,
+                };
+                let file = file.file_name().map(|it| it.to_bytes());
+                if file == path.file_name().map(|it| it.as_bytes()) {
+                    changed();
+                }
+            }
+        };
+        thread::spawn(move || {
+            if let Err(error) = watch() {
+                log::warn!("Failed to watch the settings: {error}");
+            }
+        });
     }
 
     /// For the screen with this name.

@@ -1,5 +1,6 @@
 //! Everything on the desktop that we draw: windows, the bar, the dock, menus and our own apps.
 
+pub mod agents;
 pub mod bar;
 mod calendar;
 pub mod clipboard;
@@ -53,6 +54,7 @@ use self::{
     shortcuts::Shortcuts, spaces::Slides, switcher::Switcher,
 };
 use super::{
+    agents::Agents,
     android_apps,
     apps::{
         files::{self, Browser},
@@ -134,6 +136,8 @@ pub enum Action {
     ShowOnDesktop(Option<String>),
     /// Put the app with this id there, or take it away.
     ToggleIcon(String),
+    /// Watch the screen of this agent.
+    ShowAgent(u32),
     Do(fn(&mut Shell, &mut Server)),
     /// An app wants something of the screen, or no longer does. Dropping it answers, so copies of
     /// the action share it.
@@ -166,6 +170,7 @@ pub struct Shared {
     pub settings_page: Option<Page>,
     /// The id of an app that the settings ask about, to remove it from Linux.
     pub removes: Option<String>,
+    pub agents: Agents,
 }
 
 /// Of the apps it opens again: Android ends us if we have more than 32 processes.
@@ -216,6 +221,8 @@ pub struct Shell {
     repaint_at: Option<Instant>,
     /// Another thread has something new to show.
     asked: Arc<AtomicBool>,
+    /// Someone wrote the file of the settings.
+    rewritten: Arc<AtomicBool>,
     start: Instant,
 }
 
@@ -237,6 +244,12 @@ impl Shell {
                 wake();
             }
         });
+        let rewritten = Arc::new(AtomicBool::new(false));
+        let (rewrite, repaint) = (rewritten.clone(), ctx.clone());
+        Settings::watch(move || {
+            rewrite.store(true, Ordering::Relaxed);
+            repaint.request_repaint();
+        });
         let notices = Notices::new(&ctx);
         let language = Language::of(&android_app, settings.english_apps);
         Self {
@@ -255,6 +268,7 @@ impl Shell {
                 hanging: Vec::new(),
                 settings_page: None,
                 removes: None,
+                agents: Agents::default(),
             },
             menus_on: PHONE,
             resizes: false,
@@ -285,6 +299,7 @@ impl Shell {
             has_mouse: false,
             repaint_at: Some(Instant::now()),
             asked,
+            rewritten,
             start: Instant::now(),
         }
     }
@@ -361,6 +376,9 @@ impl Shell {
         }
         server.follow(&self.shared.settings);
         let before = self.shared.settings.clone();
+        if self.rewritten.swap(false, Ordering::Relaxed) {
+            self.shared.settings.reload();
+        }
         server.covered = self.covered();
         if !egui::Popup::is_any_open(&self.ctx) {
             self.menus_on = server.pointer_screen().id;
@@ -394,6 +412,7 @@ impl Shell {
             ..Default::default()
         };
         server.stale_layout = false;
+        server.changed_at = Instant::now();
         self.asked.store(false, Ordering::Relaxed);
         let ctx = self.ctx.clone();
         let mut output = ctx.run_pass(input, |ctx| self.pass(ctx, server));
@@ -457,6 +476,7 @@ impl Shell {
         self.splits(ctx, server);
         self.switcher.show(ctx, server, &mut self.shared);
         self.docks(ctx, server);
+        self.shared.agents.menu_open = false;
         self.bars(ctx, server);
         let shared = &mut self.shared;
         self.switcher.open &= !self.launcher.open;
@@ -466,6 +486,7 @@ impl Shell {
         self.show_clipboard(ctx, server);
         self.show_list(ctx, server);
         self.show_picker(ctx, server);
+        self.agents(ctx, server);
         self.drag(ctx, server);
         self.order(ctx, server);
         for window in &server.windows {
@@ -601,7 +622,10 @@ impl Shell {
     }
 
     fn act(&mut self, action: Action, server: &mut Server) {
+        let has_turn = self.shared.agents.turn.is_some();
         match action {
+            // An agent clicked on it.
+            Action::Restart | Action::Quit | Action::ForceQuit(_) if has_turn => {}
             // The dock leads out of the overview.
             Action::Raise(id) | Action::Minimize(id) if std::mem::take(&mut self.switcher.open) => {
                 server.raise(id)
@@ -696,6 +720,7 @@ impl Shell {
                     icons.toggle_app(app);
                 }
             }
+            Action::ShowAgent(id) => self.show_agent(id, server),
             Action::Do(what) => what(self, server),
             Action::Ask(ask) => match Arc::into_inner(ask) {
                 Some(ask) if ask.what() == "Start" => self.pick(ask, server),

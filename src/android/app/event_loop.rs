@@ -24,7 +24,7 @@ use crate::android::{
     bridges,
     clipboard::AndroidDrag,
     controllers,
-    desktop::{scancode, system, Content, Selection, PHONE},
+    desktop::{scancode, system, Ask, Content, Selection, PHONE},
     external_display::{Pen, PointerEvent},
     utils::ndk::call_java,
 };
@@ -118,6 +118,8 @@ pub enum AppUserEvent {
     Notice(u32),
     /// Another app shares something: see `shares`.
     Shared,
+    /// This agent wants something: see `desktop::agents`.
+    Agent(u32, Ask),
     /// The wireless video encoder needs a new frame even if nothing changed, or something in the bar
     /// did.
     WirelessRedraw,
@@ -129,6 +131,13 @@ static SENDER: OnceLock<(Sender<AppUserEvent>, AndroidAppWaker)> = OnceLock::new
 pub fn send_event(event: AppUserEvent) {
     if let Some((events, waker)) = SENDER.get() {
         let _ = events.send(event);
+        waker.wake();
+    }
+}
+
+/// Have the main loop look for what a thread has for it.
+pub fn wake() {
+    if let Some((_, waker)) = SENDER.get() {
         waker.wake();
     }
 }

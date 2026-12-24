@@ -145,7 +145,8 @@ public final class ExternalDisplay {
         boolean wasWireless = isWireless();
         Map<Integer, Display> displays = new HashMap<>();
         for (Display it : displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-            if (it.isValid()) {
+            // That of scrcpy shows an app that somebody tests, such as another Local Desktop.
+            if (it.isValid() && !"scrcpy".equals(it.getName())) {
                 displays.put(it.getDisplayId(), it);
             }
         }

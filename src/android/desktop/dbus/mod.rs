@@ -29,6 +29,7 @@ use self::{
     wire::{Args, Connection, Field, Kind, Message, Value},
 };
 use super::{
+    agents::connect,
     apps::OurApp,
     menus::{Item, Menu},
     pictures::host_path,
@@ -337,6 +338,12 @@ impl Service {
                     self.ask(Request::Stopped(app.clone(), *code));
                 }
             }
+            // One that uses the desktop: see `localdesktop-mcp`.
+            "Agent" => {
+                let process = first.and_then(Value::number).unwrap_or_default();
+                let folder = connect(process as i32);
+                answer = answer.text(&folder.map_err(|_| "org.freedesktop.DBus.Error.IOError")?);
+            }
             "Ping" => {}
             "RegisterStatusNotifierItem" => {
                 let at = first.and_then(Value::text).unwrap_or_default();
@@ -539,6 +546,19 @@ image/webp=org.kde.gwenview.desktop
         r#"#!/bin/bash
 [ $# = 0 ] || command="cd $(printf %q "$PWD"); $(printf '%q ' "$@")"
 exec dbus-send --session --print-reply=literal --dest=io.github.localdesktop / io.github.localdesktop.Terminal string:"$command"
+"#,
+        0o755,
+    );
+    // What agents start to use the desktop. It ends with them. Some pass on no address of the bus.
+    write_file(
+        "usr/local/bin/localdesktop-mcp",
+        r#"#!/bin/sh
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+dir=$(dbus-send --session --print-reply=literal --dest=io.github.localdesktop / io.github.localdesktop.Agent uint32:$$ | tr -d ' ')
+[ -p "$dir/in" ] || { echo "Local Desktop's own desktop isn't running." >&2; exit 1; }
+exec 3>"$dir/in"
+cat "$dir/out" 3>&- &
+exec cat >&3 3>&-
 "#,
         0o755,
     );

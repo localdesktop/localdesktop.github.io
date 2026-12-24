@@ -1,6 +1,12 @@
 //! The processes that apps consist of.
 
-use std::{collections::HashMap, fs, iter::successors, time::Instant};
+use std::{
+    collections::HashMap,
+    fs,
+    iter::successors,
+    thread,
+    time::{Duration, Instant},
+};
 
 use rustix::param::clock_ticks_per_second;
 
@@ -35,12 +41,15 @@ fn stat(id: i32) -> Vec<u64> {
     numbers.map(|it| it.parse().unwrap_or_default()).collect()
 }
 
+fn ids() -> impl Iterator<Item = i32> {
+    let folders = fs::read_dir("/proc").into_iter().flatten().flatten();
+    folders.filter_map(|it| it.file_name().to_str()?.parse().ok())
+}
+
 /// The processes of each of these apps: those of its windows, those with its tag, and all that
 /// these started. What another of the apps started belongs to that one.
 fn find(apps: &[App]) -> Vec<Vec<i32>> {
-    let folders = fs::read_dir("/proc").into_iter().flatten().flatten();
-    let ids = folders.filter_map(|it| it.file_name().to_str()?.parse::<i32>().ok());
-    let parents: HashMap<_, _> = ids
+    let parents: HashMap<_, _> = ids()
         .map(|id| (id, stat(id).first().map_or(0, |it| *it as i32)))
         .collect();
     let mut found = vec![Vec::new(); apps.len()];
@@ -81,6 +90,23 @@ pub fn measure(apps: &mut [App]) {
             .used
             .map(|(before, then)| (used - before).max(0.0) / (now - then).as_secs_f32());
         app.used = Some((used, now));
+    }
+}
+
+/// The process that started this one.
+pub fn parent(id: i32) -> Option<i32> {
+    stat(id).first().map(|it| *it as i32).filter(|it| *it > 0)
+}
+
+/// End all that have this in their environment, such as "NAME=value", with some time to do so.
+pub fn end_all(variable: &str) {
+    for (seconds, signal) in [(0, libc::SIGTERM), (3, libc::SIGKILL)] {
+        thread::sleep(Duration::from_secs(seconds));
+        for id in ids() {
+            if read(id, "environ").split('\0').any(|it| it == variable) {
+                unsafe { libc::kill(id, signal) };
+            }
+        }
     }
 }
 

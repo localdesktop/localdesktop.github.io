@@ -92,6 +92,7 @@ impl PolarBearApp {
             AppUserEvent::Notice(id) => desktop.notice_clicked(id),
             AppUserEvent::Bridges => desktop.bridges_changed(),
             AppUserEvent::Shared => desktop.take_shares(),
+            AppUserEvent::Agent(id, ask) => desktop.on_agent(id, ask),
             AppUserEvent::WirelessRedraw => desktop.redraw(),
         }
     }

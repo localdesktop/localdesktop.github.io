@@ -75,5 +75,6 @@ log = "0.4"
 pulldown-cmark = { version = "0.12", default-features = false }
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = "1.0"
+# Files of other programs keep their order.
+serde_json = { version = "1.0", features = ["preserve_order"] }
 str0m = { version = "0.26.0", default-features = false, features = ["rust-crypto"] }

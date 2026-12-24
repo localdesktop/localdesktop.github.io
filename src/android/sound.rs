@@ -22,12 +22,15 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+/// Without its class, the sink of the agents would be the default instead of the pipe.
 const SERVER: &str =
     "PULSE_RUNTIME_PATH=/tmp/pulse exec pulseaudio -n --daemonize=no --exit-idle-time=-1 \\
     --use-pid-file=no --disable-shm=yes --disallow-module-loading=yes \\
     -L module-device-restore -L module-stream-restore \\
     -L 'module-native-protocol-unix auth-anonymous=1' \\
-    -L 'module-pipe-sink file=/tmp/localdesktop-sound format=s16le rate=48000 channels=2' \\
+    -L 'module-pipe-sink file=/tmp/localdesktop-sound format=s16le rate=48000 channels=2 \
+     sink_properties=device.class=sound' \\
+    -L 'module-null-sink sink_name=agents sink_properties=device.description=Agents' \\
     -L 'module-pipe-source source_name=microphone source_properties=device.description=Microphone \
      file=/tmp/localdesktop-microphone format=s16le rate=48000 channels=1' 2>&1";
 

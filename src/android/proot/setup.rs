@@ -570,6 +570,8 @@ fn setup_session(account: &Account) {
     if let Err(error) = fs::create_dir_all(&runtime).and_then(|_| own(&runtime, 0o700, *uid)) {
         log::warn!("Failed to create {}: {error}", runtime.display());
     }
+    let files = &get_application_context().data_dir;
+    let package = files.parent().and_then(Path::file_name);
     write_file(
         "etc/profile.d/localdesktop.sh",
         format!(
@@ -579,6 +581,8 @@ if [ \"$USER\" = {name} ]; then
     export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
     export SSH_AUTH_SOCK=/run/user/{uid}/ssh-agent
     export {}
+    # `cargo apk run` doesn't replace this one.
+    export LOCALDESKTOP_PACKAGE={}
     export PULSE_SERVER=unix:/tmp/pulse/native
     # Android has no user namespaces for their sandboxes.
     export ELECTRON_DISABLE_SANDBOX=1
@@ -595,7 +599,8 @@ if [ \"$USER\" = {name} ]; then
         export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
 fi
 ",
-            desktops::chosen().environment
+            desktops::chosen().environment,
+            package.unwrap_or_default().display()
         ),
         0o644,
     );

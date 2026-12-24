@@ -10,7 +10,7 @@ use egui::{
 use wayland_server::Resource;
 
 use super::{
-    calendar, frame, icons, in_use,
+    agents, calendar, frame, icons, in_use,
     launcher::{app_menu, window_list},
     screenshot::Subject,
     status, theme, widgets, Action, Shell,
@@ -130,6 +130,7 @@ impl Shell {
                 calendar::button(&mut right);
                 status::button(&mut right, &mut self.shared, &mut self.notices);
                 in_use::symbols(&mut right, &mut self.shared.actions);
+                agents::signs(&mut right, &mut self.shared);
                 let settings = &mut self.shared.settings;
                 if let Some(sign) = settings.layout_sign() {
                     let room = right.available_width();

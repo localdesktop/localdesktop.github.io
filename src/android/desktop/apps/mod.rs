@@ -1,5 +1,6 @@
 //! The apps that come with the desktop. They run in this process, not in Linux.
 
+mod agents;
 mod extensions;
 pub mod files;
 pub mod settings;

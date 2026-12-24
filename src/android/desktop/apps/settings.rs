@@ -15,6 +15,7 @@ use egui::{
 };
 
 use super::{
+    agents::AgentsPage,
     extensions::ExtensionsPage,
     files::{self, Linux},
     App,
@@ -62,18 +63,20 @@ pub enum Page {
     NewShortcut,
     Mouse,
     Search,
+    Agents,
     Phone,
     Account,
     About,
 }
 
-pub const PAGES: [(Page, &str); 9] = [
+pub const PAGES: [(Page, &str); 10] = [
     (Page::General, "settings"),
     (Page::Apps, "grid"),
     (Page::Displays, "display"),
     (Page::Keyboard, "keyboard"),
     (Page::Mouse, "mouse"),
     (Page::Search, "search"),
+    (Page::Agents, "pointer"),
     (Page::Phone, "phone"),
     (Page::Account, "user"),
     (Page::About, "info"),
@@ -104,6 +107,11 @@ pub const ROWS: &[(Page, &str, &str)] = &[
         "Natural scrolling",
         "direction reverse wheel touchpad",
     ),
+    (
+        Page::Agents,
+        "Agents may ask to use your screen",
+        "ai mcp claude codex opencode antigravity",
+    ),
     (Page::Account, "Change name", "user login"),
     (Page::Account, "Change password", "user login sudo"),
     (Page::About, "Version", "update"),
@@ -121,6 +129,7 @@ impl Page {
             Self::NewShortcut => "Add shortcut",
             Self::Mouse => "Mouse",
             Self::Search => "Search",
+            Self::Agents => "Agents",
             Self::Phone => "Phone",
             Self::Account => "Account",
             Self::About => "About",
@@ -149,6 +158,7 @@ pub struct SettingsPage {
     /// How the last change of the password went.
     changed: Option<Result<(), &'static str>>,
     extensions: ExtensionsPage,
+    agents: AgentsPage,
     about: Vec<(&'static str, String)>,
     asked: Option<Receiver<Vec<(&'static str, String)>>>,
     apps: apps::Apps,
@@ -221,6 +231,7 @@ impl SettingsPage {
         self.focus_search = matches!(page, Page::Layouts | Page::NewShortcut);
         self.waits = None;
         self.apps = apps::Apps::default();
+        self.agents = AgentsPage::default();
     }
 
     /// Returns whether it is scrolled.
@@ -252,6 +263,7 @@ impl SettingsPage {
                     Page::General => general(ui, shared),
                     Page::Phone => phone(ui, shared),
                     Page::Search => self.extensions.show(ui, shared),
+                    Page::Agents => self.agents.show(ui, shared),
                     Page::Displays => self.displays(ui, shared),
                     Page::Account => self.account(ui, shared),
                     Page::About => self.about(ui, shared),
@@ -904,7 +916,7 @@ pub(super) fn value(ui: &mut Ui, text: &str) {
 }
 
 /// `None` as long as it isn't done.
-fn receive<T>(from: &mut Option<Receiver<T>>) -> Option<T> {
+pub(super) fn receive<T>(from: &mut Option<Receiver<T>>) -> Option<T> {
     let result = from.as_ref()?.try_recv();
     if !matches!(result, Err(TryRecvError::Empty)) {
         *from = None;
@@ -912,7 +924,7 @@ fn receive<T>(from: &mut Option<Receiver<T>>) -> Option<T> {
     result.ok()
 }
 
-fn on_thread<T: Send + 'static>(
+pub(super) fn on_thread<T: Send + 'static>(
     ctx: &Context,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Receiver<T> {

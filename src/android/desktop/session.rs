@@ -169,7 +169,7 @@ esac"
 }
 
 /// Run this, and write what comes out of its pipe.
-fn run_with_log(script: &str, name: &str) -> Result<()> {
+pub fn run_with_log(script: &str, name: &str) -> Result<()> {
     let user = account::current().map_or(0, |it| it.uid);
     let log = format!("{}/run/user/{user}/{name}", arch_fs_root());
     let pipe = format!("{log}.pipe");

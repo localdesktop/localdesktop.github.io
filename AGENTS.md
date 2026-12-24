@@ -43,6 +43,17 @@ Log tags: `RustStdoutStderr` (panics and stderr of Linux programs, all at level 
 
 The device is chosen in this order: the tool's `serial`, then `$ANDROID_SERIAL`, then the device selected in the editor (`.localdesktop/state.json`), then the only connected device. Everything under `.localdesktop/` is local scratch and gitignored.
 
+## Working inside Local Desktop
+
+If `$LOCALDESKTOP_PACKAGE` is set, you run in the app, and installing or stopping it ends you. Test a second one:
+
+```sh
+cargo apk run --package io.github.localdesktop.dev
+scrcpy --new-display=1280x800 --start-app=io.github.localdesktop.dev
+```
+
+Run `scrcpy` with `open` of the server "desktop", then use `look` and `act`. For its logs, give the device tools its `package`.
+
 ## Pull requests
 
 PRs to `main` need exactly one `release:*` label (`breaking`, `feature`, `bugfix`, `patch`, `improvement`, `optimisation`, or `docs` for no release). PRs that only touch `gh-pages/`, `vscode-extension/`, `.vscode/` or the agent config files are exempt. See `gh-pages/docs/developer/05-contributing.md`.

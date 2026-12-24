@@ -8,7 +8,7 @@ import { analyzeAudio, describeAnalysis, parseWav } from "./audio/analyze";
 import { recordAudio } from "./audio/record";
 import { audioStatus } from "./audio/status";
 import { runBuild } from "./build";
-import { requireDevice, type CoreContext } from "./context";
+import { guardOwnApp, requireDevice, type CoreContext } from "./context";
 import { collectCrashes } from "./crash/collect";
 import { symbolize } from "./crash/symbolize";
 import { formatChecks, runDoctor } from "./doctor";
@@ -56,14 +56,21 @@ function tool<S extends z.ZodRawShape>(def: ToolDef<S>): ToolDef<S> {
 }
 
 const serial = z.string().optional().describe("adb serial. Default: ANDROID_SERIAL, the device selected in the editor, or the only connected device.");
+const packageName = z.string().optional().describe("Android package of a second app built with `cargo apk --package`. Default: the one in AndroidManifest.xml.");
 const space = z
   .enum(["screenshot", "device"])
   .default("screenshot")
   .describe('Coordinate space: "screenshot" = pixels of the last `screenshot` image from this device (default), "device" = physical pixels.');
 
-async function app(rt: ToolRuntime, serialArg?: string) {
+async function app(rt: ToolRuntime, serialArg?: string, pkg = rt.core.app.packageName) {
   const handle = await requireDevice(rt.core, serialArg);
-  return { ...handle, pkg: rt.core.app.packageName };
+  return { ...handle, pkg };
+}
+
+/** Whether a `shell` command does what the other tools refuse. A reminder, not a wall: agents can also run adb. */
+function harmsOwnApp(command: string, own: string): boolean {
+  if (/\b(am start|input \w+|monkey|pm install|reboot|screencap|screenrecord)\b/.test(command)) return !/ (-d|--display(-id)?)[ =]\d/.test(command);
+  return /\b(clear|crash|disable|force-stop|kill|suspend|uninstall)\b/.test(command) && command.split(/[^\w.]+/).includes(own);
 }
 
 async function requireUid(adb: Awaited<ReturnType<typeof app>>["adb"], pkg: string): Promise<number> {
@@ -168,16 +175,16 @@ export const TOOLS: ToolDef<any>[] = [
     name: "app_status",
     title: "App status",
     description: "Whether Local Desktop is installed and running: version, debuggable, uid, processes (app, proot, guest programs) with memory.",
-    input: { serial },
+    input: { serial, package: packageName },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
-      const { adb, pkg, device } = await app(rt, args.serial);
+      const { adb, pkg, device } = await app(rt, args.serial, args.package);
       const dump = await getPackageDump(adb, pkg);
       if (!dump) return { text: `${pkg} is not installed on ${device.serial}.`, structured: { installed: false, package: pkg } };
       const uid = dump.userId ?? (await getUid(adb, pkg));
       const procs = uid !== undefined ? await appProcesses(adb, uid) : [];
       const focus = await adb.shell("dumpsys activity activities | grep -m1 -E 'mResumedActivity|topResumedActivity'", { allowFailure: true });
-      const foreground = focus.includes(pkg);
+      const foreground = focus.includes(`${pkg}/`);
       // Only upstream was renamed; forks (e.g. app.elementarymobile) sit next to app.polarbear on purpose.
       const old = pkg === "io.github.localdesktop" ? await getPackageDump(adb, "app.polarbear") : undefined;
       const lines = [
@@ -194,9 +201,10 @@ export const TOOLS: ToolDef<any>[] = [
     name: "app_start",
     title: "Start app",
     description: "Start Local Desktop (or bring it to front). Records the launch time so `logcat since=launch` works.",
-    input: { serial, restart: z.boolean().default(false).describe("Force-stop first") },
+    input: { serial, package: packageName, restart: z.boolean().default(false).describe("Force-stop first") },
     async run(args, rt) {
-      const { adb, pkg, device } = await app(rt, args.serial);
+      const { adb, pkg, device } = await app(rt, args.serial, args.package);
+      await guardOwnApp(rt.core, adb);
       const epoch = await deviceEpoch(adb);
       const screen = await startApp(adb, pkg, { restart: args.restart });
       const pid = await waitForPid(adb, pkg, 15_000, rt.signal).catch(() => undefined);
@@ -211,10 +219,11 @@ export const TOOLS: ToolDef<any>[] = [
     name: "app_stop",
     title: "Stop app",
     description: "Force-stop Local Desktop (kills the Linux session too).",
-    input: { serial },
+    input: { serial, package: packageName },
     annotations: { destructiveHint: true, idempotentHint: true },
     async run(args, rt) {
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
+      await guardOwnApp(rt.core, adb, (own) => own === pkg);
       await forceStop(adb, pkg);
       return { text: `Stopped ${pkg}.` };
     },
@@ -250,6 +259,7 @@ export const TOOLS: ToolDef<any>[] = [
     input: { serial, apk: z.string().optional().describe("Path to the APK"), profile: z.enum(["debug", "release"]).default("debug") },
     async run(args, rt) {
       const { adb, device } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const apk = args.apk ? path.resolve(rt.core.root, args.apk) : findApk(rt.core.root, args.profile);
       if (!apk) throw new LdError("APK_NOT_FOUND", `No ${args.profile} APK has been built.`, "Run `build_apk` first.");
       await installApk(adb, apk, { signal: rt.signal });
@@ -268,6 +278,7 @@ export const TOOLS: ToolDef<any>[] = [
       "Recent log lines from Local Desktop only (filtered by the app's uid, so it includes proot children). Tags: RustStdoutStderr = stdout/stderr/panics, localdesktop::* = Rust log crate.",
     input: {
       serial,
+      package: packageName,
       lines: z.number().int().min(1).max(5000).default(200),
       since: z.string().optional().describe('Seconds ago ("120"), "launch" (since the last app_start / F5), or an ISO timestamp'),
       level: z.string().optional().describe("Minimum level: V, D, I, W, E, F"),
@@ -285,7 +296,7 @@ export const TOOLS: ToolDef<any>[] = [
         const r = queryLogFile(file, filter);
         return { text: r.text || "(no matching lines in the log file)", structured: { lineCount: r.lineCount, truncated: r.truncated, file } };
       }
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
       const uid = await requireUid(adb, pkg);
       const sinceEpoch = sinceToEpoch(args.since, rt.core.root, await deviceEpoch(adb));
       const r = await queryLogcat(adb, { ...filter, uid, sinceEpoch, buffers: args.crash ? ["main", "system", "crash"] : undefined });
@@ -298,10 +309,10 @@ export const TOOLS: ToolDef<any>[] = [
     name: "crash_report",
     title: "Crash report",
     description: "Recent native crashes (tombstones), Java crashes, ANRs and Rust panics of Local Desktop, with native frames symbolicated against the local unstripped libraries.",
-    input: { serial, max: z.number().int().min(1).max(10).default(3), symbolicate: z.boolean().default(true) },
+    input: { serial, package: packageName, max: z.number().int().min(1).max(10).default(3), symbolicate: z.boolean().default(true) },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
       const uid = await getUid(adb, pkg);
       const reports = await collectCrashes(adb, pkg, uid, args.max);
       if (!reports.length) return { text: "No crashes, ANRs or panics recorded for the app.", structured: { reports: [] } };
@@ -330,6 +341,7 @@ export const TOOLS: ToolDef<any>[] = [
     annotations: { readOnlyHint: true },
     async run(args, rt) {
       const { adb, device } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const screen = await wakeAndUnlock(adb);
       const png = await captureScreen(adb);
       const { width: deviceWidth, height: deviceHeight } = pngSize(png);
@@ -355,6 +367,7 @@ export const TOOLS: ToolDef<any>[] = [
     input: { serial, x: z.number(), y: z.number(), space, longPressMs: z.number().int().optional().describe("Hold for this long (long-press / right-click in Local Desktop)") },
     async run(args, rt) {
       const { adb, device } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const { point, note } = toDevice(rt.core.root, device.serial, args, args.space);
       if (args.longPressMs) await longPress(adb, point, args.longPressMs);
       else await tap(adb, point);
@@ -369,6 +382,7 @@ export const TOOLS: ToolDef<any>[] = [
     input: { serial, x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number(), durationMs: z.number().int().min(10).max(10_000).default(300), drag: z.boolean().default(false), space },
     async run(args, rt) {
       const { adb, device } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const a = toDevice(rt.core.root, device.serial, { x: args.x1, y: args.y1 }, args.space);
       const b = toDevice(rt.core.root, device.serial, { x: args.x2, y: args.y2 }, args.space);
       if (args.drag) await drag(adb, a.point, b.point, args.durationMs);
@@ -384,6 +398,7 @@ export const TOOLS: ToolDef<any>[] = [
     input: { serial, action: z.enum(["click", "move", "scroll"]), x: z.number(), y: z.number(), scrollV: z.number().optional(), scrollH: z.number().optional(), space },
     async run(args, rt) {
       const { adb, device } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const { point, note } = toDevice(rt.core.root, device.serial, args, args.space);
       await mouse(adb, args.action, point, { scrollV: args.scrollV, scrollH: args.scrollH });
       return { text: `Mouse ${args.action} at device (${Math.round(point.x)}, ${Math.round(point.y)}).${note ? ` ${note}` : ""}` };
@@ -397,6 +412,7 @@ export const TOOLS: ToolDef<any>[] = [
     input: { serial, text: z.string().min(1).max(5000) },
     async run(args, rt) {
       const { adb } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       await typeText(adb, args.text);
       return { text: `Typed ${args.text.length} character(s).` };
     },
@@ -409,6 +425,7 @@ export const TOOLS: ToolDef<any>[] = [
     input: { serial, key: z.string(), longPress: z.boolean().default(false) },
     async run(args, rt) {
       const { adb } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const info = args.key.includes("+") ? await getDeviceInfo(adb).catch(() => undefined) : undefined;
       await pressKey(adb, args.key, { longPress: args.longPress, sdk: info?.sdk });
       return { text: `Pressed ${args.key}.` };
@@ -419,10 +436,10 @@ export const TOOLS: ToolDef<any>[] = [
     name: "audio_status",
     title: "Audio status",
     description: "What the app's sound is doing (PulseAudio → pipe → AudioTrack): the server process, active players, AudioFlinger excerpts.",
-    input: { serial },
+    input: { serial, package: packageName },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
       const uid = await requireUid(adb, pkg);
       const st = await audioStatus(adb, uid);
       const text = [st.summary, ...(st.players.length ? ["Players:", ...st.players.map((p) => `  ${p.type} pid ${p.pid} ${p.state} ${p.usage ?? ""}`)] : []), ...(st.audioFlinger.length ? ["AudioFlinger:", ...st.audioFlinger.map((l) => `  ${l}`)] : [])].join("\n");
@@ -439,6 +456,7 @@ export const TOOLS: ToolDef<any>[] = [
     annotations: { readOnlyHint: true },
     async run(args, rt) {
       const { adb, device } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const info = await getDeviceInfo(adb);
       rt.progress?.(`Recording ${args.seconds} s of audio…`);
       const file = await recordAudio(device.serial, localDir(rt.core.root, "audio"), args.seconds, info.sdk, rt.core.paths, rt.signal);
@@ -461,6 +479,7 @@ export const TOOLS: ToolDef<any>[] = [
     annotations: { readOnlyHint: true },
     async run(args, rt) {
       const { adb } = await app(rt, args.serial);
+      await guardOwnApp(rt.core, adb);
       const remote = `/data/local/tmp/ld-record-${Date.now()}.mp4`;
       await adb.shell(`screenrecord --time-limit ${args.seconds} ${remote}`, { timeoutMs: (args.seconds + 20) * 1000 });
       const file = path.join(localDir(rt.core.root, "recordings"), timestampName("screen", "mp4"));
@@ -474,11 +493,12 @@ export const TOOLS: ToolDef<any>[] = [
     name: "shell",
     title: "Device shell",
     description: "Run a command on the device with `adb shell`. With runAs=true it runs as the app (debuggable builds only), e.g. to inspect files/arch (the Arch rootfs).",
-    input: { serial, command: z.string(), runAs: z.boolean().default(false), timeoutMs: z.number().int().min(1000).max(600_000).default(30_000) },
+    input: { serial, package: packageName, command: z.string(), runAs: z.boolean().default(false), timeoutMs: z.number().int().min(1000).max(600_000).default(30_000) },
     annotations: { destructiveHint: true, openWorldHint: true },
     async run(args, rt) {
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
       const line = args.runAs ? `run-as ${shQuote(pkg)} sh -c ${shQuote(args.command)}` : args.command;
+      await guardOwnApp(rt.core, adb, (own) => harmsOwnApp(line, own));
       const res = await adb.shellResult(line, { timeoutMs: args.timeoutMs });
       const out = res.stdout.toString("utf8");
       const text = `${out.length > 64_000 ? out.slice(0, 64_000) + "\n…(truncated)" : out}${res.stderr ? `\n[stderr]\n${res.stderr}` : ""}\n[exit ${res.code}]`;
@@ -490,10 +510,10 @@ export const TOOLS: ToolDef<any>[] = [
     name: "pull_file",
     title: "Pull file",
     description: "Copy a file from the device to .localdesktop/pull/. With runAs=true, reads from the app's private data (e.g. files/arch/var/log/…).",
-    input: { serial, devicePath: z.string(), runAs: z.boolean().default(false) },
+    input: { serial, package: packageName, devicePath: z.string(), runAs: z.boolean().default(false) },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
       const file = path.join(localDir(rt.core.root, "pull"), path.basename(args.devicePath) || "file");
       if (args.runAs) {
         const data = await adb.execOut(`run-as ${shQuote(pkg)} cat ${shQuote(args.devicePath)}`, { timeoutMs: 120_000 });
@@ -509,10 +529,10 @@ export const TOOLS: ToolDef<any>[] = [
     name: "app_pid",
     title: "App pid",
     description: "The main process id of Local Desktop, if running.",
-    input: { serial },
+    input: { serial, package: packageName },
     annotations: { readOnlyHint: true },
     async run(args, rt) {
-      const { adb, pkg } = await app(rt, args.serial);
+      const { adb, pkg } = await app(rt, args.serial, args.package);
       const pid = await pidof(adb, pkg);
       return { text: pid ? String(pid) : "not running", structured: { pid } };
     },

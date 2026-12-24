@@ -129,6 +129,10 @@ pub struct Server {
     pub pan: f32,
     /// Another desktop fills the screen, and has everything that ours would draw around it.
     pub is_guest: bool,
+    /// The screen of an agent, which has nothing around the windows.
+    pub is_agents: bool,
+    /// When a window drew something else, or was opened, moved and so on.
+    pub changed_at: Instant,
     /// Clients asked when to draw again since we last told them.
     pub new_callbacks: bool,
     /// Windows were opened, moved, renamed and so on.
@@ -140,7 +144,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(display: DisplayHandle, seat: Seat, is_guest: bool) -> Self {
+    pub fn new(display: DisplayHandle, seat: Seat, is_guest: bool, is_agents: bool) -> Self {
         display.create_global::<Self, WlCompositor, _>(6, Inert(()));
         display.create_global::<Self, WlSubcompositor, _>(1, Inert(()));
         display.create_global::<Self, WlShm, _>(1, ());
@@ -163,9 +167,11 @@ impl Server {
         display.create_global::<Self, ZxdgDecorationManagerV1, _>(1, Inert(()));
         display.create_global::<Self, OrgKdeKwinServerDecorationManager, _>(1, ());
         display.create_global::<Self, XdgActivationV1, _>(1, Inert(()));
-        display.create_global::<Self, OrgKdeKwinAppmenuManager, _>(2, ());
-        display.create_global::<Self, GtkShell1, _>(1, ());
-        if !is_guest {
+        if !is_agents {
+            display.create_global::<Self, OrgKdeKwinAppmenuManager, _>(2, ());
+            display.create_global::<Self, GtkShell1, _>(1, ());
+        }
+        if !is_guest && !is_agents {
             display.create_global::<Self, ExtForeignToplevelListV1, _>(1, ());
             display.create_global::<Self, ExtOutputImageCaptureSourceManagerV1, _>(1, ForPortal);
             display.create_global::<Self, ExtForeignToplevelImageCaptureSourceManagerV1, _>(
@@ -201,6 +207,8 @@ impl Server {
             covered: 0.0,
             pan: 0.0,
             is_guest,
+            is_agents,
+            changed_at: Instant::now(),
             new_callbacks: false,
             stale_layout: true,
             keeps_at: None,

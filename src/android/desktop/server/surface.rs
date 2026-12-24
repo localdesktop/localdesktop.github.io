@@ -5,6 +5,7 @@ use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     ptr::{null_mut, NonNull},
     sync::{Arc, Mutex, OnceLock, PoisonError},
+    time::Instant,
 };
 
 use egui::{emath::TSTransform, pos2, vec2, Pos2, Rect, TextureId, Vec2};
@@ -428,6 +429,9 @@ impl Server {
         let moved = surface.apply();
         let has_pixels = surface.has_pixels();
         self.stale_layout |= moved;
+        if moved || surface.buffer.is_some() {
+            self.changed_at = Instant::now();
+        }
         self.new_callbacks |= !surface.callbacks.is_empty();
         let children = surface.stack.clone();
         let role = surface.role.clone();
@@ -499,6 +503,19 @@ impl Server {
             unfinished.map(&mut wait).is_none()
         });
         ready.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Their pictures are gone from the GPU. Apps draw everything again when the scale changes.
+    pub fn draw_again(&mut self) {
+        self.dropped_pictures.clear();
+        for surface in self.surfaces.values_mut() {
+            surface.picture = None;
+        }
+        for by in [1.0, -1.0] {
+            self.screens.iter_mut().for_each(|it| it.scale += by);
+            self.announce_screens();
+        }
+        self.stale_layout = true;
     }
 
     /// The screen shows what they drew: these surfaces may draw their next frame.

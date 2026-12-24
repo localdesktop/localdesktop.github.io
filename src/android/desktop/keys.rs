@@ -164,6 +164,29 @@ impl Keyboard {
         Some(held.chain([name]).collect())
     }
 
+    /// The keys that a shortcut such as "Ctrl+Shift+N" names, or one for modifiers alone.
+    pub fn named(&self, keys: &str) -> Option<Vec<u32>> {
+        let (held, last) = match keys.strip_suffix('+') {
+            Some(held) => (held, "+"),
+            None => keys.rsplit_once('+').unwrap_or(("", keys)),
+        };
+        let modifier = |name: &str| match name {
+            "Ctrl" | "Control" => Some(LEFT_CTRL),
+            "Shift" => Some(LEFT_SHIFT),
+            "Alt" => Some(LEFT_ALT),
+            "Super" | "Meta" => Some(SUPER[0]),
+            _ => None,
+        };
+        let key = modifier(last).or_else(|| {
+            let special = NAMES.iter().find(|(_, name)| *name == last);
+            let name = Key::from_name(last);
+            let found = || (1..=127).find(|it| name.is_some() && self.name(*it) == name);
+            special.map(|(key, _)| *key).or_else(found)
+        });
+        let held = held.split('+').filter(|it| !it.is_empty());
+        held.map(modifier).chain([key]).collect()
+    }
+
     /// What pressing the key types in our own apps.
     pub fn text(&mut self, scancode: u32) -> String {
         let key = kbvm::Keycode::from_evdev(scancode);
