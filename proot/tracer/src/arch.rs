@@ -43,7 +43,15 @@ impl Regs {
     }
 }
 
-/// Bytes the tracer leaves untouched below the guest's stack pointer before it puts its own
+/// Where the loader maps memory for what the tracer hands the kernel, with a slot for each thread.
+/// Below `sp` may be someone else's: Go gives its threads stacks of 2 KB, right next to each other.
+/// Not between 0x10_0000_0000 and 0x20_0000_0000, where AddressSanitizer has its shadow memory.
+pub const SCRATCH_ADDRESS: u64 = 0x2f_0000_0000;
+/// Enough for the two longest paths.
+pub const SCRATCH_SLOT: u64 = 2 * 4096;
+pub const SCRATCH_SLOTS: u64 = 2048;
+
+/// Without a slot, bytes the tracer leaves untouched below the guest's stack pointer before it puts its own
 /// data there. arm64 has no red zone, but signal handlers and the loader may be mid-flight.
 pub const STACK_SCRATCH_GAP: u64 = 1024;
 

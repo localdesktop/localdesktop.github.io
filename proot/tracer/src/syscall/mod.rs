@@ -3,7 +3,8 @@
 //! Handlers never touch registers directly. They read [`Syscall::args`] (as the guest passed
 //! them) and edit [`Syscall::new_args`] / [`Syscall::new_nr`], or set [`Syscall::result`] to skip
 //! the syscall and return a value. Data the tracer hands the kernel (translated paths, rewritten
-//! `sockaddr`s, argv arrays) goes in the guest's stack below `sp` with [`Syscall::push`].
+//! `sockaddr`s, argv arrays) goes in the thread's slot of the scratch memory with
+//! [`Syscall::push`].
 //!
 //! Order on enter: [`crate::ext::enter_pre`] (number-based emulation: SysV IPC, kompat, fake
 //! ids), [`translate::enter`] (guest to host paths, sockets, execve), then
@@ -18,7 +19,7 @@ pub mod translate;
 
 use std::path::PathBuf;
 
-use crate::arch::Regs;
+use crate::arch::STACK_SCRATCH_GAP;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
 use crate::mem;
@@ -56,8 +57,9 @@ pub struct Syscall {
     pub need_exit: bool,
     /// Translated path arguments (at most two: rename, link...).
     pub paths: Vec<PathArg>,
-    /// Lowest guest address used by `push` so far. Starts at `sp - STACK_SCRATCH_GAP`.
-    pub scratch: u64,
+    /// Lowest guest address used by `push` so far, and how low it may go.
+    scratch: u64,
+    floor: u64,
     /// The guest's stack pointer at enter.
     pub sp: u64,
     /// Per-syscall extension scratch data carried from enter to exit.
@@ -67,7 +69,9 @@ pub struct Syscall {
 }
 
 impl Syscall {
-    pub fn from_regs(regs: &Regs) -> Syscall {
+    pub fn of(t: &Tracee) -> Syscall {
+        let regs = &t.regs;
+        let slot = t.slot.range();
         let mut args = [0u64; 6];
         args.copy_from_slice(&regs.x[..6]);
         Syscall {
@@ -78,7 +82,8 @@ impl Syscall {
             result: None,
             need_exit: false,
             paths: Vec::new(),
-            scratch: regs.sp.wrapping_sub(crate::arch::STACK_SCRATCH_GAP) & !15,
+            scratch: slot.end,
+            floor: slot.start,
             sp: regs.sp,
             ext: ext::PerSyscall::default(),
             translate: translate::Exit::None,
@@ -111,17 +116,21 @@ impl Syscall {
         self.new_nr != self.nr || self.new_args != self.args
     }
 
-    /// Copies `data` into the guest's stack scratch area and returns its guest address
-    /// (16-byte aligned).
+    /// Copies `data` into the scratch memory and returns its guest address (16-byte aligned).
     pub fn push(&mut self, pid: i32, data: &[u8]) -> Result<u64> {
-        let addr = self
-            .scratch
-            .checked_sub(data.len() as u64)
-            .ok_or(Errno::EFAULT)?
-            & !15;
-        mem::write(pid, addr, data)?;
-        self.scratch = addr;
-        Ok(addr)
+        loop {
+            let addr = self.scratch.saturating_sub(data.len() as u64) & !15;
+            if addr >= self.floor && mem::write(pid, addr, data).is_ok() {
+                self.scratch = addr;
+                return Ok(addr);
+            }
+            if self.floor == 0 {
+                return Err(Errno::EFAULT);
+            }
+            // The loader hasn't mapped it yet, or the slot is too small or beyond the last one.
+            self.scratch = self.sp.saturating_sub(STACK_SCRATCH_GAP);
+            self.floor = 0;
+        }
     }
 
     /// Pushes `s` with a trailing NUL.
@@ -140,7 +149,7 @@ impl Syscall {
 /// Handles a syscall-enter or seccomp stop. Edits `t.regs` (the supervisor writes them back and
 /// sets the syscall number) and leaves `t.sys` set when the exit stop is needed.
 pub fn enter(ctx: &mut Ctx, t: &mut Tracee) {
-    let mut sc = Syscall::from_regs(&t.regs);
+    let mut sc = Syscall::of(t);
     let r = run_enter(ctx, t, &mut sc);
     if let Err(e) = r {
         sc.fail(e);

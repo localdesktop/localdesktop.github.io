@@ -91,33 +91,34 @@ fn proc_dir_link(cfg: &Config, link: &str) -> Result<Vec<u8>> {
     binding::to_guest(cfg, &host).ok_or(Errno::ENOENT)
 }
 
-/// Canonical absolute guest path for `path` as `t` names it relative to `dirfd`.
+/// Canonical absolute guest path for `path` as `t` names it relative to `dirfd`, and its host path.
 /// An empty `path` is `ENOENT` (callers handle `AT_EMPTY_PATH` themselves).
 ///
 /// A trailing `/` or `/.` in `path` is kept (the kernel checks the target is a directory), and a
 /// final symlink followed by `/` is resolved with [`Follow::No`] (not [`Follow::Parent`]). `/proc/<pid>/fd/N` stays
-/// as is when final: the kernel follows it.
-pub fn canonicalize(
+/// as is when final: the kernel follows it. The host path of a hard link is the one of its file,
+/// except with [`Follow::Parent`].
+pub fn translate(
     ctx: &Ctx,
     t: &Tracee,
     dirfd: i32,
     path: &Path,
     follow: Follow,
-) -> Result<PathBuf> {
-    canonicalize_resolve(ctx, t, dirfd, path, follow, 0)
+) -> Result<(PathBuf, PathBuf)> {
+    translate_resolve(ctx, t, dirfd, path, follow, 0)
 }
 
-/// [`canonicalize`] with the `openat2` `RESOLVE_*` flags in `resolve`, emulated in the guest's
+/// [`translate`] with the `openat2` `RESOLVE_*` flags in `resolve`, emulated in the guest's
 /// view: `RESOLVE_BENEATH` and `RESOLVE_IN_ROOT` scope the lookup to `dirfd`, `RESOLVE_NO_XDEV`
 /// treats binds as mount points, `RESOLVE_NO_SYMLINKS` and `RESOLVE_NO_MAGICLINKS` refuse links.
-pub fn canonicalize_resolve(
+pub fn translate_resolve(
     ctx: &Ctx,
     t: &Tracee,
     dirfd: i32,
     path: &Path,
     follow: Follow,
     resolve: u64,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, PathBuf)> {
     let user = path.as_os_str().as_bytes();
     if user.is_empty() {
         return Err(Errno::ENOENT);
@@ -142,8 +143,12 @@ pub fn canonicalize_resolve(
         resolve: resolve & flags,
         scope,
     };
-    canon.run(&mut out, user, follow)?;
-    Ok(path_buf(out))
+    let file = canon.run(&mut out, user, follow)?;
+    let host = file.unwrap_or_else(|| binding::to_host(ctx.cfg_of(t), &out));
+    if host.len() >= libc::PATH_MAX as usize {
+        return Err(Errno::ENAMETOOLONG);
+    }
+    Ok((path_buf(out), path_buf(host)))
 }
 
 /// Host path for a canonical guest path.
@@ -155,34 +160,6 @@ pub fn to_host(cfg: &Config, guest: &Path) -> PathBuf {
 /// (the guest then sees it unchanged).
 pub fn to_guest(cfg: &Config, host: &Path) -> Option<PathBuf> {
     binding::to_guest(cfg, host.as_os_str().as_bytes()).map(path_buf)
-}
-
-/// `canonicalize` then `to_host`.
-pub fn translate(
-    ctx: &Ctx,
-    t: &Tracee,
-    dirfd: i32,
-    path: &Path,
-    follow: Follow,
-) -> Result<(PathBuf, PathBuf)> {
-    translate_resolve(ctx, t, dirfd, path, follow, 0)
-}
-
-/// [`translate`] with `openat2` `RESOLVE_*` flags (see [`canonicalize_resolve`]).
-pub fn translate_resolve(
-    ctx: &Ctx,
-    t: &Tracee,
-    dirfd: i32,
-    path: &Path,
-    follow: Follow,
-    resolve: u64,
-) -> Result<(PathBuf, PathBuf)> {
-    let guest = canonicalize_resolve(ctx, t, dirfd, path, follow, resolve)?;
-    let host = to_host(ctx.cfg_of(t), &guest);
-    if host.as_os_str().len() >= libc::PATH_MAX as usize {
-        return Err(Errno::ENAMETOOLONG);
-    }
-    Ok((guest, host))
 }
 
 /// What `readlink` of canonical guest path `guest` returns when the tracer emulates it:

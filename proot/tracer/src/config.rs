@@ -1,13 +1,10 @@
-//! Command line. Accepts the subset of PRoot's options Local Desktop uses, so the binary can
-//! replace `libproot.so` without touching the caller:
+//! Command line:
 //!
 //! ```text
-//! localdesktop-proot -r ROOTFS [-b HOST[:GUEST]]... [-w CWD] [-v N] [compat flags] COMMAND [ARG]...
+//! localdesktop-proot -r ROOTFS [--link2symlink] [--bind=HOST[:GUEST]]... [-w CWD] COMMAND [ARG]...
 //! ```
 //!
-//! Fake root with persistent owners (`--root-id`), hard links as symlinks (`--link2symlink`),
-//! System V IPC (`--sysvipc`), kill on exit, hidden meta files (`-H`) and symlink sizes (`-L`) are
-//! always on; their flags are accepted and ignored. `--bind=X` and `-b X` are both accepted.
+//! Fake root with persistent owners, System V IPC, kill on exit and hidden meta files are always on.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
@@ -27,6 +24,10 @@ pub struct Bind {
 pub struct Config {
     /// Host path of the guest `/`, canonical.
     pub rootfs: PathBuf,
+    /// Where the files with hard links are (see [`crate::ext::link2symlink`]).
+    pub links: PathBuf,
+    /// `--link2symlink`: programs can make hard links.
+    pub link2symlink: bool,
     /// In command-line order. Later binds win when two cover the same guest path.
     pub binds: Vec<Bind>,
     /// Guest working directory of the first process. Default `/`.
@@ -36,7 +37,6 @@ pub struct Config {
     pub loader: PathBuf,
     /// Writable host directory for the tracer's own files. `$PROOT_TMP_DIR`, else `/tmp`.
     pub tmp_dir: PathBuf,
-    pub verbose: u8,
     /// Guest program and its arguments.
     pub command: Vec<OsString>,
 }
@@ -48,39 +48,15 @@ pub const LOADER_NAMES: &[&str] = &[
     "libproot_loader.so",
 ];
 
-/// Flags of the C PRoot whose behaviour is always on here.
-const IGNORED_FLAGS: &[&str] = &[
-    "-L",
-    "-H",
-    "-l",
-    "-0",
-    "--link2symlink",
-    "--sysvipc",
-    "--kill-on-exit",
-    "--root-id",
-    "--fix-low-ports",
-];
-
-/// Options that take a value, as `-o VALUE`, `--opt VALUE` or `--opt=VALUE`.
-const VALUE_OPTIONS: &[(&str, &[&str])] = &[
-    ("-r", &["-r", "--rootfs"]),
-    ("-b", &["-b", "-m", "--bind", "--mount"]),
-    ("-w", &["-w", "--pwd", "--cwd"]),
-    ("-v", &["-v", "--verbose"]),
-];
-
 impl Config {
     /// Parses `std::env::args_os()` minus the program name. Errors are user-facing messages.
     pub fn from_args(args: Vec<OsString>) -> Result<Config, String> {
         let mut rootfs = None;
         let mut binds = Vec::new();
         let mut cwd = PathBuf::from("/");
-        let mut verbose = std::env::var("LDPROOT_VERBOSE")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0);
         let mut args = args.into_iter();
         let mut command = Vec::new();
+        let mut link2symlink = false;
 
         while let Some(arg) = args.next() {
             let Some(text) = arg.to_str().filter(|a| a.starts_with('-') && a.len() > 1) else {
@@ -90,34 +66,23 @@ impl Config {
             if text == "--" {
                 break;
             }
-            if IGNORED_FLAGS.contains(&text) {
+            if text == "--link2symlink" {
+                link2symlink = true;
                 continue;
             }
             let (name, inline) = match text.split_once('=') {
-                Some((n, v)) if n.starts_with("--") => (n, Some(OsString::from(v))),
-                _ => (text, None),
-            };
-            let Some(&(option, _)) = VALUE_OPTIONS
-                .iter()
-                .find(|(_, names)| names.contains(&name))
-            else {
-                return Err(format!("unknown option '{text}'"));
+                Some((n, v)) => (n, Some(OsString::from(v))),
+                None => (text, None),
             };
             let value = match inline.or_else(|| args.next()) {
                 Some(v) => v,
                 None => return Err(format!("option '{name}' expects a value")),
             };
-            match option {
+            match name {
                 "-r" => rootfs = Some(PathBuf::from(value)),
-                "-b" => binds.push(value),
+                "--bind" => binds.push(value),
                 "-w" => cwd = normalize(Path::new("/"), Path::new(&value)),
-                _ => {
-                    verbose = value
-                        .to_str()
-                        .and_then(|v| v.parse::<i32>().ok())
-                        .map(|v| v.clamp(0, u8::MAX as i32) as u8)
-                        .ok_or_else(|| format!("option '{name}' expects an integer"))?;
-                }
+                _ => return Err(format!("unknown option '{text}'")),
             }
         }
         command.extend(args);
@@ -129,10 +94,13 @@ impl Config {
         let rootfs = rootfs
             .canonicalize()
             .map_err(|e| format!("rootfs '{}': {e}", rootfs.display()))?;
-        log::set_level(verbose);
+        let verbose = std::env::var("LDPROOT_VERBOSE").ok();
+        log::set_level(verbose.and_then(|v| v.parse().ok()).unwrap_or(0));
         let binds = binds.iter().filter_map(|b| parse_bind(b)).collect();
 
         Ok(Config {
+            links: rootfs.join(crate::ext::link2symlink::FOLDER),
+            link2symlink,
             rootfs,
             binds,
             cwd,
@@ -140,7 +108,6 @@ impl Config {
             tmp_dir: std::env::var_os("PROOT_TMP_DIR")
                 .filter(|v| !v.is_empty())
                 .map_or("/tmp".into(), PathBuf::from),
-            verbose,
             command,
         })
     }

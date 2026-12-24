@@ -1,8 +1,10 @@
 //! Thin wrappers over the OS calls the tracer makes on its own behalf: ptrace, waitpid,
 //! register sets, seccomp. All return `crate::Result`.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, CString};
 use std::mem::{size_of, MaybeUninit};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::ptr;
 
 use crate::arch::Regs;
@@ -146,6 +148,25 @@ pub fn wait_any() -> Result<(i32, i32)> {
         if e.0 != libc::EINTR {
             return Err(e);
         }
+    }
+}
+
+/// Swaps two files in one step. `false` when one is missing or the kernel can't.
+pub fn exchange(a: &Path, b: &Path) -> bool {
+    let c_path = |path: &Path| CString::new(path.as_os_str().as_bytes());
+    let (Ok(a), Ok(b)) = (c_path(a), c_path(b)) else {
+        return false;
+    };
+    // SAFETY: valid C strings.
+    unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            a.as_ptr(),
+            libc::AT_FDCWD,
+            b.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        ) == 0
     }
 }
 

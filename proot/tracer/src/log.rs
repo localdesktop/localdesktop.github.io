@@ -1,5 +1,5 @@
 //! Logging to stderr. Level 0 prints only errors, 1 warnings, 2 info, 3+ every trapped syscall.
-//! Set with `-v N` or `LDPROOT_VERBOSE=N`.
+//! Set with `LDPROOT_VERBOSE=N`.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 

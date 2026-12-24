@@ -16,12 +16,13 @@
 //! `msg_name` in BPF, so every call stops at enter, and at exit only when it asked for an address.
 
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
+use crate::ext::link2symlink;
 use crate::path::{self, Follow};
 use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
@@ -94,7 +95,7 @@ pub const TRAPPED: &[i64] = &[
     nr::SENDMMSG,
 ];
 
-/// `sendto`/`recvfrom` run for every `send`/`recv` (Wayland, PipeWire, X11, TCP), so they are
+/// `sendto`/`recvfrom` run for every `send`/`recv` (Wayland, X11, TCP), so they are
 /// only trapped when their address argument is not NULL.
 pub const TRAPPED_WITH_ADDRESS: &[(i64, usize)] = &[(nr::SENDTO, 4), (nr::RECVFROM, 4)];
 
@@ -447,13 +448,9 @@ fn readlinkat(ctx: &Ctx, t: &Tracee, sc: &mut Syscall) -> Result<()> {
     } else {
         sc.arg(0) as i32
     };
-    let guest = path::canonicalize(ctx, t, dirfd, &raw, Follow::No)?;
+    let (guest, host) = path::translate(ctx, t, dirfd, &raw, Follow::No)?;
     if let Some(target) = path::emulated_link(ctx, t, &guest)? {
         return emulate_readlink(t, sc, &target);
-    }
-    let host = path::to_host(ctx.cfg_of(t), &guest);
-    if host.as_os_str().len() >= libc::PATH_MAX as usize {
-        return Err(Errno::ENAMETOOLONG);
     }
     let needs_exit = path::read_link(&host)
         .is_ok_and(|target| path::detranslate_link(ctx.cfg_of(t), &host, &target).is_some());
@@ -514,17 +511,25 @@ fn readlink_exit(ctx: &Ctx, t: &Tracee, sc: &mut Syscall) {
             Err(_) => return,
         }
     };
-    let Some(new) = path::detranslate_link(ctx.cfg_of(t), &referrer, &target) else {
+    let opened = link2symlink::opened_name(ctx, t, Path::new(OsStr::from_bytes(&target)));
+    let Some(mut new) = opened
+        .map(|name| name.into_os_string().into_vec())
+        .or_else(|| path::detranslate_link(ctx.cfg_of(t), &referrer, &target))
+    else {
         return;
     };
-    let n = new.len().min(size);
-    if mem::write(t.pid, buf, &new[..n]).is_ok() {
+    new.truncate(size);
+    let n = new.len();
+    // Don't leave the end of a longer host path behind it: glycin (the image loader of GTK) zeroes
+    // its buffer and reads up to the first zero.
+    new.resize(n.max(len), 0);
+    if mem::write(t.pid, buf, &new).is_ok() {
         sc.result = Some(n as i64);
     }
 }
 
 /// `openat2`. The `RESOLVE_*` constraints are applied while translating (see
-/// [`path::canonicalize_resolve`]); the kernel gets the host path without them, as it crosses
+/// [`path::translate_resolve`]); the kernel gets the host path without them, as it crosses
 /// mounts and directories the guest doesn't see.
 fn openat2(ctx: &Ctx, t: &Tracee, sc: &mut Syscall) -> Result<()> {
     let (how_ptr, size) = (sc.arg(2), sc.arg(3) as usize);

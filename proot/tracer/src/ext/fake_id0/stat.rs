@@ -5,13 +5,15 @@ use super::{fd_host_path, in_rootfs, target, Meta, MetaPath, PerSyscall};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
+use crate::ext::link2symlink;
+use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
-use crate::{mem, path};
 
 /// `struct stat` (asm-generic): `st_mode`, `st_nlink`, `st_uid`, `st_gid` start here.
 const STAT_MODE: u64 = 16;
-/// `struct statx`: `stx_mask` at 0, `stx_uid` at 20, `stx_gid` at 24, `stx_mode` (u16) at 28.
+/// `struct statx`: `stx_mask` at 0, `stx_nlink` at 16, `stx_uid` at 20, `stx_gid` at 24,
+/// `stx_mode` (u16) at 28.
 const STATX_TYPE_MODE: u32 = 0x3;
 const STATX_UID: u32 = 0x8;
 const STATX_GID: u32 = 0x10;
@@ -19,8 +21,8 @@ const STATX_GID: u32 = 0x10;
 const S_IFMT: u32 = libc::S_IFMT;
 const SPECIAL: u32 = 0o7000;
 
-/// `newfstatat`, `fstat`, `statx` succeeded: show the meta file's owner and mode, or the
-/// caller's saved ids in place of the real user's.
+/// `newfstatat`, `fstat`, `statx` succeeded: show the number of hard links, and the meta file's
+/// owner and mode, or the caller's saved ids in place of the real user's.
 pub fn exit_stat(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall, ret: i64) {
     if ret != 0 {
         return;
@@ -64,11 +66,13 @@ pub fn exit_stat(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall, ret: i64) {
         fd_host_path(t, sc.args[0] as i32)
     } else {
         target(t, sc, Some(1), 0)
-    };
-    let meta = host
-        .filter(|h| in_rootfs(ctx, h))
-        .and_then(|h| MetaPath::of(&h))
-        .and_then(|m| m.read());
+    }
+    .filter(|h| in_rootfs(ctx, h));
+    if let Some(links) = host.as_ref().and_then(|h| link2symlink::count(&ctx.cfg, h)) {
+        let offset = if statx { 16 } else { 4 };
+        buf[offset..offset + 4].copy_from_slice(&links.to_ne_bytes());
+    }
+    let meta = host.and_then(|h| MetaPath::of(&h)).and_then(|m| m.read());
     let cred = &t.ext.fake_id0.cred;
     let g = &ctx.ext.fake_id0;
     match meta {
@@ -131,12 +135,12 @@ pub fn enter_exec(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()>
     let program = t
         .exec
         .as_ref()
-        .map(|p| path::to_host(ctx.cfg_of(t), &p.exe))
+        .map(|p| p.host.as_path())
         .filter(|h| in_rootfs(ctx, h));
     let ids = match program {
-        Some(host) => match MetaPath::of(&host).and_then(|m| m.read()) {
+        Some(host) => match MetaPath::of(host).and_then(|m| m.read()) {
             Some(meta) => set_ids(&meta),
-            None => std::fs::metadata(&host).map_or(ExecIds::default(), |md| {
+            None => std::fs::metadata(host).map_or(ExecIds::default(), |md| {
                 use std::os::unix::fs::MetadataExt;
                 set_ids(&Meta {
                     mode: md.mode() & 0o7777,

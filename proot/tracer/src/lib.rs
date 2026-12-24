@@ -4,6 +4,9 @@
 //! the syscalls listed in [`seccomp::trapped`] stop at the tracer; everything else runs at native
 //! speed. Only arm64 is supported.
 //!
+//! Based on PRoot, Copyright (C) 2015 STMicroelectronics, and its Termux fork
+//! (<https://github.com/termux/proot>), both under the GNU GPL, version 2 or later.
+//!
 //! Not supported: `ptrace` inside the guest (`strace`, `gdb`): every guest process is already
 //! traced, so the kernel answers `EPERM`.
 //!

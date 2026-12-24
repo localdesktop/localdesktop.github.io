@@ -22,9 +22,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
-use crate::arch::nr;
+use crate::arch::{nr, SCRATCH_ADDRESS, SCRATCH_SLOT, SCRATCH_SLOTS};
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
+use crate::ext::link2symlink;
 use crate::mem;
 use crate::path::{self, Follow};
 use crate::syscall::{PathArg, Syscall};
@@ -54,6 +55,8 @@ pub struct Pending {
     pub execfn: Vec<u8>,
     /// Canonical guest path of the program (the interpreter of a script), the new `t.exe`.
     pub exe: PathBuf,
+    /// Host path of the program.
+    pub host: PathBuf,
 }
 
 pub const TRAPPED: &[i64] = &[nr::EXECVE, nr::EXECVEAT];
@@ -150,6 +153,7 @@ pub fn enter(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
         interp,
         execfn,
         exe: guest,
+        host,
     });
     Ok(())
 }
@@ -221,7 +225,9 @@ fn fd_path(ctx: &Ctx, t: &Tracee, fd: i32) -> Result<(PathBuf, PathBuf)> {
     if !host.is_absolute() || !host.exists() {
         return Err(Errno::ENOSYS);
     }
-    let guest = path::to_guest(ctx.cfg_of(t), &host).ok_or(Errno::ENOSYS)?;
+    let guest = link2symlink::opened_name(ctx, t, &host)
+        .or_else(|| path::to_guest(ctx.cfg_of(t), &host))
+        .ok_or(Errno::ENOSYS)?;
     Ok((guest, host))
 }
 
@@ -338,6 +344,17 @@ fn start_loader(t: &mut Tracee, p: &Pending) -> Result<()> {
     let strings_at = base + script_words as u64 * 8;
 
     let mut words = Vec::with_capacity(script_words);
+    // First, because the loader's own `openat` needs it.
+    words.extend(
+        loadscript::Mmap {
+            action: loadscript::MMAP_ANON,
+            addr: SCRATCH_ADDRESS,
+            length: SCRATCH_SLOT * SCRATCH_SLOTS,
+            prot: (libc::PROT_READ | libc::PROT_WRITE) as u64,
+            ..Default::default()
+        }
+        .encode(),
+    );
     open_and_map(&mut words, strings_at + program_path, &p.program);
     if let (Some((_, interp)), Some(path)) = (&p.interp, interp_path) {
         open_and_map(&mut words, strings_at + path, interp);
@@ -381,7 +398,8 @@ fn start_loader(t: &mut Tracee, p: &Pending) -> Result<()> {
 fn script_len(p: &Pending) -> usize {
     use loadscript::{words, Mmap, Open, StackExec, Start};
     let image = |i: &elf::Image| words::<Open>() + i.mappings.len() * words::<Mmap>();
-    image(&p.program)
+    words::<Mmap>()
+        + image(&p.program)
         + p.interp.as_ref().map_or(0, |(_, i)| image(i))
         + if needs_exec_stack(p) {
             words::<StackExec>()

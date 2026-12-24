@@ -1,11 +1,15 @@
 //! Canonicalisation in the guest's view (port of PRoot's `path/canon.c`): symlinks hold guest
 //! paths, `..` stops at the guest `/`, binds are mount points.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+
 use super::binding::{self, detranslate_link, under};
 use super::{fs, proc, socket, Follow};
 use crate::config::Config;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
+use crate::ext::link2symlink;
 use crate::tracee::Tracee;
 
 const PATH_MAX: usize = libc::PATH_MAX as usize;
@@ -32,8 +36,10 @@ pub enum Finality {
 
 enum Kind {
     Dir,
-    /// A symlink, with its guest target when the tracer already knows it.
-    Link(Option<Vec<u8>>),
+    /// A symlink, with its guest target when the tracer already knows it, and its host target.
+    Link(Option<Vec<u8>>, Result<Vec<u8>>),
+    /// A hard link, with the host path of its file.
+    HardLink(Vec<u8>),
     /// Anything else, or a final component that doesn't exist.
     Other,
 }
@@ -65,6 +71,8 @@ struct Walk {
     followed: u32,
     /// Mount of the current position, for `RESOLVE_NO_XDEV`; `None` until there is one.
     mount: Option<Mount>,
+    /// Host path of the file when the current position is a hard link.
+    file: Option<Vec<u8>>,
 }
 
 pub struct Canon<'a> {
@@ -80,10 +88,12 @@ pub struct Canon<'a> {
 impl Canon<'_> {
     /// Canonicalises `user` into `out`. `out` must hold an absolute canonical base when `user`
     /// is relative. Keeps a trailing `/` or `/.` of `user`, as the kernel gives them meaning.
-    pub fn run(&self, out: &mut Vec<u8>, user: &[u8], follow: Follow) -> Result<()> {
+    /// Returns the host path of the file when that is a hard link.
+    pub fn run(&self, out: &mut Vec<u8>, user: &[u8], follow: Follow) -> Result<Option<Vec<u8>>> {
         let mut w = Walk {
             followed: 0,
             mount: None,
+            file: None,
         };
         if self.xdev() && !out.is_empty() && (self.scope.is_some() || !user.starts_with(b"/")) {
             w.mount = Some(self.mount(out, None));
@@ -97,7 +107,7 @@ impl Canon<'_> {
         if out.len() >= PATH_MAX {
             return Err(Errno::ENAMETOOLONG);
         }
-        Ok(())
+        Ok(w.file.filter(|_| finality == Finality::Normal))
     }
 
     fn xdev(&self) -> bool {
@@ -190,8 +200,13 @@ impl Canon<'_> {
                 Finality::Slash => follow == Follow::Parent,
                 _ => false,
             };
-            let preset = match kind {
-                Kind::Link(preset) if !kept => preset,
+            w.file = None;
+            let (preset, raw) = match kind {
+                Kind::Link(preset, raw) if !kept => (preset, raw),
+                Kind::HardLink(file) if follow != Follow::Parent => {
+                    w.file = Some(file);
+                    continue;
+                }
                 _ => continue,
             };
             if preset.is_none() && socket::is_placeholder(self.cfg, &host) {
@@ -202,13 +217,14 @@ impl Canon<'_> {
                 return Err(Errno::ELOOP);
             }
 
+            let from_host = || -> Result<Vec<u8>> {
+                let raw = raw?;
+                Ok(detranslate_link(self.cfg, &host, &raw).unwrap_or(raw))
+            };
             let target = match preset {
                 Some(target) => target,
                 None => match self.proc_link(&out[..base_len], comp)? {
-                    proc::Action::Default => {
-                        let raw = fs::read_link(&host)?;
-                        detranslate_link(self.cfg, &host, &raw).unwrap_or(raw)
-                    }
+                    proc::Action::Default => from_host()?,
                     _ if self.resolve & RESOLVE_NO_MAGICLINKS != 0
                         && out[..base_len] != *b"/proc" =>
                     {
@@ -222,10 +238,7 @@ impl Canon<'_> {
                         *out = path;
                         return Ok(finality);
                     }
-                    _ => {
-                        let raw = fs::read_link(&host)?;
-                        detranslate_link(self.cfg, &host, &raw).unwrap_or(raw)
-                    }
+                    _ => from_host()?,
                 },
             };
 
@@ -248,7 +261,7 @@ impl Canon<'_> {
     fn kind(&self, guest: &[u8], finality: Finality) -> Result<(Kind, Vec<u8>, Option<u64>)> {
         if let Some((_, t)) = self.proc {
             if let Some((_, target)) = binding::proc_self_bind(self.cfg, guest, t) {
-                return Ok((Kind::Link(Some(target)), Vec::new(), None));
+                return Ok((Kind::Link(Some(target), Ok(Vec::new())), Vec::new(), None));
             }
         }
         let host = binding::to_host(self.cfg, guest);
@@ -259,7 +272,19 @@ impl Canon<'_> {
         let dev = st.as_ref().ok().map(|st| st.st_dev);
         let kind = match st.map(|st| st.st_mode & libc::S_IFMT) {
             Ok(t) if t == libc::S_IFDIR => Kind::Dir,
-            Ok(t) if t == libc::S_IFLNK => Kind::Link(None),
+            Ok(t) if t == libc::S_IFLNK => match fs::read_link(&host) {
+                // `/proc/<pid>/fd/<n>` leads there as well, but isn't a hard link.
+                Ok(target)
+                    if under(b"/proc", &host).is_none()
+                        && link2symlink::is_linked(self.cfg, OsStr::from_bytes(&target)) =>
+                {
+                    if finality == Finality::NotFinal {
+                        return Err(Errno::ENOTDIR);
+                    }
+                    Kind::HardLink(target)
+                }
+                target => Kind::Link(None, target),
+            },
             Ok(_) if finality == Finality::NotFinal => return Err(Errno::ENOTDIR),
             Ok(_) => Kind::Other,
             Err(_) if binding::is_mount_ancestor(self.cfg, guest) => Kind::Dir,

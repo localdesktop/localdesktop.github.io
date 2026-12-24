@@ -288,13 +288,27 @@ fn wake(w: &mut Waiter, how: Wake) {
     }
 }
 
-fn wait_done(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
+/// `pid` waits no longer. Returns what it was woken with.
+fn stop_waiting(ctx: &mut Ctx, pid: i32) -> Option<Wake> {
     let waiters = &mut ctx.ext.sysvipc.waiters;
-    let woken = waiters
-        .iter()
-        .position(|w| w.pid == t.pid)
-        .and_then(|i| waiters.remove(i).woken);
-    match woken {
+    let i = waiters.iter().position(|w| w.pid == pid)?;
+    waiters.remove(i).woken
+}
+
+/// A signal comes before the syscall that replaces `sc` has started: puts the guest's own back, to
+/// run after the handler, or its result if it has one already.
+pub fn interrupted(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
+    cancel(sc);
+    t.regs.x[..6].copy_from_slice(&sc.args);
+    t.regs.x[8] = sc.nr as u64;
+    if let Some(Wake::Result(r)) = stop_waiting(ctx, t.pid) {
+        t.regs.pc += 4;
+        t.regs.set_ret(r);
+    }
+}
+
+fn wait_done(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
+    match stop_waiting(ctx, t.pid) {
         Some(Wake::Result(r)) => sc.result = Some(r),
         Some(Wake::Restart) => restart(t, sc),
         None if t.regs.ret() == 0 => sc.result = Some(-(libc::EAGAIN as i64)),

@@ -19,37 +19,13 @@ pub fn set_process_vm(enabled: bool) {
     PROCESS_VM.store(enabled, Ordering::Relaxed);
 }
 
-/// Whether `process_vm_readv` exists and is allowed. Probed in a forked child: on Android the
-/// app's seccomp policy may answer an unknown syscall with SIGSYS, which would kill the tracer.
+/// Whether `process_vm_readv` exists and is allowed.
 pub fn probe_process_vm() -> bool {
-    // SAFETY: the child only makes raw syscalls and `_exit`s.
-    unsafe {
-        let pid = libc::fork();
-        if pid == 0 {
-            let src = [1u8; 8];
-            let mut dst = [0u8; 8];
-            let local = libc::iovec {
-                iov_base: dst.as_mut_ptr() as *mut c_void,
-                iov_len: 8,
-            };
-            let remote = libc::iovec {
-                iov_base: src.as_ptr() as *mut c_void,
-                iov_len: 8,
-            };
-            let n = libc::process_vm_readv(libc::getpid(), &local, 1, &remote, 1, 0);
-            libc::_exit(if n == 8 && dst == src { 0 } else { 1 });
-        }
-        if pid < 0 {
-            return false;
-        }
-        let mut status = 0;
-        while libc::waitpid(pid, &mut status, 0) < 0 {
-            if Errno::last().0 != libc::EINTR {
-                return false;
-            }
-        }
-        libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0
-    }
+    let src = [1u8; 8];
+    let mut dst = [0u8; 8];
+    let pid = std::process::id() as i32;
+    let read = vm_rw(pid, src.as_ptr() as u64, dst.as_mut_ptr(), 8, false);
+    read == Ok(8) && dst == src
 }
 
 fn vm_rw(pid: i32, addr: u64, ptr: *mut u8, len: usize, write: bool) -> Result<usize> {

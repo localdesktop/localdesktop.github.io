@@ -1,9 +1,12 @@
 //! One traced guest thread.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::arch::Regs;
+use crate::arch::{Regs, SCRATCH_ADDRESS, SCRATCH_SLOT, SCRATCH_SLOTS};
 use crate::config::Config;
 use crate::execve;
 use crate::ext;
@@ -26,6 +29,40 @@ pub enum Expect {
     Restarted,
 }
 
+thread_local! {
+    /// Slots given back, and how many there were ever.
+    static SLOTS: RefCell<(BTreeSet<u64>, u64)> = RefCell::default();
+}
+
+/// Which part of the scratch memory is this thread's, in whatever process it is. The lowest free
+/// one, so that few pages are used.
+pub struct Slot(u64);
+
+impl Default for Slot {
+    fn default() -> Slot {
+        SLOTS.with_borrow_mut(|(free, count)| {
+            Slot(free.pop_first().unwrap_or_else(|| {
+                *count += 1;
+                *count - 1
+            }))
+        })
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        SLOTS.with_borrow_mut(|(free, _)| free.insert(self.0));
+    }
+}
+
+impl Slot {
+    /// Empty beyond the last one: what is there is the guest's.
+    pub fn range(&self) -> Range<u64> {
+        let at = |slot: u64| SCRATCH_ADDRESS + slot.min(SCRATCH_SLOTS) * SCRATCH_SLOT;
+        at(self.0)..at(self.0 + 1)
+    }
+}
+
 #[derive(Default)]
 pub struct Tracee {
     pub pid: i32,
@@ -37,6 +74,7 @@ pub struct Tracee {
     /// Registers read at the current stop. Handlers edit them; the supervisor writes them back
     /// when they changed.
     pub regs: Regs,
+    pub slot: Slot,
     /// The syscall between its enter and exit stops.
     pub sys: Option<Syscall>,
     /// Guest path of the program this process runs, for `/proc/<pid>/exe`.

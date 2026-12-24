@@ -21,6 +21,7 @@ use crate::arch::nr;
 use crate::config::Config;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
+use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
 
@@ -85,8 +86,6 @@ pub enum PerSyscall {
     Fresh(usize),
     /// Move the meta file along (`exchange`: `RENAME_EXCHANGE`).
     Rename { exchange: bool },
-    /// Copy the meta file to the new hard link.
-    Link,
     /// Rewrite owner and mode in the stat buffer.
     Stat,
     /// Switch to the set-user/group-id program's owner once the exec succeeded.
@@ -166,6 +165,10 @@ pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> 
             sc.need_exit = true;
         }
         nr::SETXATTR | nr::LSETXATTR | nr::FSETXATTR => {
+            // An ACL changes the mode, too. Without them, programs use `chmod`.
+            if mem::read_cstr(t.pid, sc.args[1], 256)?.starts_with(b"system.posix_acl_") {
+                return Err(Errno::ENOTSUP);
+            }
             sc.ext.fake_id0 = PerSyscall::PermErr { always: true };
             sc.need_exit = true;
         }
@@ -218,7 +221,6 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
         PerSyscall::Unlink => files::exit_unlink(sc, ret),
         PerSyscall::Fresh(index) => files::exit_fresh(sc, index, ret),
         PerSyscall::Rename { exchange } => files::exit_rename(ctx, sc, ret, exchange),
-        PerSyscall::Link => files::exit_link(ctx, sc, ret),
         PerSyscall::Stat => stat::exit_stat(ctx, t, sc, ret),
         PerSyscall::Exec(ids) => stat::exit_exec(ctx, t, ids, ret),
         PerSyscall::PermErr { always } => {

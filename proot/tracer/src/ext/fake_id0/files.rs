@@ -1,16 +1,16 @@
 //! Path syscalls that create, remove, rename or change the owner or mode of files, and the
 //! permission checks the real kernel can't make because every file belongs to the real user.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{host_chmod, host_lstat, in_rootfs, is_type, target, Meta, MetaPath, PerSyscall};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
 use crate::ext::fake_id0::ids::Cred;
-use crate::mem;
-use crate::syscall::Syscall;
+use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
+use crate::{mem, path};
 
 const UNSET: u32 = u32::MAX;
 const RENAME_EXCHANGE: u64 = 2;
@@ -33,9 +33,10 @@ fn owner_bits(is_dir: bool) -> u32 {
 
 /// `openat`, `openat2`, `mkdirat`, `mknodat`.
 pub fn enter_create(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
-    let Some(host) = sc.path(1).map(|p| p.host.clone()) else {
+    let Some(p) = sc.path(1) else {
         return Ok(());
     };
+    let host = p.host.clone();
     if !in_rootfs(ctx, &host) {
         if sc.nr == nr::MKNODAT {
             sc.ext.fake_id0 = PerSyscall::PermErr { always: false };
@@ -56,7 +57,7 @@ pub fn enter_create(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<(
     let cred = &t.ext.fake_id0.cred;
     if !creating || existing.is_some() {
         if !cred.is_root() && (sc.nr == nr::OPENAT || sc.nr == nr::OPENAT2) {
-            check_open(ctx, cred, &host, flags)?;
+            check_open(ctx, cred, &host, &place(ctx, t, p), flags)?;
         }
         return Ok(());
     }
@@ -123,11 +124,11 @@ pub fn exit_create(sc: &Syscall, c: &Create, ret: i64) {
 
 /// Opening an existing file the guest gave an owner and mode: the real kernel lets the real
 /// user in, so check the fake ones.
-fn check_open(ctx: &Ctx, cred: &Cred, host: &Path, flags: u64) -> Result<()> {
+fn check_open(ctx: &Ctx, cred: &Cred, host: &Path, place: &Path, flags: u64) -> Result<()> {
     let Some(meta) = MetaPath::of(host).and_then(|m| m.read()) else {
         return Ok(());
     };
-    check_dirs(ctx, cred, host, 0)?;
+    check_dirs(ctx, cred, place, 0)?;
     let want = match flags as i32 & libc::O_ACCMODE {
         libc::O_WRONLY => 2,
         libc::O_RDWR => 6,
@@ -251,17 +252,7 @@ pub fn exit_rename(ctx: &Ctx, sc: &Syscall, ret: i64, exchange: bool) {
 }
 
 fn exchange_metas(a: &MetaPath, b: &MetaPath) {
-    let r = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            a.as_cstr().as_ptr(),
-            libc::AT_FDCWD,
-            b.as_cstr().as_ptr(),
-            RENAME_EXCHANGE as libc::c_uint,
-        )
-    };
-    if r == 0 {
+    if crate::sys::exchange(a.as_path(), b.as_path()) {
         return;
     }
     // At most one of them exists (or the kernel has no RENAME_EXCHANGE): move it across.
@@ -270,48 +261,22 @@ fn exchange_metas(a: &MetaPath, b: &MetaPath) {
     }
 }
 
-/// `linkat` (when link2symlink left it a real hard link): the new name shares the inode, so it
-/// gets the same meta file.
+/// `linkat`: the permission checks on the directories.
 pub fn enter_link(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
     let (Some(old), Some(new)) = (sc.path(1), sc.path(3)) else {
         return Ok(());
     };
-    if !in_rootfs(ctx, &new.host) {
-        return Ok(());
-    }
     let cred = &t.ext.fake_id0.cred;
     if !cred.is_root() {
-        check_dirs(ctx, cred, &old.host, 0)?;
+        check_dirs(ctx, cred, &place(ctx, t, old), 0)?;
         check_dirs(ctx, cred, &new.host, 2)?;
     }
-    sc.ext.fake_id0 = PerSyscall::Link;
-    sc.need_exit = true;
     Ok(())
 }
 
-pub fn exit_link(ctx: &Ctx, sc: &Syscall, ret: i64) {
-    let (Some(old), Some(new)) = (sc.path(1), sc.path(3)) else {
-        return;
-    };
-    if ret != 0 || sc.new_nr != nr::LINKAT {
-        return;
-    }
-    let Some(to) = MetaPath::of(&new.host) else {
-        return;
-    };
-    let from = if in_rootfs(ctx, &old.host) {
-        MetaPath::of(&old.host).and_then(|m| m.read())
-    } else {
-        None
-    };
-    match from {
-        Some(meta) => {
-            let _ = to.write(&meta);
-        }
-        None => {
-            to.remove();
-        }
-    }
+/// The host path of the name itself: `host` is somewhere else if that is a hard link.
+fn place(ctx: &Ctx, t: &Tracee, p: &PathArg) -> PathBuf {
+    path::to_host(ctx.cfg_of(t), &p.guest)
 }
 
 /// `symlinkat`: the permission check on the directory it goes in.
@@ -524,7 +489,8 @@ pub fn enter_access(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<(
         return Err(Errno::EACCES);
     }
     if !cred.is_root() {
-        check_dirs(ctx, cred, &host, 0)?;
+        let place = sc.path(1).map_or(host, |p| place(ctx, t, p));
+        check_dirs(ctx, cred, &place, 0)?;
     }
     Ok(())
 }

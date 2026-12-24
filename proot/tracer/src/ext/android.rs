@@ -41,7 +41,7 @@ pub fn on_sigsys(ctx: &mut Ctx, t: &mut Tracee, nr: i64) -> bool {
     if !ctx.kernel.host_seccomp {
         return false;
     }
-    let mut sc = Syscall::from_regs(&t.regs);
+    let mut sc = Syscall::of(t);
     sc.nr = nr;
     sc.new_nr = nr;
     if nr == nr::ACCEPT {

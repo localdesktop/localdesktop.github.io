@@ -7,6 +7,5 @@ fn main() {
             std::process::exit(1);
         }
     };
-    ldproot::log::set_level(cfg.verbose);
     std::process::exit(ldproot::supervisor::run(cfg));
 }

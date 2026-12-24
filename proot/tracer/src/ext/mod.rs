@@ -7,7 +7,6 @@ pub mod hidden_files;
 pub mod ioctl;
 pub mod kompat;
 pub mod link2symlink;
-pub mod symlink_size;
 pub mod sysvipc;
 
 use crate::ctx::Ctx;
@@ -20,6 +19,7 @@ use crate::tracee::Tracee;
 pub struct Global {
     pub sysvipc: sysvipc::Global,
     pub fake_id0: fake_id0::Global,
+    pub link2symlink: link2symlink::Global,
 }
 
 /// State of one tracee.
@@ -43,7 +43,6 @@ impl PerTracee {
 #[derive(Default, Clone, Debug)]
 pub struct PerSyscall {
     pub fake_id0: fake_id0::PerSyscall,
-    pub link2symlink: link2symlink::PerSyscall,
     pub sysvipc: sysvipc::PerSyscall,
 }
 
@@ -56,7 +55,6 @@ pub fn trapped() -> Vec<i64> {
         ioctl::TRAPPED,
         kompat::TRAPPED,
         link2symlink::TRAPPED,
-        symlink_size::TRAPPED,
         sysvipc::TRAPPED,
     ]
     .concat()
@@ -83,11 +81,9 @@ pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> 
 /// After path translation: `sc.paths` holds guest and host paths.
 pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
     sysvipc::enter_post(ctx, t, sc)?;
-    link2symlink::enter(ctx, t, sc)?;
-    if sc.result.is_some() {
-        return Ok(());
-    }
-    fake_id0::enter_post(ctx, t, sc)
+    // Whether the caller may do it, before that is done.
+    fake_id0::enter_post(ctx, t, sc)?;
+    link2symlink::enter(ctx, t, sc)
 }
 
 /// After the kernel ran the syscall (not called for skipped ones). `t.regs.ret()` is the result;
@@ -95,9 +91,7 @@ pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()>
 pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     ioctl::exit(ctx, t, sc);
     sysvipc::exit(ctx, t, sc);
-    link2symlink::exit(ctx, t, sc);
     fake_id0::exit(ctx, t, sc);
-    symlink_size::exit(ctx, t, sc);
     hidden_files::exit(ctx, t, sc);
 }
 

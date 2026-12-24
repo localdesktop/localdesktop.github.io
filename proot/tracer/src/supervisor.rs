@@ -43,9 +43,13 @@ const OPTIONS: u32 = pt::O_TRACESYSGOOD
 
 /// Runs the guest command; returns the exit status for the tracer to exit with.
 pub fn run(mut cfg: Config) -> i32 {
+    survive_trapped_syscalls();
     path::init(&mut cfg);
     ext::sysvipc::sweep(&cfg.tmp_dir, false);
     path::sweep_sockets(&cfg.tmp_dir);
+    if cfg.link2symlink {
+        ext::link2symlink::init(&cfg);
+    }
     let fd_limit = raise_fd_limit();
     let mut ctx = Ctx::new(cfg);
     ctx.kernel = probe_kernel();
@@ -113,6 +117,23 @@ fn raise_fd_limit() -> Option<libc::rlimit> {
             libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
         }
         Some(orig)
+    }
+}
+
+/// Android's policy answers syscalls it doesn't know, such as `renameat2` before Android 11, with
+/// SIGSYS, which would kill the tracer: let them fail instead.
+fn survive_trapped_syscalls() {
+    extern "C" fn fail(_: libc::c_int, _: *mut libc::siginfo_t, context: *mut libc::c_void) {
+        let context = context.cast::<libc::ucontext_t>();
+        // SAFETY: the kernel passes the registers the syscall returns with.
+        unsafe { (*context).uc_mcontext.regs[0] = -i64::from(libc::ENOSYS) as u64 };
+    }
+    // SAFETY: a zeroed `sigaction` is valid, and the handler only writes to its context.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = fail as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_SIGINFO;
+        libc::sigaction(libc::SIGSYS, &action, std::ptr::null_mut());
     }
 }
 
@@ -436,7 +457,18 @@ impl Supervisor {
                 self.first_stop_pending = false;
                 Resume::Run(0)
             }
-            0 => Resume::Run(sig),
+            0 => {
+                // Or the handler's first syscall would pass for the restarted one.
+                if t.expect == Expect::Restarted {
+                    let before = t.regs;
+                    if let Some(mut sc) = t.sys.take() {
+                        ext::sysvipc::interrupted(ctx, t, &mut sc);
+                    }
+                    t.expect = Expect::Free;
+                    write_back(t, &before, false);
+                }
+                Resume::Run(sig)
+            }
             pt::EVENT_SECCOMP => self.on_enter(ctx, t),
             pt::EVENT_FORK | pt::EVENT_VFORK | pt::EVENT_CLONE => self.on_new_child(ctx, t, event),
             pt::EVENT_EXEC => self.on_exec(ctx, t),
@@ -537,7 +569,7 @@ impl Supervisor {
         if !self.missing.contains(&nr) || sys::set_syscall_nr(t.pid, nr::GETPID).is_err() {
             return false;
         }
-        let mut sc = syscall::Syscall::from_regs(&t.regs);
+        let mut sc = syscall::Syscall::of(t);
         sc.new_nr = nr::GETPID;
         sc.result = Some(Errno::ENOSYS.ret());
         t.sys = Some(sc);
