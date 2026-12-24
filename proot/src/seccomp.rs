@@ -1,6 +1,6 @@
 //! The BPF filter the first guest process installs before its first `execve`. It returns
 //! `SECCOMP_RET_TRACE` for the trapped syscalls (for `ioctl`, only the request numbers in
-//! [`crate::ext::ioctl`] and those of a GPU) and `SECCOMP_RET_ALLOW` for everything else, so most syscalls never stop
+//! [`crate::ext::ioctl`] and those of a GPU or a camera) and `SECCOMP_RET_ALLOW` for everything else, so most syscalls never stop
 //! at the tracer. Rejects non-aarch64 audit arches.
 //!
 //! The syscall number is matched with a binary search tree, so an untraced syscall costs a
@@ -8,7 +8,7 @@
 
 use crate::arch::{nr, LOADER_ADDRESS};
 use crate::errno::{Errno, Result};
-use crate::ext;
+use crate::ext::{self, camera};
 use crate::fast::shared::SHARED_MEMORY;
 
 /// Every syscall number the tracer needs to see: [`crate::syscall::translate::TRAPPED`],
@@ -71,7 +71,7 @@ enum Action {
     Errno(i32),
 }
 
-fn rules(gpu: bool) -> Vec<(u32, Action)> {
+fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
     let full = trapped();
     let mut rules: Vec<(u32, Action)> = full.iter().map(|&n| (n as u32, Action::Trace)).collect();
     let is = |arg, values: &[u32]| -> Vec<Check> {
@@ -84,6 +84,10 @@ fn rules(gpu: bool) -> Vec<(u32, Action)> {
         ioctl.push((off_arg(1), 0xff00, u32::from(b'd') << 8));
         let bit = (SHARED_MEMORY >> 32) as u32;
         mmap.push((off_arg(5) + 4, bit, bit));
+    }
+    if has_camera {
+        ioctl.push((off_arg(1), 0xff00, u32::from(b'V') << 8));
+        mmap.push((off_arg(5), camera::OFFSET_MASK, camera::OFFSET));
     }
     let prctl = is(0, ext::kompat::TRAPPED_PRCTL_OPTIONS);
     for (n, checks) in [(nr::IOCTL, ioctl), (nr::MMAP, mmap), (nr::PRCTL, prctl)] {
@@ -164,8 +168,9 @@ fn emit_tree(out: &mut Vec<libc::sock_filter>, rules: &[(u32, Action)]) {
     emit_tree(out, &rules[mid..]);
 }
 
-/// The filter program. With `gpu`, for [`crate::fast::msm`] as well.
-pub fn program(gpu: bool) -> Vec<libc::sock_filter> {
+/// The filter program. With `gpu`, for [`crate::fast::msm`] as well, and with `has_camera` for
+/// [`crate::ext::camera`].
+pub fn program(gpu: bool, has_camera: bool) -> Vec<libc::sock_filter> {
     let mut out = vec![
         stmt(LD_W_ABS, OFF_ARCH),
         jump(JEQ_K, AUDIT_ARCH_AARCH64, 1, 0),
@@ -176,7 +181,7 @@ pub fn program(gpu: bool) -> Vec<libc::sock_filter> {
         stmt(RET_K, RET_ALLOW),
         stmt(LD_W_ABS, OFF_NR),
     ];
-    emit_tree(&mut out, &rules(gpu));
+    emit_tree(&mut out, &rules(gpu, has_camera));
     out
 }
 

@@ -47,6 +47,7 @@ pub fn run(mut cfg: Config) -> i32 {
     survive_trapped_syscalls();
     gpu::init(&mut cfg);
     path::init(&mut cfg);
+    ext::camera::init(&mut cfg);
     ext::sysvipc::sweep(&cfg.tmp_dir, false);
     path::sweep_sockets(&cfg.tmp_dir);
     ext::link2symlink::init(&cfg);
@@ -211,7 +212,7 @@ impl Launch {
             envp,
             cwd: cstring(path::to_host(cfg, &cfg.cwd).into_os_string().into_vec())?,
             root: cstring(cfg.rootfs.as_os_str().as_bytes())?,
-            filter: seccomp::program(gpu::is_bound(cfg)),
+            filter: seccomp::program(gpu::is_bound(cfg), ext::camera::is_bound(cfg)),
             use_seccomp: !disabled,
             fd_limit,
             error,

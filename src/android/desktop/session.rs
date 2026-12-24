@@ -12,10 +12,13 @@ use std::{
 use android_activity::AndroidApp;
 
 use super::system;
-use crate::android::proot::{
-    account, apps, desktops,
-    process::{arch, run_logged},
-    setup::replace_known_key,
+use crate::android::{
+    camera,
+    proot::{
+        account, apps, desktops,
+        process::{arch, run_logged},
+        setup::replace_known_key,
+    },
 };
 
 static SHELL: Mutex<Option<PipeWriter>> = Mutex::new(None);
@@ -51,8 +54,6 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
             return log::error!("Failed to start the session: {error}");
         }
     };
-    let mut command = arch("cd; exec sh -l", Some(&account));
-    command.stdin(Stdio::from(commands));
     let desktop = desktops::chosen();
     let android_app = android_app.clone();
     thread::spawn(|| {
@@ -60,6 +61,9 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
         apps::install_picks();
     });
     thread::spawn(move || {
+        camera::start(&android_app);
+        let mut command = arch("cd; exec sh -l", Some(&account));
+        command.stdin(Stdio::from(commands));
         let started = Instant::now();
         let result = run_logged(command, |line| log::debug!("{line}"));
         log::warn!("The session ended: {result:?}");

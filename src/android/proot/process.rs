@@ -1,5 +1,6 @@
 use super::{account::Account, desktops, setup::open_asset};
 use crate::android::{
+    camera,
     desktop::{
         gpu::{chip_for_mesa, has_gpu, GPU},
         UDMABUF,
@@ -120,6 +121,7 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
     } else if desktops::chosen().command.is_some() {
         process.arg(format!("--bind={UDMABUF}:/dev/udmabuf"));
     }
+    process.args(camera::binds());
     for (fake, real, _) in FAKE_FILES {
         process.arg(format!("--bind={root}/{fake}:{real}"));
     }

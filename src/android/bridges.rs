@@ -34,6 +34,8 @@ pub enum Bridge {
     Files,
     Notify,
     Keyboard,
+    Microphone,
+    Camera,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,7 +58,13 @@ pub struct About {
 }
 
 impl Bridge {
-    pub const ALL: [Self; 3] = [Self::Files, Self::Notify, Self::Keyboard];
+    pub const ALL: [Self; 5] = [
+        Self::Files,
+        Self::Notify,
+        Self::Keyboard,
+        Self::Microphone,
+        Self::Camera,
+    ];
 
     pub fn about(self) -> &'static About {
         match self {
@@ -77,6 +85,18 @@ impl Bridge {
                 text: "For the desktop instead of Android",
                 symbol: "keyboard",
                 words: "shortcuts windows key accessibility",
+            },
+            Self::Microphone => &About {
+                name: "Microphone",
+                text: "For calls and recordings in Linux apps",
+                symbol: "microphone",
+                words: "sound audio voice speak",
+            },
+            Self::Camera => &About {
+                name: "Camera",
+                text: "For video calls in Linux apps",
+                symbol: "video",
+                words: "webcam film",
             },
         }
     }

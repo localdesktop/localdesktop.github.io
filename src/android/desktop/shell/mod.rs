@@ -8,6 +8,7 @@ pub mod file_icons;
 pub mod frame;
 mod ground;
 pub mod icons;
+pub mod in_use;
 mod launcher;
 pub mod layout;
 mod notices;

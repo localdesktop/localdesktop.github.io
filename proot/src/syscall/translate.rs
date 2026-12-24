@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::link2symlink;
+use crate::ext::{camera, link2symlink};
 use crate::path::{self, Follow};
 use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
@@ -399,7 +399,11 @@ fn translate_arg(
         Some(i) if !raw.is_absolute() => sc.arg(i) as i32,
         _ => libc::AT_FDCWD,
     };
-    let (guest, host) = path::translate(ctx, t, dirfd, &raw, follow)?;
+    let (guest, mut host) = path::translate(ctx, t, dirfd, &raw, follow)?;
+    let cfg = ctx.cfg_of(t);
+    if sc.nr == nr::OPENAT && guest == Path::new("/dev") && camera::is_bound(cfg) {
+        host = cfg.rootfs.join("dev");
+    }
     set_path(
         t,
         sc,

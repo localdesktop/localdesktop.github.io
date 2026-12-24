@@ -3,6 +3,7 @@
 
 use crate::{
     android::{
+        microphone,
         proot::process::{arch, run_logged},
         utils::ndk::call_java,
     },
@@ -26,7 +27,9 @@ const SERVER: &str =
     --use-pid-file=no --disable-shm=yes --disallow-module-loading=yes \\
     -L module-device-restore -L module-stream-restore \\
     -L 'module-native-protocol-unix auth-anonymous=1' \\
-    -L 'module-pipe-sink file=/tmp/localdesktop-sound format=s16le rate=48000 channels=2' 2>&1";
+    -L 'module-pipe-sink file=/tmp/localdesktop-sound format=s16le rate=48000 channels=2' \\
+    -L 'module-pipe-source source_name=microphone source_properties=device.description=Microphone \
+     file=/tmp/localdesktop-microphone format=s16le rate=48000 channels=1' 2>&1";
 
 const FIFO: &str = "tmp/localdesktop-sound";
 
@@ -47,6 +50,7 @@ pub fn play(app: &AndroidApp) {
                 return;
             }
         };
+        microphone::start(app);
         let thread = thread::spawn(|| {
             let ended = run_logged(arch(SERVER, None), |line| log::info!("{line}"));
             log::info!("PulseAudio ended: {ended:?}");
@@ -62,12 +66,13 @@ pub fn pause(app: &AndroidApp) {
     call_java(app, "Speaker", "pause", |_| Ok(vec![]));
 }
 
-fn create_fifo(path: &str) -> Result<OwnedFd, Errno> {
+pub fn create_fifo(path: &str) -> Result<OwnedFd, Errno> {
     match mknodat(CWD, path, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0) {
         Ok(()) | Err(Errno::EXIST) => {}
         Err(error) => return Err(error),
     }
-    let fifo = open(path, OFlags::RDWR | OFlags::CLOEXEC, Mode::empty())?;
+    let flags = OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let fifo = open(path, flags, Mode::empty())?;
     // What is in the pipe is latency: about 40 ms. With a single page, PulseAudio would only write
     // once it is empty.
     fcntl_setpipe_size(&fifo, 2 * page_size())?;

@@ -317,7 +317,7 @@ fn wait_done(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
 }
 
 /// Makes the guest run its original syscall again when it resumes.
-fn restart(t: &mut Tracee, sc: &Syscall) {
+pub(super) fn restart(t: &mut Tracee, sc: &Syscall) {
     t.regs.pc -= 4;
     t.regs.x[..6].copy_from_slice(&sc.args);
     t.regs.x[8] = sc.nr as u64;

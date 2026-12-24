@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.Settings;
@@ -36,6 +37,8 @@ final class Bridges {
             + " " + Settings.ACTION_APPLICATION_DETAILS_SETTINGS;
 
     private static boolean watches;
+    /** When Linux needed something that Android asked the user about. */
+    private static long needed;
 
     private Bridges() {}
 
@@ -73,50 +76,74 @@ final class Bridges {
         return letters.toString();
     }
 
+    /** What Android asks the user for. Null if it has a page of its settings for that instead. */
+    private static String permission(String bridge) {
+        switch (bridge) {
+            case "Microphone":
+                return Manifest.permission.RECORD_AUDIO;
+            case "Camera":
+                return Manifest.permission.CAMERA;
+            case "Notify":
+                return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.POST_NOTIFICATIONS : null;
+            case "Files":
+                return Build.VERSION.SDK_INT < 30
+                        ? Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        : null;
+            default:
+                return null;
+        }
+    }
+
     /** 1 if it is on, 0 if it is off, and -1 if there is nothing to choose. */
     static int state(Activity activity, String bridge) {
+        PackageManager has = activity.getPackageManager();
+        String permission = permission(bridge);
         boolean on;
-        switch (bridge) {
-            case "Files":
-                on = Build.VERSION.SDK_INT >= 30
-                        ? Environment.isExternalStorageManager()
-                        : activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                                == PackageManager.PERMISSION_GRANTED;
-                break;
-            case "Notify":
-                on = activity.getSystemService(NotificationManager.class).areNotificationsEnabled();
-                break;
-            default:
-                if (KeyboardShortcutsPrompt.CAPTURE != null) {
-                    return -1;
-                }
-                on = KeyboardShortcutsPrompt.isServiceEnabled(activity);
+        if (bridge.equals("Microphone") && !has.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)
+                || bridge.equals("Camera")
+                        && !has.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                || bridge.equals("Keyboard") && KeyboardShortcutsPrompt.CAPTURE != null) {
+            return -1;
+        } else if (permission != null) {
+            on = activity.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+        } else if (bridge.equals("Files")) {
+            on = Environment.isExternalStorageManager();
+        } else if (bridge.equals("Notify")) {
+            on = activity.getSystemService(NotificationManager.class).areNotificationsEnabled();
+        } else {
+            on = KeyboardShortcutsPrompt.isServiceEnabled(activity);
         }
         return on ? 1 : 0;
     }
 
     /** Lets the user turn it on, or off again. */
     static void ask(Activity activity, String bridge) {
-        boolean on = state(activity, bridge) == 1;
-        switch (bridge) {
-            case "Files":
-                if (Build.VERSION.SDK_INT < 30 && !on) {
-                    BridgeActivity.ask(activity, Manifest.permission.WRITE_EXTERNAL_STORAGE);
-                } else {
-                    open(activity, FILES);
-                }
-                break;
-            case "Notify":
-                if (Build.VERSION.SDK_INT >= 33 && !on) {
-                    BridgeActivity.ask(activity, Manifest.permission.POST_NOTIFICATIONS);
-                } else {
-                    open(activity, Settings.ACTION_APP_NOTIFICATION_SETTINGS
-                            + " " + Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                }
-                break;
-            default:
-                KeyboardShortcutsPrompt.show(activity, true);
+        String permission = permission(bridge);
+        if (permission != null && state(activity, bridge) != 1) {
+            BridgeActivity.ask(activity, permission);
+        } else if (bridge.equals("Files")) {
+            open(activity, FILES);
+        } else if (bridge.equals("Keyboard")) {
+            KeyboardShortcutsPrompt.show(activity, true);
+        } else {
+            open(activity, (bridge.equals("Notify") ? Settings.ACTION_APP_NOTIFICATION_SETTINGS + " " : "")
+                    + Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
         }
+    }
+
+    /**
+     * A Linux program needs it now. Returns whether Android asks the user, which it doesn't while
+     * another question is open. That one takes the focus a moment later.
+     */
+    static synchronized boolean need(Activity activity, String bridge) {
+        long now = SystemClock.uptimeMillis();
+        if (now - needed < 1000 || !activity.hasWindowFocus()) {
+            return false;
+        }
+        needed = now;
+        // Not `ask`: who said no twice would get Android's settings with every call.
+        activity.requestPermissions(new String[] {permission(bridge)}, 0);
+        return true;
     }
 
     /** Opens the first of these pages of Android that there is: see {@code Door}. */

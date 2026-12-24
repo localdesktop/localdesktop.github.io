@@ -106,6 +106,7 @@ pub mod nr {
     pub const OPENAT: i64 = 56;
     pub const CLOSE: i64 = 57;
     pub const GETDENTS64: i64 = 61;
+    pub const READ: i64 = 63;
     pub const PPOLL: i64 = 73;
     pub const READLINKAT: i64 = 78;
     pub const NEWFSTATAT: i64 = 79;

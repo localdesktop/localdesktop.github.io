@@ -5,15 +5,17 @@ use super::{fd_host_path, in_rootfs, target, Meta, MetaPath, PerSyscall};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::link2symlink;
+use crate::ext::{camera, link2symlink};
 use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
 
 /// `struct stat` (asm-generic): `st_mode`, `st_nlink`, `st_uid`, `st_gid` start here.
 const STAT_MODE: u64 = 16;
+const STAT_RDEV: u64 = 32;
 /// `struct statx`: `stx_mask` at 0, `stx_nlink` at 16, `stx_uid` at 20, `stx_gid` at 24,
-/// `stx_mode` (u16) at 28.
+/// `stx_mode` (u16) at 28, `stx_rdev_major` and `stx_rdev_minor` here.
+const STATX_RDEV: u64 = 128;
 const STATX_TYPE_MODE: u32 = 0x3;
 const STATX_UID: u32 = 0x8;
 const STATX_GID: u32 = 0x10;
@@ -66,8 +68,17 @@ pub fn exit_stat(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall, ret: i64) {
         fd_host_path(t, sc.args[0] as i32)
     } else {
         target(t, sc, Some(1), 0)
+    };
+    if let Some(number) = host.as_ref().and_then(|h| camera::number_of(&ctx.cfg, h)) {
+        mode = libc::S_IFCHR | 0o660;
+        let _ = if statx {
+            mem::write_pod(t.pid, addr + STATX_RDEV, &[camera::MAJOR, number])
+        } else {
+            let device = libc::makedev(camera::MAJOR, number);
+            mem::write_pod(t.pid, addr + STAT_RDEV, &device)
+        };
     }
-    .filter(|h| in_rootfs(ctx, h));
+    let host = host.filter(|h| in_rootfs(ctx, h));
     if let Some(links) = host.as_ref().and_then(|h| link2symlink::count(&ctx.cfg, h)) {
         let offset = if statx { 16 } else { 4 };
         buf[offset..offset + 4].copy_from_slice(&links.to_ne_bytes());

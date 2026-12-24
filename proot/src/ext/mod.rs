@@ -2,6 +2,7 @@
 //! list, and the hooks below; this file only wires them in a fixed order.
 
 pub mod android;
+pub mod camera;
 pub mod fake_id0;
 pub mod hidden_files;
 pub mod ioctl;
@@ -17,6 +18,7 @@ use crate::tracee::Tracee;
 /// State shared by the whole guest.
 #[derive(Default)]
 pub struct Global {
+    pub camera: camera::Global,
     pub sysvipc: sysvipc::Global,
     pub fake_id0: fake_id0::Global,
     pub link2symlink: link2symlink::Global,
@@ -74,6 +76,10 @@ pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> 
     if sc.result.is_some() {
         return Ok(());
     }
+    camera::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
     hidden_files::enter(sc);
     fake_id0::enter_pre(ctx, t, sc)
 }
@@ -90,6 +96,7 @@ pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()>
 /// set `sc.result` to override it.
 pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     ioctl::exit(ctx, t, sc);
+    camera::exit(ctx, t, sc);
     sysvipc::exit(ctx, t, sc);
     fake_id0::exit(ctx, t, sc);
     hidden_files::exit(ctx, t, sc);
@@ -98,5 +105,6 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
 /// A tracee is gone (exited or killed): called by the supervisor before it drops `t`, which is
 /// no longer in `ctx.tracees`.
 pub fn on_exit(ctx: &mut Ctx, t: &mut Tracee) {
+    camera::on_exit(ctx, t);
     sysvipc::on_exit(ctx, t);
 }

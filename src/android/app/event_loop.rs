@@ -111,7 +111,8 @@ pub enum AppUserEvent {
     Notice(u32),
     /// Another app shares something: see `shares`.
     Shared,
-    /// The wireless video encoder needs a new frame, even if nothing changed.
+    /// The wireless video encoder needs a new frame even if nothing changed, or something in the bar
+    /// did.
     WirelessRedraw,
 }
 

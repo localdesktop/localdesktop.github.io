@@ -8,7 +8,7 @@ use egui::{
 use wayland_server::Resource;
 
 use super::{
-    frame, icons,
+    frame, icons, in_use,
     launcher::{app_menu, window_list},
     status, theme, widgets, Action, Shell,
 };
@@ -88,6 +88,7 @@ impl Shell {
                 let layout = Layout::right_to_left(Align::Center);
                 let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(layout));
                 status::button(&mut right, &mut self.shared, &mut self.notices);
+                in_use::symbols(&mut right);
                 let left = right.available_rect_before_wrap();
                 let layout = Layout::left_to_right(Align::Center);
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(left).layout(layout));
@@ -271,7 +272,7 @@ fn title(ui: &mut Ui, id: impl AsIdSalt, text: &str, font: FontId, room: f32) ->
 }
 
 /// A part of the bar, still without anything on it.
-fn button(ui: &mut Ui, id: impl AsIdSalt, width: f32) -> Response {
+pub(super) fn button(ui: &mut Ui, id: impl AsIdSalt, width: f32) -> Response {
     let (_, rect) = ui.allocate_space(vec2(width, HEIGHT));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));

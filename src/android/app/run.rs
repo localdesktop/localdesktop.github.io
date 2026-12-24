@@ -3,7 +3,7 @@ use std::time::Instant;
 use super::build::{PolarBearApp, PolarBearBackend};
 use super::event_loop::{AppUserEvent, WindowEvent};
 use crate::android::{
-    accessibility, bridges, clipboard,
+    accessibility, bridges, camera, clipboard,
     desktop::{android_apps, Desktop},
     external_display,
     proot::setup::setup_time_zone,
@@ -39,6 +39,7 @@ impl PolarBearApp {
                     |_| Ok(vec![]),
                 );
                 sound::play(&self.android_app);
+                camera::set_visible(true);
                 wireless_display::on_resumed(&self.android_app);
             }
         }
@@ -124,6 +125,7 @@ impl PolarBearApp {
             } else {
                 external_display::stop(&self.android_app);
                 sound::pause(&self.android_app);
+                camera::set_visible(false);
             }
         }
     }
