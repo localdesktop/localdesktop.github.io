@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 
 import java.util.ArrayList;
@@ -149,9 +150,11 @@ public final class BridgeActivity extends Activity {
             return;
         }
         openDesktop();
-        if (uris.isEmpty()) {
+        if (!TextUtils.isEmpty(text)) {
             // From there Linux gets it like everything that is copied.
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(null, text));
+        }
+        if (uris.isEmpty()) {
             nativeOnShared(text.toString(), opens);
             finish();
         } else {

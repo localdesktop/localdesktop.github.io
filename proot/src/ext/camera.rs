@@ -322,7 +322,7 @@ impl Stream {
             G_FMT if it.get(0) == VIDEO_CAPTURE => describe(self.size, it),
             TRY_FMT | S_FMT if it.get(0) == VIDEO_CAPTURE && it.get(16) == I420 => {
                 let holds = |size: &&(u32, u32)| size.0 >= it.get(8) && size.1 >= it.get(12);
-                let size = *SIZES.iter().find(holds).unwrap_or(&SIZES[2]);
+                let size = *SIZES.iter().find(holds).unwrap_or(&SIZES[SIZES.len() - 1]);
                 describe(size, it);
                 if request == S_FMT {
                     self.size = size;
