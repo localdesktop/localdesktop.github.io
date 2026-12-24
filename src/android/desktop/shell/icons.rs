@@ -72,6 +72,7 @@ const SYMBOLS: &[(&str, &str)] = &[
     ("info", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5.5M12 7.5h.01"),
     ("open", "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"),
     ("share", "M12 15V3M7.5 7.5L12 3l4.5 4.5M8 11H5v10h14V11h-3"),
+    ("print", "M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z"),
     ("sidebar", "M3 5h18v14H3zM9.5 5v14"),
     ("grid", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"),
     ("list", "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"),

@@ -106,6 +106,10 @@ impl Browser {
             if one.is_some() {
                 items.extend([Command::OpenInAndroid, Command::SaveToAndroid].map(Some));
             }
+            let mut names = files.iter().map(|it| it.name.to_lowercase());
+            if names.all(|it| it.ends_with(".pdf")) {
+                items.push(Some(Command::Print));
+            }
         }
         let home = &self.linux().home;
         if one.is_some_and(|it| it.is_folder && self.view.place_of(home, &it.path).is_none()) {

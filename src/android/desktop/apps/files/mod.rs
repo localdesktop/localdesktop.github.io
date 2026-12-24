@@ -14,7 +14,7 @@ pub mod words;
 
 use std::{
     collections::VecDeque,
-    iter,
+    fs, iter,
     path::{Path, PathBuf},
     sync::{
         mpsc::{channel, Receiver, Sender},
@@ -53,6 +53,7 @@ use crate::android::{
         },
         system,
     },
+    printing::print,
     proot::account::hard_link,
     utils::ndk::call_java,
 };
@@ -116,6 +117,7 @@ enum Command {
     Compress,
     Extract,
     Terminal,
+    Print,
     Share,
     Keep,
     OpenInAndroid,
@@ -159,6 +161,7 @@ impl Command {
             Self::Compress => ("archive", "Compress", ""),
             Self::Extract => ("folder", "Extract", ""),
             Self::Terminal => ("terminal", "Open in terminal", ""),
+            Self::Print => ("print", "Print", ""),
             Self::Share => ("share", "Share", ""),
             Self::Keep => ("sidebar", "Add to sidebar", ""),
             Self::OpenInAndroid => ("phone", "Open in Android", ""),
@@ -552,6 +555,14 @@ impl Browser {
                 shared
                     .actions
                     .push(Action::Open(OurApp::Terminal(Some(command))));
+            }
+            Command::Print => {
+                for file in &files {
+                    match fs::File::open(self.linux().content(&file.path)) {
+                        Ok(pdf) => print(&shared.android_app, pdf, file.name.clone()),
+                        Err(_) => self.tell(ui, format!("{}: it didn't work", file.name)),
+                    }
+                }
             }
             Command::Share | Command::OpenInAndroid => {
                 let files = for_android(&paths);

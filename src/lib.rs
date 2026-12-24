@@ -11,6 +11,7 @@ pub mod android {
     pub mod clipboard;
     pub mod external_display;
     pub mod microphone;
+    pub mod printing;
     pub mod shares;
     pub mod sound;
     pub mod wireless_display;

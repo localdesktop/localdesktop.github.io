@@ -5,7 +5,7 @@ use super::event_loop::{AppUserEvent, WindowEvent};
 use crate::android::{
     accessibility, bridges, camera, clipboard,
     desktop::{android_apps, Desktop},
-    external_display,
+    external_display, printing,
     proot::setup::setup_time_zone,
     sound,
     utils::ndk::call_java,
@@ -40,6 +40,7 @@ impl PolarBearApp {
                 );
                 sound::play(&self.android_app);
                 camera::set_visible(true);
+                printing::print_waiting(&self.android_app);
                 wireless_display::on_resumed(&self.android_app);
             }
         }

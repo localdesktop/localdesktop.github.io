@@ -67,6 +67,7 @@ use crate::{
         },
         clipboard,
         external_display::{self, PointerEvent},
+        printing,
         proot::{account, desktops},
         utils::ndk::{Look, BASELINE_DPI},
     },
@@ -75,6 +76,8 @@ use crate::{
 
 /// Points the cursor of an external display moves per phone pixel the finger moves.
 const TRACKPAD_SPEED: f32 = 1.5;
+/// Android says that a pen is gone right before it touches the screen. This much later it is.
+const PEN_TOUCHES: Duration = Duration::from_millis(100);
 /// How far outside of a window its edges can be grabbed, by a mouse and by a finger.
 const REACH: f32 = 7.0;
 const TOUCH_REACH: f32 = 14.0;
@@ -118,6 +121,8 @@ pub struct Desktop {
     tap: Option<(Pos2, Option<WindowId>)>,
     /// What the mouse holds (`MotionEvent.getButtonState()`).
     mouse_buttons: i32,
+    /// When the pen is gone unless it touches the screen before.
+    pen_gone_at: Option<Instant>,
     /// With a real keyboard Android only shows a low toolbar, which stays. This is its height in
     /// pixels.
     toolbar: i32,
@@ -147,6 +152,7 @@ impl Desktop {
         // An app that is busy for a while would be disconnected once its events no longer fit.
         display.handle().set_default_max_buffer_size(EVENTS);
         let server = Server::new(display.handle(), seat, is_guest);
+        printing::start(&android_app);
         Self {
             listener: ListeningSocket::bind_absolute(socket.into())
                 .expect("Failed to open the Wayland socket"),
@@ -166,6 +172,7 @@ impl Desktop {
             shell_fingers: Vec::new(),
             tap: None,
             mouse_buttons: 0,
+            pen_gone_at: None,
             toolbar: 0,
             repeat: None,
             takes_keys: false,
@@ -190,14 +197,17 @@ impl Desktop {
             }
             WindowEvent::Pointer(event) => self.on_pointer(event),
             WindowEvent::PenLifted => self.tapped(self.over),
+            WindowEvent::PenGone => self.pen_gone_at = Some(Instant::now() + PEN_TOUCHES),
             WindowEvent::Resized => self.resize(),
             WindowEvent::Focused(true) => {}
             WindowEvent::Focused(false) => self.release_input(),
             WindowEvent::Touch(touch) => {
                 self.shell.set_has_mouse(false);
+                self.server.pens.pen = None;
                 self.touch(touch);
             }
             WindowEvent::Touchpad(Touch { phase, id, at }) => {
+                self.server.pens.pen = None;
                 let gesture = self.touches.resolve(phase, id, at, true);
                 if phase == TouchPhase::Start {
                     self.touches.mode = match id {
@@ -326,6 +336,8 @@ impl Desktop {
     /// A mouse or a pen: it moves the cursor, and its buttons and wheel go straight to the desktop.
     fn on_pointer(&mut self, event: PointerEvent) {
         self.shell.set_has_mouse(true);
+        self.server.pens.pen = event.pen;
+        self.pen_gone_at = None;
         if let Some(id) = event.screen {
             let screen = self.server.screen(id);
             self.move_to(screen.origin + event.at / screen.scale);
@@ -828,6 +840,7 @@ impl Desktop {
 
     pub fn release_held(&mut self) {
         self.server.cancel_drag();
+        self.server.pens.pen = None;
         self.mouse_buttons = 0;
         for button in self.server.seat.buttons.clone() {
             self.button(button, false);
@@ -850,6 +863,14 @@ impl Desktop {
             clipboard::copy(&self.android_app, self.server.data.selection.as_ref());
         }
         self.poll_long_press();
+        let now = Instant::now();
+        if self.pen_gone_at.take_if(|at| *at <= now).is_some() {
+            self.server.pens.pen = None;
+        }
+        if self.server.has_lost_pen() {
+            self.server.hover(None);
+            self.over = Over::Nothing;
+        }
         self.route_keys();
         self.poll_repeat();
         if self.server.stale_layout {
@@ -904,6 +925,7 @@ impl Desktop {
         let repaint = repaint.filter(|_| showing && !self.drawn_since_refresh);
         [
             long_press,
+            self.pen_gone_at,
             repeat,
             repaint,
             keyboard,

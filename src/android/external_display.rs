@@ -57,6 +57,19 @@ pub struct PointerEvent {
     pub buttons: i32,
     /// `AXIS_HSCROLL` and `AXIS_VSCROLL`, in wheel notches.
     pub scroll: Vec2,
+    pub pen: Option<Pen>,
+}
+
+/// How a pen is held.
+#[derive(Debug, Clone, Copy)]
+pub struct Pen {
+    pub eraser: bool,
+    /// From 0 to 1.
+    pub pressure: f32,
+    /// How far its upper end leans to the right and down, in degrees.
+    pub tilt: Vec2,
+    /// When that was, in milliseconds of the monotonic clock.
+    pub time: u32,
 }
 
 /// Start showing the desktop on an external monitor whenever one is connected.
@@ -160,6 +173,7 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeOnPoint
         screen: (display >= 0).then_some(display),
         buttons,
         scroll: vec2(scroll_x, scroll_y),
+        pen: None,
     }));
 }
 

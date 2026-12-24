@@ -21,6 +21,7 @@ use wayland_protocols::{
     xdg::xdg_output::zv1::server::zxdg_output_v1::ZxdgOutputV1,
 };
 use wayland_server::{
+    backend::ObjectId,
     protocol::{
         wl_keyboard::{KeyState, KeymapFormat, WlKeyboard},
         wl_output::WlOutput,
@@ -46,6 +47,13 @@ pub enum Cursor {
     /// A picture of the client's, and which point of it is the tip.
     Picture(WlSurface, Vec2),
     Hidden,
+}
+
+impl Cursor {
+    pub(super) fn of(surface: Option<WlSurface>, x: i32, y: i32) -> Self {
+        let tip = vec2(x as f32, y as f32);
+        surface.map_or(Self::Hidden, |it| Self::Picture(it, tip))
+    }
 }
 
 pub struct Seat {
@@ -112,11 +120,13 @@ impl Seat {
 impl Server {
     /// The pointer is over this surface now, or over none.
     pub fn hover(&mut self, surface: Option<(WlSurface, TSTransform)>) {
+        let tool = surface.as_ref().and_then(|(it, _)| self.tool_for(it));
         let same = match (&surface, &self.seat.hovered) {
-            (Some((new, _)), Some((old, _))) => new == old,
+            (Some((new, _)), Some((old, _))) => new == old && tool == self.pens.near,
             (None, None) => true,
             _ => false,
         };
+        let had_pen = !same && self.leave_pen();
         let old = std::mem::replace(&mut self.seat.hovered, surface);
         if same {
             return;
@@ -124,7 +134,7 @@ impl Server {
         let serial = self.serial();
         let seat = &mut self.seat;
         if let Some((old, _)) = old {
-            for pointer in of(&seat.pointers, &old) {
+            for pointer in of(&seat.pointers, &old).filter(|_| !had_pen) {
                 pointer.leave(serial, &old);
                 frame(pointer);
             }
@@ -134,15 +144,23 @@ impl Server {
         }
         seat.cursor = Cursor::Icon(CursorIcon::Default);
         if let Some((new, _)) = &seat.hovered {
-            seat.pointers.iter().for_each(|it| seat.enter(it, serial));
+            if tool.is_none() {
+                seat.pointers.iter().for_each(|it| seat.enter(it, serial));
+            }
             if let Some((_, lock)) = seat.lock.as_ref().filter(|(it, _)| it == new) {
                 lock.locked();
             }
+        }
+        if let Some(tool) = tool {
+            self.enter_pen(tool);
         }
     }
 
     /// Tell the surface under it that the pointer moved.
     pub fn send_motion(&mut self, by: Vec2) {
+        if self.pens.near.is_some() {
+            return self.move_pen();
+        }
         let time = self.time();
         let seat = &self.seat;
         let Some((surface, place)) = &seat.hovered else {
@@ -174,6 +192,9 @@ impl Server {
         } else {
             ButtonState::Released
         };
+        if self.pens.near.is_some() {
+            return self.press_pen(button, pressed);
+        }
         for pointer in of(&self.seat.pointers, surface) {
             pointer.button(serial, time, button, state);
             frame(pointer);
@@ -268,6 +289,9 @@ impl Server {
     }
 
     pub(super) fn forget_pointer(&mut self, surface: &WlSurface) {
+        if matches!(&self.seat.hovered, Some((it, _)) if it == surface) {
+            self.leave_pen();
+        }
         let seat = &mut self.seat;
         seat.hovered.take_if(|(it, _)| it == surface);
         seat.lock.take_if(|(it, _)| it == surface);
@@ -277,9 +301,9 @@ impl Server {
         }
     }
 
-    fn set_cursor(&mut self, pointer: &WlPointer, cursor: Cursor) {
+    pub(super) fn set_cursor(&mut self, pointer: &ObjectId, cursor: Cursor) {
         let hovered = self.seat.hovered.as_ref();
-        if hovered.is_some_and(|(it, _)| it.id().same_client_as(&pointer.id())) {
+        if hovered.is_some_and(|(it, _)| it.id().same_client_as(pointer)) {
             self.seat.cursor = cursor;
             self.mark_stale(None);
         }
@@ -371,7 +395,9 @@ impl Dispatch<WlSeat, ()> for Server {
         match request {
             wl_seat::Request::GetPointer { id } => {
                 let pointer = init.init(id, ());
-                seat.enter(&pointer, serial);
+                if server.pens.near.is_none() {
+                    seat.enter(&pointer, serial);
+                }
                 seat.pointers.retain(|it| it.is_alive());
                 seat.pointers.push(pointer);
             }
@@ -410,9 +436,7 @@ impl Dispatch<WlPointer, ()> for Server {
             ..
         } = request
         {
-            let tip = vec2(hotspot_x as f32, hotspot_y as f32);
-            let cursor = surface.map_or(Cursor::Hidden, |it| Cursor::Picture(it, tip));
-            server.set_cursor(pointer, cursor);
+            server.set_cursor(&pointer.id(), Cursor::of(surface, hotspot_x, hotspot_y));
         }
     }
 }
@@ -427,24 +451,29 @@ impl Dispatch<WpCursorShapeManagerV1, ()> for Server {
         _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        // There are no tablet tools to ask it for.
-        if let wp_cursor_shape_manager_v1::Request::GetPointer {
-            cursor_shape_device,
-            pointer,
-        } = request
-        {
-            init.init(cursor_shape_device, pointer);
-        }
+        use wp_cursor_shape_manager_v1::Request;
+        match request {
+            Request::GetPointer {
+                cursor_shape_device,
+                pointer,
+            } => init.init(cursor_shape_device, pointer.id()),
+            Request::GetTabletToolV2 {
+                cursor_shape_device,
+                tablet_tool,
+            } => init.init(cursor_shape_device, tablet_tool.id()),
+            _ => return,
+        };
     }
 }
 
-impl Dispatch<WpCursorShapeDeviceV1, WlPointer> for Server {
+/// For a pointer or a pen.
+impl Dispatch<WpCursorShapeDeviceV1, ObjectId> for Server {
     fn request(
         server: &mut Self,
         _: &Client,
         _: &WpCursorShapeDeviceV1,
         request: wp_cursor_shape_device_v1::Request,
-        pointer: &WlPointer,
+        pointer: &ObjectId,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {

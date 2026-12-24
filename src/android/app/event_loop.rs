@@ -12,6 +12,7 @@ use android_activity::{
     AndroidApp, AndroidAppWaker, InputStatus, MainEvent, PollEvent,
 };
 use egui::{pos2, vec2, Pos2, TouchPhase};
+use ndk::event;
 use ndk_sys::{ANativeActivity, ANativeActivity_onCreate, ANativeWindow};
 
 use super::build::PolarBearApp;
@@ -20,7 +21,7 @@ use crate::android::{
     bridges,
     clipboard::AndroidDrag,
     desktop::{scancode, system, Content, Selection, PHONE},
-    external_display::PointerEvent,
+    external_display::{Pen, PointerEvent},
     utils::ndk::call_java,
 };
 
@@ -59,6 +60,8 @@ pub enum WindowEvent {
     Pointer(PointerEvent),
     /// The pen left the screen.
     PenLifted,
+    /// The screen no longer feels it, or it touches the screen next.
+    PenGone,
     Touch(Touch),
     /// Two fingers on a touchpad, which Android turns into one that scrolls or two that zoom.
     Touchpad(Touch),
@@ -274,7 +277,9 @@ fn is_mouse(motion: &MotionEvent) -> bool {
 }
 
 fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
-    use MotionAction::{Cancel, Down, HoverMove, Move, PointerDown, PointerUp, Scroll, Up};
+    use MotionAction::{
+        Cancel, Down, HoverExit, HoverMove, Move, PointerDown, PointerUp, Scroll, Up,
+    };
     let action = motion.action();
     let state = motion.button_state();
     let touches = matches!(action, Down | Move | PointerDown);
@@ -298,6 +303,8 @@ fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
         }
     } else if lifts || action == HoverMove {
         0
+    } else if action == HoverExit {
+        return app.window_event(WindowEvent::PenGone);
     } else {
         return;
     };
@@ -309,12 +316,42 @@ fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
         Scroll => pointer.axis_value(axis),
         _ => 0.0,
     };
-    app.window_event(WindowEvent::Pointer(PointerEvent {
-        at: vec2(pointer.x(), pointer.y()),
-        screen: Some(PHONE),
-        buttons,
-        scroll: vec2(scroll(Axis::Hscroll), scroll(Axis::Vscroll)),
-    }));
+    let mut send = |x, y, pen| {
+        app.window_event(WindowEvent::Pointer(PointerEvent {
+            at: vec2(x, y),
+            screen: Some(PHONE),
+            buttons,
+            scroll: vec2(scroll(Axis::Hscroll), scroll(Axis::Vscroll)),
+            pen,
+        }))
+    };
+    let pen = |pressure: f32, tilt: f32, points_to: f32, time: i64| {
+        let (sin, cos) = tilt.sin_cos();
+        let lean = |by: f32| (by * sin).atan2(cos).to_degrees();
+        Pen {
+            eraser: pointer.tool_type() == ToolType::Eraser,
+            pressure: pressure.min(1.0),
+            tilt: vec2(lean(-points_to.sin()), lean(points_to.cos())),
+            time: (time / 1_000_000) as u32,
+        }
+    };
+    if is_mouse(motion) {
+        send(pointer.x(), pointer.y(), None);
+    } else {
+        // All that happened since the last refresh, or quick lines would have corners.
+        // `android-activity` hides that behind a `repr(transparent)`.
+        let all: &event::MotionEvent = unsafe { &*(motion as *const MotionEvent).cast() };
+        for past in all.history() {
+            if let Some(it) = past.pointers().nth(pointer.pointer_index()) {
+                let tilt = it.axis_value(event::Axis::Tilt);
+                let pen = pen(it.pressure(), tilt, it.orientation(), past.event_time());
+                send(it.x(), it.y(), Some(pen));
+            }
+        }
+        let (tilt, time) = (pointer.axis_value(Axis::Tilt), motion.event_time());
+        let pen = pen(pointer.pressure(), tilt, pointer.orientation(), time);
+        send(pointer.x(), pointer.y(), Some(pen));
+    }
     if !is_mouse(motion) && action == Up {
         app.window_event(WindowEvent::PenLifted);
     }

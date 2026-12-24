@@ -99,6 +99,7 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
                 screen,
                 buttons,
                 scroll,
+                pen: None,
             }));
         };
         match event {

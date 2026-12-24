@@ -13,6 +13,7 @@ mod dmabuf;
 mod drag;
 mod menus;
 mod output;
+mod pen;
 mod pinch;
 mod popup;
 mod seat;
@@ -32,11 +33,13 @@ pub use surface::{Area, Buffer, Picture, Surface};
 pub use text_input::{input_type, Field, TextInputs};
 pub use toplevel::Toplevel;
 
-use std::{collections::HashMap, time::Instant};
+use std::collections::HashMap;
 
 use egui::{TextureId, Vec2};
 use menus::{GtkShell1, OrgKdeKwinAppmenuManager};
+use pen::Pens;
 use pinch::Pinches;
+use rustix::time::{clock_gettime, ClockId};
 use wayland_protocols::{
     wp::{
         cursor_shape::v1::server::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
@@ -48,6 +51,7 @@ use wayland_protocols::{
         primary_selection::zv1::server::zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
         relative_pointer::zv1::server::zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
         single_pixel_buffer::v1::server::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+        tablet::zv2::server::zwp_tablet_manager_v2::ZwpTabletManagerV2,
         text_input::zv3::server::zwp_text_input_manager_v3::ZwpTextInputManagerV3,
         viewporter::server::wp_viewporter::WpViewporter,
     },
@@ -76,7 +80,6 @@ use super::{
 
 pub struct Server {
     pub display: DisplayHandle,
-    start: Instant,
     serial: u32,
     /// From left to right, never none.
     pub screens: Vec<Screen>,
@@ -92,6 +95,7 @@ pub struct Server {
     pub popups: Vec<Popup>,
     pub seat: Seat,
     pinches: Pinches,
+    pub pens: Pens,
     pub data: Data,
     pub text: TextInputs,
     pub grab: Option<Grab>,
@@ -132,6 +136,7 @@ impl Server {
         display.create_global::<Self, ZwpRelativePointerManagerV1, _>(1, Inert(()));
         display.create_global::<Self, ZwpPointerConstraintsV1, _>(1, Inert(()));
         display.create_global::<Self, ZwpPointerGesturesV1, _>(2, Inert(()));
+        display.create_global::<Self, ZwpTabletManagerV2, _>(1, Inert(()));
         display.create_global::<Self, ZxdgDecorationManagerV1, _>(1, Inert(()));
         display.create_global::<Self, OrgKdeKwinServerDecorationManager, _>(1, ());
         display.create_global::<Self, XdgActivationV1, _>(1, Inert(()));
@@ -142,7 +147,6 @@ impl Server {
         }
         Self {
             display,
-            start: Instant::now(),
             serial: 0,
             // Until Android shows our window.
             screens: vec![Screen::new(PHONE, "Phone".into(), (1, 1), 1.0)],
@@ -154,6 +158,7 @@ impl Server {
             popups: Vec::new(),
             seat,
             pinches: Pinches::default(),
+            pens: Pens::default(),
             data: Data::default(),
             text: TextInputs::default(),
             grab: None,
@@ -173,9 +178,10 @@ impl Server {
         self.serial
     }
 
-    /// The clock of all events, in milliseconds.
+    /// The clock of all events, in milliseconds. Android's have the same one.
     pub fn time(&self) -> u32 {
-        self.start.elapsed().as_millis() as u32
+        let now = clock_gettime(ClockId::Monotonic);
+        (now.tv_sec * 1000 + now.tv_nsec / 1_000_000) as u32
     }
 }
 
