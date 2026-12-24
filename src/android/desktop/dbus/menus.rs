@@ -325,7 +325,7 @@ impl Menus {
 }
 
 /// Look something up in a dictionary.
-fn get<'a>(dictionary: &'a Value, name: &str) -> Option<&'a Value> {
+pub fn get<'a>(dictionary: &'a Value, name: &str) -> Option<&'a Value> {
     dictionary.list().iter().find_map(|it| match it.list() {
         [key, value] if key.text() == Some(name) => Some(value),
         _ => None,

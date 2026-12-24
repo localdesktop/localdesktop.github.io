@@ -14,6 +14,7 @@ use super::{
     theme, widgets, Action, Shared,
 };
 use crate::android::desktop::{
+    entries::Entries,
     server::{Screen, Server},
     windows::{Window, WindowId, NARROW},
 };
@@ -279,12 +280,15 @@ impl Switcher {
         }
     }
 
-    /// Alt+Tab, or with Shift.
-    pub fn step(&mut self, server: &Server, back: bool) {
+    /// Alt+Tab, or the same among the windows of the app in front.
+    pub fn step(&mut self, server: &Server, entries: &Entries, in_app: bool, back: bool) {
         self.open = false;
         let first = self.recent.is_none();
         let recent = self.recent.get_or_insert_with(|| {
+            let app = |it: &Window| entries.app_of(it).0;
+            let same = server.focused_window().filter(|_| in_app).map(app);
             let windows = server.windows.iter().rev().filter(|it| server.is_main(it));
+            let windows = windows.filter(|it| same.is_none() || same == Some(app(it)));
             Recent {
                 windows: windows.map(|it| it.id).collect(),
                 chosen: 0,

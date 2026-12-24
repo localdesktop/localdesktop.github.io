@@ -37,12 +37,7 @@ impl Desktop {
             let open = Action::Connect(Bridge::Files, Some(Box::new(open)));
             shell.notices.tell(&shell.ctx, title, vec![("Open", open)]);
         }
-        let settings = &mut shell.shared.settings;
-        let before = settings.layout().to_string();
-        settings.android_layout = bridges::keyboard_layout();
-        if settings.layout() != before {
-            self.server.change_layout(settings.layout());
-        }
+        shell.shared.settings.android_layout = bridges::keyboard_layout();
         shell.shared.entries.android = android_apps::all();
         shell.repaint();
     }

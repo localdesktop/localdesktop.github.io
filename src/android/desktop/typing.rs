@@ -146,6 +146,7 @@ impl Desktop {
 
     /// Android's keyboard wrote `text` in place of what it `removed` before the cursor.
     pub fn type_text(&mut self, removed: &str, text: &str) {
+        self.used();
         let keyboard = &self.server.seat.keyboard;
         let keys: Vec<_> = text.chars().map(|it| (it, keyboard.keys_for(it))).collect();
         let ours = self.shell.takes_keys(&self.server);

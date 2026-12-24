@@ -52,13 +52,13 @@ use self::{
     cursor::Pointer,
     frame_clock::FrameClock,
     gestures::{Gesture, TouchMode, Touches},
-    keys::{Keyboard, ESCAPE},
+    keys::ESCAPE,
     render::Renderer,
-    server::{Cursor, Drag, Program, Screen, Seat, Server, REPEAT},
+    server::{Cursor, Drag, Program, Screen, Seat, Server},
     settings::Settings,
-    shell::Shell,
+    shell::{in_use, Shell},
     typing::Typing,
-    windows::{Target, WindowId},
+    windows::{Edges, Placement, Target, WindowId},
 };
 use crate::{
     android::{
@@ -69,7 +69,7 @@ use crate::{
         external_display::{self, PointerEvent},
         printing,
         proot::{account, desktops},
-        utils::ndk::{Look, BASELINE_DPI},
+        utils::ndk::{call_java, Look, BASELINE_DPI},
     },
     core::config,
 };
@@ -83,6 +83,8 @@ const REACH: f32 = 7.0;
 const TOUCH_REACH: f32 = 14.0;
 /// Bytes of events that wait for an app.
 const EVENTS: usize = 1 << 20;
+/// After this time with nobody there Android may turn the screen off.
+const AWAY: Duration = Duration::from_secs(600);
 /// How often apps that can't be seen may draw.
 const HIDDEN_FRAME: Duration = Duration::from_secs(1);
 
@@ -131,6 +133,10 @@ pub struct Desktop {
     /// Something of ours has the keys.
     takes_keys: bool,
     typing: Typing,
+    /// When someone did something last.
+    used_at: Instant,
+    /// The screen stays on.
+    is_awake: bool,
 }
 
 impl Desktop {
@@ -147,7 +153,7 @@ impl Desktop {
         };
         let socket = format!("{}/run/user/{uid}/{name}", config::arch_fs_root());
         let settings = Settings::load();
-        let seat = Seat::new(Keyboard::new(settings.layout()));
+        let seat = Seat::new(&settings);
         let waker = android_app.create_waker();
         // An app that is busy for a while would be disconnected once its events no longer fit.
         display.handle().set_default_max_buffer_size(EVENTS);
@@ -177,6 +183,8 @@ impl Desktop {
             repeat: None,
             takes_keys: false,
             typing: Typing::default(),
+            used_at: Instant::now(),
+            is_awake: false,
             android_app,
         }
     }
@@ -187,6 +195,9 @@ impl Desktop {
     }
 
     pub fn handle(&mut self, event: WindowEvent) {
+        if !matches!(event, WindowEvent::Resized | WindowEvent::Focused(false)) {
+            self.used();
+        }
         match event {
             WindowEvent::Key { scancode, pressed } => self.key(scancode, pressed),
             WindowEvent::Back => {
@@ -223,8 +234,35 @@ impl Desktop {
         }
     }
 
+    /// Someone is there.
+    pub fn used(&mut self) {
+        self.used_at = Instant::now();
+        self.set_awake(true);
+    }
+
+    fn set_awake(&mut self, awake: bool) {
+        if std::mem::replace(&mut self.is_awake, awake) != awake {
+            call_java(&self.android_app, "FullScreen", "setAwake", |_| {
+                Ok(vec![awake.into()])
+            });
+        }
+    }
+
+    /// Returns when to look next whether someone is still there.
+    fn poll_away(&mut self) -> Option<Instant> {
+        if self.used_at.elapsed() >= AWAY {
+            let plays = self.shell.notices.bus.players.any_plays();
+            match plays || in_use::any() || self.trackpad || self.server.stays_awake() {
+                true => self.used_at = Instant::now(),
+                false => self.set_awake(false),
+            }
+        }
+        self.is_awake.then_some(self.used_at + AWAY)
+    }
+
     /// The phone's window is there to draw to.
     pub fn resume(&mut self) {
+        self.used();
         self.on_external_display();
         session::start(&self.android_app, self.server.scale());
     }
@@ -345,6 +383,7 @@ impl Desktop {
             // Mouse counts, scaled up on monitors larger than 1080p so crossing them is no chore.
             let screen = self.server.pointer_screen();
             let speed = (screen.width as f32 / 1920.0).max(1.0);
+            let speed = speed * self.shell.shared.settings.pointer_speed();
             self.move_by(event.at * speed / screen.scale);
         }
 
@@ -359,7 +398,10 @@ impl Desktop {
         self.mouse_buttons = event.buttons;
 
         // Android scrolls up with positive values, Wayland down.
-        let by = vec2(event.scroll.x, -event.scroll.y);
+        let mut by = vec2(event.scroll.x, -event.scroll.y);
+        if self.shell.shared.settings.natural_mouse {
+            by = -by;
+        }
         if by != Vec2::ZERO {
             self.scroll(AxisSource::Wheel, by);
         }
@@ -487,7 +529,13 @@ impl Desktop {
             held.retain(|it| *it != button);
         }
         if pressed && self.server.seat.buttons.len() == 1 {
-            self.press_window();
+            let window = self.press_window();
+            if window.is_some_and(|it| self.hold_window(it, button)) {
+                self.server.hover(None);
+                // As if its app had asked for it.
+                self.over = Over::Client;
+                return;
+            }
         }
         let grabbed = !pressed && self.server.grab.is_some();
         if grabbed {
@@ -521,8 +569,34 @@ impl Desktop {
         self.hover_again();
     }
 
+    /// While Super is held, a window can be moved and resized anywhere, and hears nothing of it.
+    fn hold_window(&mut self, id: WindowId, button: u32) -> bool {
+        let Some(window) = self.server.find(id) else {
+            return false;
+        };
+        let is_free = window.placement != Placement::Fullscreen && !self.server.is_guest;
+        if !is_free || !self.server.seat.holds_super() {
+            return false;
+        }
+        let by = self.server.seat.pointer - window.frame_rect(&self.server).center();
+        match button {
+            BTN_LEFT => self.server.start_move(id),
+            BTN_RIGHT => {
+                let edges = Edges {
+                    left: by.x < 0.0,
+                    top: by.y < 0.0,
+                    right: by.x >= 0.0,
+                    bottom: by.y >= 0.0,
+                };
+                self.server.start_resize(id, edges);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// A click brings a window to the front, and closes menus it isn't on.
-    fn press_window(&mut self) {
+    fn press_window(&mut self) -> Option<WindowId> {
         let window = match self.target(self.reach()) {
             Target::Client(window, surface, _) => {
                 self.server.close_popups(Some(&surface));
@@ -533,11 +607,15 @@ impl Desktop {
                 self.server.close_popups(None);
                 window
             }
-            Target::Nothing => return self.server.close_popups(None),
+            Target::Nothing => {
+                self.server.close_popups(None);
+                return None;
+            }
         };
         if self.server.focus != Some(window) {
             self.server.raise(window);
         }
+        Some(window)
     }
 
     fn click(&mut self, button: u32) {
@@ -621,13 +699,16 @@ impl Desktop {
                 if self.touches.mode == TouchMode::Drag {
                     self.button(BTN_LEFT, true);
                 }
-                self.move_by(by * TRACKPAD_SPEED / scale);
+                let speed = TRACKPAD_SPEED * self.shell.shared.settings.pointer_speed();
+                self.move_by(by * speed / scale);
             }
-            Gesture::Scroll(by) => {
+            Gesture::Scroll { by, on_pad } => {
                 // A second finger can turn a drag into a scroll.
                 self.interrupt();
                 // The content follows the finger, the way Android does.
-                self.scroll(AxisSource::Finger, -by / scale);
+                let natural = !on_pad || self.shell.shared.settings.natural_touchpad;
+                let by = if natural { -by } else { by };
+                self.scroll(AxisSource::Finger, by / scale);
             }
             Gesture::Pinch(by) => {
                 self.interrupt();
@@ -728,7 +809,6 @@ impl Desktop {
             seat.keys.retain(|it| *it != scancode);
             self.repeat.take_if(|(key, _)| *key == scancode);
         }
-        let name = seat.keyboard.name(scancode);
         let modified = seat.keyboard.press(scancode, pressed);
         if modified {
             let modifiers = seat.keyboard.modifiers();
@@ -741,10 +821,7 @@ impl Desktop {
         let held_back = &self.server.seat.held_back;
         let ours = !pressed && held_back.contains(&scancode);
         let shortcut = dropped
-            || !self.server.is_guest
-                && self
-                    .shell
-                    .shortcut(&mut self.server, scancode, name, pressed);
+            || !self.server.is_guest && self.shell.shortcut(&mut self.server, scancode, pressed);
         let held_back = &mut self.server.seat.held_back;
         if pressed && shortcut {
             held_back.push(scancode);
@@ -757,7 +834,7 @@ impl Desktop {
         } else if self.shell.takes_keys(&self.server) {
             self.type_key(scancode, pressed, false);
             if pressed && self.server.seat.keyboard.repeats(scancode) {
-                let delay = Duration::from_millis(REPEAT.1 as u64);
+                let delay = Duration::from_millis(self.server.seat.repeat.0 as u64);
                 self.repeat = Some((scancode, Instant::now() + delay));
             }
         } else {
@@ -818,7 +895,8 @@ impl Desktop {
     fn poll_repeat(&mut self) {
         let now = Instant::now();
         if let Some((key, _)) = self.repeat.filter(|(_, at)| *at <= now) {
-            self.repeat = Some((key, now + Duration::from_secs(1) / REPEAT.0 as u32));
+            let rate = self.server.seat.repeat.1 as u32;
+            self.repeat = Some((key, now + Duration::from_secs(1) / rate.max(1)));
             self.type_key(key, true, true);
         }
     }
@@ -915,6 +993,7 @@ impl Desktop {
         wake_for(self.listener.as_fd());
         wake_for(self.display.backend().poll_fd());
 
+        let away = self.poll_away();
         let long_press = self.touches.long_press_at().map(|(_, at)| at);
         let repeat = self.repeat.map(|(_, at)| at);
         let held = self.server.screens.iter().map(|it| self.held_until(it));
@@ -929,6 +1008,7 @@ impl Desktop {
             repeat,
             repaint,
             keyboard,
+            away,
             self.hidden_frame().filter(|_| showing),
             self.frame_clock.deadline(),
         ]

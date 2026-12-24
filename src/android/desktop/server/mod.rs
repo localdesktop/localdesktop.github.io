@@ -11,6 +11,7 @@ mod content;
 mod data;
 mod dmabuf;
 mod drag;
+mod idle;
 mod menus;
 mod output;
 mod pen;
@@ -28,7 +29,7 @@ pub use drag::{Drag, Dragged, Files, Icon, Received};
 pub use menus::Program;
 pub use output::{Screen, PHONE};
 pub use popup::Popup;
-pub use seat::{Cursor, Seat, REPEAT};
+pub use seat::{Cursor, Seat};
 pub use surface::{Area, Buffer, Picture, Surface};
 pub use text_input::{input_type, Field, TextInputs};
 pub use toplevel::Toplevel;
@@ -44,6 +45,10 @@ use wayland_protocols::{
     wp::{
         cursor_shape::v1::server::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
         fractional_scale::v1::server::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+        idle_inhibit::zv1::server::{
+            zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+            zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+        },
         linux_dmabuf::zv1::server::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
         pointer_constraints::zv1::server::zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
         pointer_gestures::zv1::server::zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
@@ -67,7 +72,7 @@ use wayland_server::{
     backend::ObjectId,
     protocol::{
         wl_compositor::WlCompositor, wl_data_device_manager::WlDataDeviceManager, wl_seat::WlSeat,
-        wl_shm::WlShm, wl_subcompositor::WlSubcompositor,
+        wl_shm::WlShm, wl_subcompositor::WlSubcompositor, wl_surface::WlSurface,
     },
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
@@ -96,6 +101,8 @@ pub struct Server {
     pub seat: Seat,
     pinches: Pinches,
     pub pens: Pens,
+    /// The screen stays on while one of these surfaces is there to see, such as that of a video.
+    inhibitors: Vec<(ZwpIdleInhibitorV1, WlSurface)>,
     pub data: Data,
     pub text: TextInputs,
     pub grab: Option<Grab>,
@@ -137,6 +144,7 @@ impl Server {
         display.create_global::<Self, ZwpPointerConstraintsV1, _>(1, Inert(()));
         display.create_global::<Self, ZwpPointerGesturesV1, _>(2, Inert(()));
         display.create_global::<Self, ZwpTabletManagerV2, _>(1, Inert(()));
+        display.create_global::<Self, ZwpIdleInhibitManagerV1, _>(1, Inert(()));
         display.create_global::<Self, ZxdgDecorationManagerV1, _>(1, Inert(()));
         display.create_global::<Self, OrgKdeKwinServerDecorationManager, _>(1, ());
         display.create_global::<Self, XdgActivationV1, _>(1, Inert(()));
@@ -159,6 +167,7 @@ impl Server {
             seat,
             pinches: Pinches::default(),
             pens: Pens::default(),
+            inhibitors: Vec::new(),
             data: Data::default(),
             text: TextInputs::default(),
             grab: None,

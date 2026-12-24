@@ -8,8 +8,8 @@ use std::{
 };
 
 use egui::{
-    pos2, vec2, Align, Align2, Context, Frame, Id, Image, Key, Label, Layout, Margin, Rect,
-    RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
+    pos2, vec2, Align, Align2, Button, Context, Frame, Id, Image, Key, Label, Layout, Margin, Pos2,
+    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
 };
 
 use super::App;
@@ -17,12 +17,13 @@ use crate::{
     android::{
         bridges::{self, Bridge, State, DOORS},
         desktop::{
-            server::Screen,
-            settings::{Settings, ANDROID},
+            pictures,
+            server::{Screen, PHONE},
+            settings::{OwnShortcut, Settings, ANDROID, FASTEST},
             shell::{
                 icons,
                 layout::Chrome,
-                shortcuts::SHORTCUTS,
+                shortcuts::{is_free, SHORTCUTS, WITH_MOUSE},
                 theme,
                 widgets::{self, icon_button},
                 Action, Shared,
@@ -49,15 +50,18 @@ enum Page {
     Displays,
     Keyboard,
     Layouts,
+    NewShortcut,
+    Mouse,
     Phone,
     Account,
     About,
 }
 
-const PAGES: [(Page, &str); 6] = [
+const PAGES: [(Page, &str); 7] = [
     (Page::General, "settings"),
     (Page::Displays, "display"),
     (Page::Keyboard, "keyboard"),
+    (Page::Mouse, "mouse"),
     (Page::Phone, "phone"),
     (Page::Account, "user"),
     (Page::About, "info"),
@@ -69,7 +73,9 @@ impl Page {
             Self::General => "General",
             Self::Displays => "Displays",
             Self::Keyboard => "Keyboard",
-            Self::Layouts => "Layout",
+            Self::Layouts => "Add layout",
+            Self::NewShortcut => "Add shortcut",
+            Self::Mouse => "Mouse",
             Self::Phone => "Phone",
             Self::Account => "Account",
             Self::About => "About",
@@ -77,16 +83,17 @@ impl Page {
     }
 }
 
-/// How `Settings::layout` calls it, and its name.
-type KeyLayout = (String, String);
-
 #[derive(Default)]
 pub struct SettingsPage {
     page: Page,
     sidebar: bool,
     /// The name of the chosen one, and how far it is dragged to the side.
     display: (String, f32),
-    layouts: Vec<KeyLayout>,
+    /// All there are: how `Settings::layouts` calls them, and their names.
+    layouts: Vec<(String, String)>,
+    /// The shortcut that waits for its new keys, and those that were pressed if another has them.
+    waits: Option<usize>,
+    taken: Option<String>,
     search: String,
     focus_search: bool,
     new_password: String,
@@ -108,7 +115,7 @@ impl App for SettingsPage {
         let scrolled = self.page(&mut ui.new_child(content), shared);
         let mut toolbar = chrome.toolbar(ui, scrolled, &mut self.sidebar);
         let title = self.page.title();
-        if self.page == Page::Layouts {
+        if matches!(self.page, Page::Layouts | Page::NewShortcut) {
             if icon_button(&mut toolbar, "back", "Back").clicked() {
                 self.open(Page::Keyboard);
             }
@@ -134,7 +141,7 @@ impl App for SettingsPage {
 impl SettingsPage {
     fn pages(&mut self, ui: &mut Ui, several: bool) {
         let shown = match self.page {
-            Page::Layouts => Page::Keyboard,
+            Page::Layouts | Page::NewShortcut => Page::Keyboard,
             page => page,
         };
         let pages = PAGES.into_iter();
@@ -151,7 +158,8 @@ impl SettingsPage {
         self.new_password.clear();
         self.changed = None;
         self.search.clear();
-        self.focus_search = page == Page::Layouts;
+        self.focus_search = matches!(page, Page::Layouts | Page::NewShortcut);
+        self.waits = None;
     }
 
     /// Returns whether it is scrolled.
@@ -162,9 +170,16 @@ impl SettingsPage {
             let room = ui.available_rect_before_wrap();
             UiBuilder::new().max_rect(room.shrink2(vec2(gap, 0.0)))
         };
-        if page == Page::Layouts {
+        if self.layouts.is_empty() {
+            self.layouts = layouts();
+        }
+        if matches!(page, Page::Layouts | Page::NewShortcut) {
             let column = column(ui);
-            return self.layouts(&mut ui.new_child(column), shared);
+            let ui = &mut ui.new_child(column);
+            return match page {
+                Page::Layouts => self.new_layout(ui, shared),
+                _ => self.new_shortcut(ui, shared),
+            };
         }
         let area = ScrollArea::vertical().id_salt(page.title());
         let shown = area.auto_shrink(false).show(ui, |ui| {
@@ -177,7 +192,8 @@ impl SettingsPage {
                     Page::Displays => self.displays(ui, shared),
                     Page::Account => self.account(ui),
                     Page::About => self.about(ui, shared),
-                    Page::Keyboard | Page::Layouts => self.keyboard(ui, shared),
+                    Page::Mouse => mouse(ui, shared),
+                    _ => self.keyboard(ui, shared),
                 }
                 ui.add_space(8.0);
             });
@@ -254,60 +270,224 @@ impl SettingsPage {
         }
     }
 
-    fn keyboard(&mut self, ui: &mut Ui, shared: &Shared) {
-        if self.layouts.is_empty() {
-            self.layouts = layouts();
+    fn keyboard(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        if Bridge::Keyboard.state() != State::Unavailable {
+            widgets::card(ui, |ui| bridge(ui, shared, Bridge::Keyboard));
         }
-        let layout = shared.settings.layout();
-        let name = self.layouts.iter().find(|(id, _)| id == layout);
-        let name = name.map_or(layout, |(_, name)| name).to_string();
-        widgets::card(ui, |ui| {
-            widgets::row(ui, "Layout", |ui| {
-                if ui.button("Change").clicked() {
-                    self.open(Page::Layouts);
-                }
-                value(ui, &name);
-            });
-            bridge(ui, shared, Bridge::Keyboard);
-        });
-        title(ui, "Shortcuts");
-        widgets::card(ui, |ui| {
-            for (keys, what) in SHORTCUTS {
-                widgets::row(ui, what, |ui| value(ui, keys));
+        title_with(ui, "Layouts", |ui| {
+            if ui.button("Add").clicked() {
+                self.open(Page::Layouts);
             }
         });
+        let settings = &mut shared.settings;
+        let mut change = None;
+        widgets::card(ui, |ui| {
+            let count = settings.layouts.len();
+            for (index, id) in settings.layouts.iter().enumerate() {
+                let name = self.layouts.iter().find(|it| it.0 == *id);
+                widgets::row(ui, name.map_or(id, |it| &it.1), |ui| {
+                    if count > 1 && icon_button(ui, "close", "Remove").clicked() {
+                        change = Some((index, None));
+                    }
+                    if index > 0 && icon_button(ui, "up", "Move up").clicked() {
+                        change = Some((index, Some(index - 1)));
+                    }
+                });
+            }
+        });
+        if let Some((index, to)) = change {
+            let layout = settings.layouts.remove(index);
+            if let Some(to) = to {
+                settings.layouts.insert(to, layout);
+            }
+            settings.layout = 0;
+        }
+        title(ui, "Key repeat");
+        widgets::card(ui, |ui| {
+            let (delay, rate) = &mut settings.repeat;
+            let text = format!("{delay} ms");
+            steps(ui, "Delay", delay, (150, 50, 17), &text);
+            let text = format!("{rate} per second");
+            steps(ui, "Speed", rate, (5, 5, 11), &text);
+        });
+        self.shortcuts(ui, shared);
     }
 
-    fn layouts(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
-        let id = Id::unique("search layouts");
+    /// A click on one waits for its new keys.
+    fn shortcuts(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        let settings = &mut shared.settings;
+        title_with(ui, "Shortcuts", |ui| {
+            if ui.button("Add").clicked() {
+                self.open(Page::NewShortcut);
+            }
+            let changed = !settings.shortcuts.is_empty();
+            if ui.add_enabled(changed, Button::new("Reset all")).clicked() {
+                settings.reset_shortcuts();
+            }
+        });
+        let mut set = None;
+        if let (Some(index), Some(keys)) = (self.waits, shared.recorded.take()) {
+            let owner = settings.shortcut_with(&keys).filter(|it| *it != index);
+            match (&*keys, &self.taken) {
+                ("Escape", _) => self.waits = None,
+                ("Backspace", _) => set = Some((index, String::new())),
+                ("Enter", Some(taken)) => set = Some((index, taken.clone())),
+                _ if !is_free(&keys) => {}
+                _ if owner.is_some() => self.taken = Some(keys),
+                _ => set = Some((index, keys)),
+            }
+        }
+        let mut place = Rect::NOTHING;
+        widgets::card(ui, |ui| {
+            for (index, (name, keys)) in settings.all_shortcuts().enumerate() {
+                let size = vec2(ui.available_width(), 44.0);
+                let rect = Rect::from_min_size(ui.cursor().min, size);
+                let row = ui.interact(rect, Id::unique(("shortcut", index)), Sense::click());
+                let ground = theme::palette(ui.visuals()).text;
+                let around = rect.expand2(vec2(8.0, -3.0));
+                let waits = self.waits == Some(index);
+                widgets::ground(ui, &row, around, ground.gamma_multiply(0.6), waits);
+                widgets::row(ui, name, |ui| {
+                    if !waits {
+                        return value(ui, &keys.replace(' ', " or "));
+                    }
+                    let is_own = index >= SHORTCUTS.len();
+                    let hint = if is_own { "Remove" } else { "No keys" };
+                    if icon_button(ui, "close", hint).clicked() {
+                        set = Some((index, String::new()));
+                    }
+                    let link = theme::palette(ui.visuals()).link;
+                    ui.colored_label(link, "Press the keys");
+                });
+                if row.clicked() && !waits {
+                    (self.waits, self.taken) = (Some(index), None);
+                }
+                if !waits {
+                    continue;
+                }
+                place = rect;
+                if !ui.is_rect_visible(rect) {
+                    ui.scroll_to_rect(rect, Some(Align::Center));
+                }
+                if let Some(keys) = &self.taken {
+                    let owner = settings.shortcut_with(keys);
+                    let owner = owner.and_then(|it| settings.all_shortcuts().nth(it));
+                    let owner = owner.map_or("", |it| it.0);
+                    place.max.y += 44.0;
+                    widgets::row(ui, &format!("{keys} is {owner}"), |ui| {
+                        if ui.button("Use it here").clicked() {
+                            set = Some((index, keys.clone()));
+                        }
+                    });
+                }
+            }
+            for (name, keys) in WITH_MOUSE {
+                widgets::row(ui, name, |ui| value(ui, keys));
+            }
+        });
+        let elsewhere = ui.input(|it| {
+            let at = it.pointer.interact_pos();
+            it.pointer.any_click() && at.is_some_and(|at| !place.contains(at))
+        });
+        if let Some((index, keys)) = &set {
+            settings.set_shortcut(*index, keys);
+            if keys.is_empty() && *index >= SHORTCUTS.len() {
+                settings.own_shortcuts.remove(index - SHORTCUTS.len());
+            }
+        }
+        if set.is_some() || elsewhere && place != Rect::NOTHING {
+            self.waits = None;
+        }
+        shared.records = self.waits.is_some();
+    }
+
+    /// Search for one of these, by its name, and click it. Returns the clicked one, and whether the
+    /// list is scrolled.
+    fn choose<'a>(
+        &mut self,
+        ui: &mut Ui,
+        all: impl Iterator<Item = &'a (String, String)>,
+        paint: impl Fn(&Ui, &str, Pos2),
+    ) -> (Option<&'a (String, String)>, bool) {
+        let id = Id::unique("search settings");
         let search = widgets::search_field(ui, id, &mut self.search, ui.available_width());
         if std::mem::take(&mut self.focus_search) {
             search.request_focus();
         }
         ui.add_space(6.0);
         let words = self.search.to_lowercase();
-        let found = |(id, name): &&KeyLayout| {
+        let found = |(id, name): &&(String, String)| {
             let name = name.to_lowercase();
             words.split_whitespace().all(|it| name.contains(it)) || *id == words
         };
-        let found: Vec<_> = self.layouts.iter().filter(found).collect();
+        let found: Vec<_> = all.filter(found).collect();
         if found.is_empty() {
             ui.weak("Nothing found");
         }
         ui.spacing_mut().item_spacing.y = 0.0;
         let area = ScrollArea::vertical().auto_shrink(false);
+        let mut clicked = None;
         let shown = area.show_rows(ui, 32.0, found.len(), |ui, rows| {
-            for (id, name) in &found[rows] {
-                let chosen = shared.settings.layout() == id;
-                let symbol = if chosen { "check" } else { "" };
-                if widgets::sidebar_item(ui, symbol, name, chosen).clicked() {
-                    shared.settings.layout = Some(id.clone());
-                    // To try it out.
-                    self.focus_search = true;
+            for it in &found[rows] {
+                let row = widgets::sidebar_item(ui, "", &it.1, false);
+                paint(ui, &it.0, row.rect.left_center() + vec2(16.0, 0.0));
+                if row.clicked() {
+                    clicked = Some(*it);
                 }
             }
         });
-        shown.state.clamped_offset().y > 0.0
+        (clicked, shown.state.clamped_offset().y > 0.0)
+    }
+
+    fn new_layout(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+        let layouts = std::mem::take(&mut self.layouts);
+        let chosen = &mut shared.settings.layouts;
+        let new = layouts.iter().filter(|it| !chosen.contains(&it.0));
+        let (clicked, scrolled) = self.choose(ui, new, |_, _, _| {});
+        if let Some((id, _)) = clicked {
+            chosen.push(id.clone());
+            self.open(Page::Keyboard);
+        }
+        self.layouts = layouts;
+        scrolled
+    }
+
+    /// For an app, or for a command, which is typed into the search.
+    fn new_shortcut(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+        let entries = &shared.entries;
+        let apps = entries
+            .all()
+            .iter()
+            .map(|it| (it.id.clone(), it.name.clone()));
+        let mut all: Vec<_> = apps.collect();
+        let command = self.search.trim();
+        if !command.is_empty() {
+            all.push((String::new(), format!("Run \u{201c}{command}\u{201d}")));
+        }
+        let command = command.to_string();
+        let (clicked, scrolled) = self.choose(ui, all.iter(), |ui, id, at| {
+            let rect = Rect::from_center_size(at, Vec2::splat(20.0));
+            match entries.get(id) {
+                Some(it) => pictures::paint(ui.painter(), &[&it.icon], &it.name, rect),
+                None => {
+                    let color = theme::palette(ui.visuals()).link;
+                    icons::paint(ui, "terminal", at, 18.0, color);
+                }
+            }
+        });
+        if let Some((id, name)) = clicked {
+            let app = entries.get(id).map(|it| it.id.clone());
+            let own = &mut shared.settings.own_shortcuts;
+            own.push(OwnShortcut {
+                name: if app.is_some() { name.clone() } else { command },
+                app,
+                keys: String::new(),
+            });
+            let index = SHORTCUTS.len() + own.len() - 1;
+            self.open(Page::Keyboard);
+            (self.waits, self.taken) = (Some(index), None);
+        }
+        scrolled
     }
 
     fn account(&mut self, ui: &mut Ui) {
@@ -439,6 +619,30 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
     });
 }
 
+fn mouse(ui: &mut Ui, shared: &mut Shared) {
+    let settings = &mut shared.settings;
+    widgets::card(ui, |ui| {
+        if shared.screens.iter().any(|it| it.id == PHONE) {
+            // Android moves the pointer there.
+            widgets::row(ui, bridges::POINTER.name, |ui| {
+                if ui.button("Open").clicked() {
+                    bridges::open(&shared.android_app, &bridges::POINTER);
+                }
+                value(ui, "In Android");
+            });
+        } else {
+            let speed = &mut settings.pointer_speed;
+            steps(ui, bridges::POINTER.name, speed, (0, 1, FASTEST), "");
+        }
+        widgets::row(ui, "Natural scrolling with a mouse", |ui| {
+            widgets::switch(ui, &mut settings.natural_mouse);
+        });
+        widgets::row(ui, "Natural scrolling with a touchpad", |ui| {
+            widgets::switch(ui, &mut settings.natural_touchpad);
+        });
+    });
+}
+
 fn phone(ui: &mut Ui, shared: &Shared) {
     widgets::card(ui, |ui| {
         for it in Bridge::ALL {
@@ -475,6 +679,31 @@ fn bridge(ui: &mut Ui, shared: &Shared, bridge: Bridge) {
             State::Waiting => value(ui, bridges::waiting()),
             _ => {}
         }
+    });
+}
+
+/// A slider from `least` on, with so many steps of this size.
+fn steps(
+    ui: &mut Ui,
+    title: &str,
+    value: &mut i32,
+    (least, step, max): (i32, i32, i32),
+    text: &str,
+) {
+    widgets::row(ui, title, |ui| {
+        let size = vec2(ui.available_width().min(300.0), 36.0);
+        let right_to_left = Layout::right_to_left(Align::Center);
+        ui.allocate_ui_with_layout(size, right_to_left, |ui| {
+            let mut at = (*value - least) / step;
+            if !text.is_empty() {
+                let (rect, _) = ui.allocate_exact_size(vec2(96.0, 32.0), Sense::hover());
+                let muted = theme::palette(ui.visuals()).muted;
+                widgets::text(ui, rect, Align2::RIGHT_CENTER, text, theme::font(), muted);
+            }
+            if widgets::slider(ui, &mut at, max).changed() {
+                *value = least + at * step;
+            }
+        });
     });
 }
 
@@ -537,6 +766,15 @@ fn title(ui: &mut Ui, text: &str) {
         .show(ui, |ui| ui.label(text));
 }
 
+/// The same, with buttons for all of the card.
+fn title_with(ui: &mut Ui, text: &str, buttons: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(RichText::new(text).font(theme::bold_font()));
+        ui.with_layout(Layout::right_to_left(Align::Center), buttons);
+    });
+}
+
 fn value(ui: &mut Ui, text: &str) {
     let muted = theme::palette(ui.visuals()).muted;
     ui.add(Label::new(RichText::new(text).color(muted)).truncate());
@@ -580,7 +818,7 @@ fn about(android_app: &android_activity::AndroidApp) -> Vec<(&'static str, Strin
 }
 
 /// All that Linux has, by name.
-fn layouts() -> Vec<KeyLayout> {
+fn layouts() -> Vec<(String, String)> {
     let list = Path::new(arch_fs_root()).join("usr/share/xkeyboard-config-2/rules/evdev.lst");
     let list = fs::read_to_string(list).unwrap_or_default();
     let mut section = "";
@@ -599,6 +837,7 @@ fn layouts() -> Vec<KeyLayout> {
             }
         }
     }
-    layouts.sort_by(|a: &KeyLayout, b| a.1.cmp(&b.1));
+    layouts.sort_by(|a: &(String, String), b| a.1.cmp(&b.1));
+    layouts.insert(0, (ANDROID.into(), "Same as Android".into()));
     layouts
 }

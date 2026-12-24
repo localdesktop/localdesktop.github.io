@@ -13,10 +13,11 @@ use wayland_server::protocol::wl_surface::WlSurface;
 use super::{
     icons, layer,
     layout::{Chrome, TOOLBAR},
-    theme, widgets, Action, Shell,
+    theme, widgets, Action, Shared, Shell,
 };
 use crate::android::desktop::{
     server::{Screen, Server},
+    settings::Settings,
     windows::{Content, Edges, Grab, Placement, Window, WindowId, NARROW},
     REACH, TOUCH_REACH,
 };
@@ -236,7 +237,7 @@ impl Shell {
         }
         if decorated {
             // Before the content, which can have buttons there.
-            title_bar(&ui, server, window, bar, &mut self.shared.actions);
+            title_bar(&ui, server, window, bar, &mut self.shared);
         }
         let painter = match framed {
             true => ui.painter_at(content.intersect(ui.clip_rect())),
@@ -299,16 +300,17 @@ impl Shell {
 }
 
 /// What can be done with the row at the top of a window.
-fn title_bar(ui: &Ui, server: &Server, window: &Window, bar: Rect, actions: &mut Vec<Action>) {
+fn title_bar(ui: &Ui, server: &Server, window: &Window, bar: Rect, shared: &mut Shared) {
     let id = window.id;
     let response = ui.interact(bar, ui.scope_id().with("title"), Sense::click());
     if response.is_pointer_button_down_on() && ui.input(|it| it.pointer.primary_pressed()) {
-        actions.push(Action::Move(id));
+        shared.actions.push(Action::Move(id));
     }
     if response.double_clicked() {
-        actions.push(Action::Place(id, Placement::Maximized));
+        shared.actions.push(Action::Place(id, Placement::Maximized));
     }
-    Popup::context_menu(&response).show(|ui| menu_items(ui, server, window, actions));
+    Popup::context_menu(&response)
+        .show(|ui| menu_items(ui, server, &shared.settings, window, &mut shared.actions));
 }
 
 /// The buttons of a window, from its edge inwards: like the Mac at the left, or like Windows at the
@@ -556,24 +558,36 @@ pub fn glide(ctx: &Context, id: Id, to: Rect, seconds: f32) -> Rect {
 }
 
 /// What can be done with a window.
-pub fn menu_items(ui: &mut Ui, server: &Server, window: &Window, actions: &mut Vec<Action>) {
+pub fn menu_items(
+    ui: &mut Ui,
+    server: &Server,
+    settings: &Settings,
+    window: &Window,
+    actions: &mut Vec<Action>,
+) {
     let id = window.id;
     let two_fit = ui.ctx().content_rect().width() >= NARROW;
-    let mut item = |text: &str, action: Action| {
-        if widgets::menu_item(ui, text) {
+    let mut item = |text: &str, name: &str, action: Action| {
+        if widgets::menu_line(ui, None, text, settings.keys_of(name)) {
             actions.push(action);
         }
     };
+    let lower = "Restore or minimize";
     if window.parent.is_none() {
-        item("Minimize", Action::Minimize(id));
+        let floats = window.placement == Placement::Floating;
+        let name = if floats { lower } else { "" };
+        item("Minimize", name, Action::Minimize(id));
     }
     if window.is_resizable() {
         let maximized = window.placement == Placement::Maximized;
-        let text = if maximized { "Restore" } else { "Maximize" };
-        item(text, Action::Place(id, Placement::Maximized));
+        let (text, name) = match maximized {
+            true => ("Restore", lower),
+            false => ("Maximize", "Maximize"),
+        };
+        item(text, name, Action::Place(id, Placement::Maximized));
         let halves = [("Left half", false), ("Right half", true)];
         for (text, right) in halves.into_iter().filter(|_| two_fit) {
-            item(text, Action::Place(id, Placement::Half { right }));
+            item(text, text, Action::Place(id, Placement::Half { right }));
         }
     }
     let here = server.screen(window.screen);
@@ -594,7 +608,8 @@ pub fn menu_items(ui: &mut Ui, server: &Server, window: &Window, actions: &mut V
             }
         });
     }
-    if widgets::menu_item(ui, "Close") {
+    let keys = settings.keys_of("Close the window");
+    if widgets::menu_line(ui, None, "Close", keys) {
         actions.push(Action::Close(id));
     }
 }

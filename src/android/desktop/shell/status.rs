@@ -13,6 +13,8 @@ use crate::android::{
     bridges::{self, Door},
     desktop::{
         apps::{files::words::Date, OurApp},
+        dbus::{players::Player, Bus},
+        pictures,
         system::{self, Network},
     },
     external_display, wireless_display,
@@ -89,13 +91,13 @@ pub fn button(ui: &mut Ui, shared: &mut Shared, notices: &mut Notices) {
                 area = area.vertical_scroll_offset(0.0);
             }
             area.show(ui, |ui| {
-                panel(ui, shared);
+                panel(ui, shared, &notices.bus);
                 notices.list(ui, shared);
             });
         });
 }
 
-fn panel(ui: &mut Ui, shared: &mut Shared) {
+fn panel(ui: &mut Ui, shared: &mut Shared, bus: &Bus) {
     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
     let Some(state) = system::state() else {
         return;
@@ -135,6 +137,9 @@ fn panel(ui: &mut Ui, shared: &mut Shared) {
             ui.allocate_ui_with_layout(room, layout, widgets::volume);
         },
     );
+    if let Some(player) = bus.players.last().filter(|it| !it.title.is_empty()) {
+        self::player(ui, &player, bus);
+    }
 
     ui.horizontal(|ui| {
         let app = &shared.android_app;
@@ -150,6 +155,46 @@ fn panel(ui: &mut Ui, shared: &mut Shared) {
             door(ui, &text, app, &bridges::BATTERY, |ui, at| {
                 battery(ui, at, percent, state.charging, muted);
             });
+        }
+    });
+}
+
+/// What plays, or played last.
+fn player(ui: &mut Ui, player: &Player, bus: &Bus) {
+    let size = vec2(ui.available_width(), 44.0);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let play = match player.plays {
+            true => ("pause", "Pause", true),
+            false => ("play", "Play", true),
+        };
+        let buttons = [
+            (("next", "Next", player.has_next), "Next"),
+            (play, "PlayPause"),
+            (("previous", "Previous", player.has_previous), "Previous"),
+        ];
+        for ((symbol, hint, enabled), method) in buttons {
+            let button = |ui: &mut Ui| widgets::icon_button(ui, symbol, hint);
+            if ui.add_enabled_ui(enabled, button).inner.clicked() {
+                bus.players.control(method);
+            }
+        }
+        let mut room = ui.available_rect_before_wrap();
+        room.max.x -= 8.0;
+        if let Some(picture) = &player.picture {
+            let rect = Rect::from_min_size(room.min, vec2(44.0, 44.0));
+            pictures::paint(ui.painter(), &[picture], &player.title, rect);
+            room.min.x += 54.0;
+        }
+        let palette = theme::palette(ui.visuals());
+        let (upper, lower) = room.split_top_bottom_at_fraction(0.5);
+        let (title, artist) = (player.title.as_str(), player.artist.as_str());
+        let (bold, small) = (theme::bold_font(), theme::small_font());
+        if artist.is_empty() {
+            widgets::text(ui, room, Align2::LEFT_CENTER, title, bold, palette.text);
+        } else {
+            widgets::text(ui, upper, Align2::LEFT_CENTER, title, bold, palette.text);
+            widgets::text(ui, lower, Align2::LEFT_CENTER, artist, small, palette.muted);
         }
     });
 }

@@ -33,13 +33,14 @@ use wayland_server::{
 };
 
 use super::{Inert, Server};
-use crate::android::desktop::{keys::Keyboard, windows::Content};
+use crate::android::desktop::{
+    keys::{Keyboard, SUPER},
+    settings::Settings,
+    windows::Content,
+};
 
 /// Points a wheel notch scrolls, as libinput reports for a mouse wheel.
 const WHEEL_STEP: f32 = 15.0;
-
-/// Key repeats per second, and the milliseconds before the first.
-pub const REPEAT: (i32, i32) = (30, 400);
 
 #[derive(Clone, PartialEq)]
 pub enum Cursor {
@@ -63,6 +64,8 @@ pub struct Seat {
     relative_pointers: Vec<ZwpRelativePointerV1>,
     keyboards: Vec<WlKeyboard>,
     pub keyboard: Keyboard,
+    /// See `Settings::repeat`.
+    pub repeat: (i32, i32),
     pub pointer: Pos2,
     /// Where a Linux app was pressed, if the windows weren't moved up, until it tells where that put
     /// the text cursor.
@@ -89,14 +92,15 @@ pub(super) fn of<'a, R: Resource>(
 }
 
 impl Seat {
-    pub fn new(keyboard: Keyboard) -> Self {
+    pub fn new(settings: &Settings) -> Self {
         Self {
             outputs: Vec::new(),
             xdg_outputs: Vec::new(),
             pointers: Vec::new(),
             relative_pointers: Vec::new(),
             keyboards: Vec::new(),
-            keyboard,
+            keyboard: Keyboard::new(settings.layout()),
+            repeat: settings.repeat,
             pointer: Pos2::ZERO,
             pressed: None,
             hovered: None,
@@ -281,11 +285,17 @@ impl Server {
         }
     }
 
-    pub fn change_layout(&mut self, layout: &str) {
-        self.seat.keyboard = self.seat.keyboard.with_layout(layout, &self.seat.keys);
-        let seat = &self.seat;
-        seat.keyboards.iter().for_each(|it| seat.send_keymap(it));
-        self.send_modifiers();
+    /// Tell the apps what the user changed about the keyboard.
+    pub fn follow(&mut self, settings: &Settings) {
+        let seat = &mut self.seat;
+        if std::mem::replace(&mut seat.repeat, settings.repeat) != settings.repeat {
+            seat.keyboards.iter().for_each(|it| seat.send_repeat(it));
+        }
+        if seat.keyboard.layout != settings.layout() {
+            seat.keyboard = seat.keyboard.with_layout(settings.layout(), &seat.keys);
+            seat.keyboards.iter().for_each(|it| seat.send_keymap(it));
+            self.send_modifiers();
+        }
     }
 
     pub(super) fn forget_pointer(&mut self, surface: &WlSurface) {
@@ -322,6 +332,10 @@ impl Seat {
         }
     }
 
+    pub fn holds_super(&self) -> bool {
+        self.keys.iter().any(|it| SUPER.contains(it))
+    }
+
     /// The keys that apps know of.
     pub fn held(&self) -> impl Iterator<Item = u32> + '_ {
         let keys = self.keys.iter().copied();
@@ -347,6 +361,13 @@ impl Seat {
             active.mods_locked.0,
             active.group.0,
         );
+    }
+
+    fn send_repeat(&self, keyboard: &WlKeyboard) {
+        if keyboard.version() >= 4 {
+            let (delay, rate) = self.repeat;
+            keyboard.repeat_info(rate, delay);
+        }
     }
 
     fn send_keymap(&self, keyboard: &WlKeyboard) {
@@ -404,9 +425,7 @@ impl Dispatch<WlSeat, ()> for Server {
             wl_seat::Request::GetKeyboard { id } => {
                 let keyboard = init.init(id, Inert(()));
                 seat.send_keymap(&keyboard);
-                if keyboard.version() >= 4 {
-                    keyboard.repeat_info(REPEAT.0, REPEAT.1);
-                }
+                seat.send_repeat(&keyboard);
                 seat.enter_keyboard(&keyboard, serial);
                 seat.keyboards.retain(|it| it.is_alive());
                 seat.keyboards.push(keyboard);

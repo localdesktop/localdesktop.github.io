@@ -111,6 +111,10 @@ pub struct Shared {
     /// What can be pasted now, and what was copied before.
     pub copied: Option<Selection>,
     pub history: History,
+    /// The settings wait for keys, which do nothing else meanwhile.
+    pub records: bool,
+    /// Those that were pressed: see `Keyboard::shortcut`.
+    pub recorded: Option<String>,
 }
 
 pub struct Shell {
@@ -130,7 +134,7 @@ pub struct Shell {
     dock: Dock,
     launcher: Launcher,
     switcher: Switcher,
-    notices: Notices,
+    pub notices: Notices,
     shortcuts: Shortcuts,
     arrivals: Vec<Arrival>,
     clipboard: Option<Panel>,
@@ -182,6 +186,8 @@ impl Shell {
                 screens: Vec::new(),
                 copied: None,
                 history: History::load(),
+                records: false,
+                recorded: None,
             },
             menus_on: PHONE,
             resizes: false,
@@ -275,6 +281,7 @@ impl Shell {
             // Or a text field or terminal in the window before would keep the keys.
             self.ctx.memory_mut(|it| it.stop_text_input());
         }
+        server.follow(&self.shared.settings);
         let before = self.shared.settings.clone();
         server.covered = self.covered();
         if !egui::Popup::is_any_open(&self.ctx) {
@@ -336,9 +343,6 @@ impl Shell {
             settings.save();
             let sizes = |it: &Settings| (it.extra_scale, it.displays.clone());
             self.resizes |= sizes(settings) != sizes(&before);
-            if settings.layout() != before.layout() {
-                server.change_layout(settings.layout());
-            }
             self.repaint();
         }
     }
@@ -364,6 +368,7 @@ impl Shell {
         self.switcher.arrange(ctx, server, &self.slides);
         self.shared.drag = server.dragged(ctx);
         self.shared.copied = server.data.selection.clone();
+        self.shared.records = false;
         self.windows(ctx, server);
         self.splits(ctx, server);
         self.switcher.show(ctx, server, &mut self.shared);

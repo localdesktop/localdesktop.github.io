@@ -35,8 +35,11 @@ pub enum Gesture {
     Down(Pos2),
     /// The finger moved after a long press.
     Drag(Pos2),
-    /// Fingers scrolled this far.
-    Scroll(Vec2),
+    /// Fingers scrolled this far, on the screen or on a touchpad.
+    Scroll {
+        by: Vec2,
+        on_pad: bool,
+    },
     /// The distance of the fingers grew by this factor.
     Pinch(f32),
     /// To the virtual desktop that is this many to the right.
@@ -176,7 +179,8 @@ impl Touches {
                 match self.mode {
                     TouchMode::Scroll => {
                         let by = center - std::mem::replace(&mut self.center, center);
-                        (by != Vec2::ZERO).then_some(Gesture::Scroll(by))
+                        let on_pad = trackpad;
+                        (by != Vec2::ZERO).then_some(Gesture::Scroll { by, on_pad })
                     }
                     TouchMode::Pinch if self.fingers.len() == 2 => {
                         let spread = self.distance();

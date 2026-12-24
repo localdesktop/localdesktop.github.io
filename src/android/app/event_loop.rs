@@ -8,7 +8,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use android_activity::{
-    input::{Axis, InputEvent, KeyAction, MotionAction, MotionEvent, Pointer, Source, ToolType},
+    input::{
+        Axis, InputEvent, KeyAction, Keycode, MotionAction, MotionEvent, Pointer, Source, ToolType,
+    },
     AndroidApp, AndroidAppWaker, InputStatus, MainEvent, PollEvent,
 };
 use egui::{pos2, vec2, Pos2, TouchPhase};
@@ -17,7 +19,7 @@ use ndk_sys::{ANativeActivity, ANativeActivity_onCreate, ANativeWindow};
 
 use super::build::PolarBearApp;
 use crate::android::{
-    accessibility::is_new_key,
+    accessibility::{is_for_android, is_new_key},
     bridges,
     clipboard::AndroidDrag,
     desktop::{scancode, system, Content, Selection, PHONE},
@@ -223,16 +225,15 @@ impl EventLoop {
         };
         while events.next(|event| match event {
             InputEvent::KeyEvent(key) => {
-                use android_activity::input::Keycode::{Back, VolumeDown, VolumeMute, VolumeUp};
                 let code = key.key_code();
-                if matches!(code, VolumeUp | VolumeDown | VolumeMute) {
-                    // Android changes the volume, and we show it.
+                if is_for_android(code) {
+                    // It may change the volume, and we show it.
                     system::refresh();
                     return InputStatus::Unhandled;
                 }
                 let pressed = key.action() == KeyAction::Down;
                 // Android would leave the desktop.
-                if code == Back {
+                if code == Keycode::Back {
                     if !pressed {
                         app.window_event(WindowEvent::Back);
                     }

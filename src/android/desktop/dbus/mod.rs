@@ -2,6 +2,7 @@
 //! the menus they have for it.
 
 pub mod menus;
+pub mod players;
 mod wire;
 
 use std::{
@@ -19,6 +20,7 @@ use egui::{Color32, ColorImage, Context, TextureFilter, TextureHandle, TextureOp
 
 use self::{
     menus::{Menus, Remote, Source},
+    players::Players,
     wire::{Args, Connection, Field, Kind, Message, Value},
 };
 use super::{apps::OurApp, menus::Menu, pictures::host_path};
@@ -76,6 +78,7 @@ pub struct Bus {
     pub requests: Receiver<Request>,
     connection: Arc<Connection>,
     menus: Arc<Menus>,
+    pub players: Arc<Players>,
 }
 
 impl Bus {
@@ -83,10 +86,12 @@ impl Bus {
         install();
         let connection = Arc::new(Connection::default());
         let menus = Arc::new(Menus::new(connection.clone(), ctx.clone()));
+        let players = Arc::new(Players::new(connection.clone(), ctx.clone()));
         let (sender, requests) = channel();
         let mut service = Service {
             connection: connection.clone(),
             menus: menus.clone(),
+            players: players.clone(),
             requests: sender,
             ctx: ctx.clone(),
             last_id: 0,
@@ -110,6 +115,7 @@ impl Bus {
             requests,
             connection,
             menus,
+            players,
         }
     }
 
@@ -194,6 +200,7 @@ pub enum Reason {
 struct Service {
     connection: Arc<Connection>,
     menus: Arc<Menus>,
+    players: Arc<Players>,
     requests: Sender<Request>,
     ctx: Context,
     last_id: u32,
@@ -211,6 +218,7 @@ impl Service {
             self.connection
                 .call_bus("AddMatch", Args::default().text(&rule));
         }
+        self.players.watch();
         self.ctx.request_repaint();
         loop {
             let message = wire::read(&mut reader)?;
@@ -219,7 +227,10 @@ impl Service {
                     let answer = self.answer(&message);
                     self.connection.answer(&message, answer);
                 }
-                Kind::Signal => self.menus.changed(&message),
+                Kind::Signal => {
+                    self.menus.changed(&message);
+                    self.players.changed(&message);
+                }
                 Kind::Reply | Kind::Error => self.connection.take(message),
             }
         }

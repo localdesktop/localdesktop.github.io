@@ -8,7 +8,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 
-/** Without the bars of Android, always on, and with all keys. */
+/** Without the bars of Android, and with all keys. */
 final class FullScreen {
     private FullScreen() {}
 
@@ -17,11 +17,21 @@ final class FullScreen {
             @Override
             public void run() {
                 Window window = activity.getWindow();
-                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 KeyboardShortcutsPrompt.capture(window);
                 window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                         | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+        });
+    }
+
+    /** Otherwise Android turns the screen off after the time that the user chose there. */
+    static void setAwake(final Activity activity, final boolean awake) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                int flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                activity.getWindow().setFlags(awake ? flag : 0, flag);
             }
         });
     }

@@ -25,13 +25,23 @@ pub const LEFT_CTRL: u32 = 29;
 pub const LEFT_SHIFT: u32 = 42;
 pub const LEFT_ALT: u32 = 56;
 const ALT_GR: u32 = 100;
+/// `KEY_LEFTMETA` and `KEY_RIGHTMETA`.
+pub const SUPER: [u32; 2] = [125, 126];
+/// What shortcuts call keys that have no name, or another one in each layout: the one above Tab.
+const NAMES: [(u32, &str); 2] = [(41, "`"), (99, "Print")];
 /// The keys that turn a lock on, which a modifier tells about.
 const LOCKS: [(u32, ModifierMask); 2] = [(58, ModifierMask::LOCK), (69, ModifierMask::NUM_LOCK)];
-/// The letters on a US keyboard, and the key each row starts with.
-const LETTERS: [(u32, &str); 3] = [(16, "QWERTYUIOP"), (30, "ASDFGHJKL"), (44, "ZXCVBNM")];
+/// The letters and digits on a US keyboard, and the key each row starts with.
+const LETTERS: [(u32, &str); 4] = [
+    (2, "1234567890"),
+    (16, "QWERTYUIOP"),
+    (30, "ASDFGHJKL"),
+    (44, "ZXCVBNM"),
+];
 
 /// Which keys are down, and what they mean in the user's keyboard layout.
 pub struct Keyboard {
+    pub layout: String,
     machine: StateMachine,
     table: LookupTable,
     state: State,
@@ -50,8 +60,11 @@ impl Keyboard {
         context.clear();
         context.append_path(&share.join("xkeyboard-config-2"));
         let context = context.build();
-        let (layout, variant) = layout.split_once(':').unwrap_or((layout, ""));
-        let group = Group { layout, variant };
+        let (name, variant) = layout.split_once(':').unwrap_or((layout, ""));
+        let group = Group {
+            layout: name,
+            variant,
+        };
         let keymap = context.keymap_from_names(WriteToLog, None, None, Some(&[group]), None);
         let mut compose = context.compose_table_builder();
         compose.file(share.join("X11/locale/en_US.UTF-8/Compose"));
@@ -65,6 +78,7 @@ impl Keyboard {
             Ok((file, text.len() as u32))
         };
         Self {
+            layout: layout.into(),
             state: machine.create_state(),
             machine,
             table: builder.build_lookup_table(),
@@ -122,13 +136,32 @@ impl Keyboard {
                     .or_else(|| Key::from_name(symbol.char()?.encode_utf8(&mut [0; 4]))),
             }
         });
-        // Layouts without Latin letters have the same shortcuts.
+        // Layouts without Latin letters, or with digits above other signs, have the same shortcuts.
         name.or_else(|| {
             LETTERS.iter().find_map(|(first, row)| {
                 let index = scancode.checked_sub(*first)? as usize;
                 Key::from_name(row.get(index..=index)?)
             })
         })
+    }
+
+    /// What shortcuts call the key together with those that are held, such as "Super+Shift+Left".
+    /// Nothing for those that are only held.
+    pub fn shortcut(&self, scancode: u32, with_super: bool) -> Option<String> {
+        let named = NAMES.iter().find(|(key, _)| *key == scancode);
+        let name = match named {
+            Some((_, name)) => name,
+            None => self.name(scancode)?.name(),
+        };
+        let held = self.modifiers();
+        let held = [
+            (with_super, "Super+"),
+            (held.ctrl, "Ctrl+"),
+            (held.alt, "Alt+"),
+            (held.shift, "Shift+"),
+        ];
+        let held = held.into_iter().filter(|it| it.0).map(|it| it.1);
+        Some(held.chain([name]).collect())
     }
 
     /// What pressing the key types in our own apps.
@@ -352,6 +385,9 @@ pub fn scancode(key: Keycode, raw: i32) -> Option<u32> {
         Keycode::MediaPlayPause => 164,
         Keycode::MediaPrevious => 165,
         Keycode::MediaStop => 166,
+        Keycode::MediaPause => 201,
+        Keycode::MediaPlay => 207,
+        Keycode::Headsethook => 226,
         _ => raw?,
     };
     Some(raw.unwrap_or(code))

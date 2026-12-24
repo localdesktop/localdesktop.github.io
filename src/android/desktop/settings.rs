@@ -1,6 +1,6 @@
 //! What the user chose on the desktop's settings page.
 
-use std::{fs, io, path::PathBuf};
+use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
 use egui::Color32;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -39,10 +39,23 @@ pub struct Settings {
     pub extra_scale: f32,
     /// The other screens there were, from left to right, and the same for them.
     pub displays: Vec<(String, f32)>,
-    /// Of the keyboard: see `Keyboard::new`. Until it is set, that of the one Android has.
-    pub layout: Option<String>,
+    /// Of the keyboard: see `Keyboard::new`. `ANDROID` is that of the one Android has.
+    pub layouts: Vec<String>,
+    /// Which of them is on.
+    #[serde(skip)]
+    pub layout: usize,
     #[serde(skip)]
     pub android_layout: Option<String>,
+    /// Milliseconds until a key repeats, and how often it does in a second.
+    pub repeat: (i32, i32),
+    /// Up to `FASTEST`, twice as fast every 2.5 steps. Android has its own for the phone's screen.
+    pub pointer_speed: i32,
+    /// What is on the screen follows the wheel, or the fingers.
+    pub natural_mouse: bool,
+    pub natural_touchpad: bool,
+    /// The keys the user gave to what is in `SHORTCUTS`.
+    pub shortcuts: BTreeMap<String, String>,
+    pub own_shortcuts: Vec<OwnShortcut>,
     /// The names of the apps that are always in the dock.
     pub pinned: Vec<String>,
     /// The dock leaves its place to windows.
@@ -54,8 +67,18 @@ pub struct Settings {
     pub knows_notify: bool,
 }
 
-/// The accent of the phone.
+/// The accent of the phone, or the layout of its keyboard.
 pub const ANDROID: &str = "android";
+pub const FASTEST: i32 = 10;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnShortcut {
+    /// Of the app, or a command.
+    pub name: String,
+    /// The id of its entry.
+    pub app: Option<String>,
+    pub keys: String,
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -66,8 +89,15 @@ impl Default for Settings {
             android_accent: None,
             extra_scale: 0.0,
             displays: Vec::new(),
-            layout: None,
+            layouts: vec![ANDROID.into()],
+            layout: 0,
             android_layout: None,
+            repeat: (400, 30),
+            pointer_speed: FASTEST / 2,
+            natural_mouse: false,
+            natural_touchpad: true,
+            shortcuts: BTreeMap::new(),
+            own_shortcuts: Vec::new(),
             pinned: ["files", "firefox", "terminal", "settings"]
                 .map(Into::into)
                 .into(),
@@ -242,8 +272,39 @@ impl Settings {
     }
 
     pub fn layout(&self) -> &str {
-        let layout = self.layout.as_ref().or(self.android_layout.as_ref());
-        layout.map_or("us", |it| it)
+        let chosen = self.layouts.get(self.layout).or(self.layouts.first());
+        self.resolve(chosen.map_or(ANDROID, |it| it))
+    }
+
+    fn resolve<'a>(&'a self, layout: &'a str) -> &'a str {
+        match layout {
+            ANDROID => self.android_layout.as_deref().unwrap_or("us"),
+            _ => layout,
+        }
+    }
+
+    pub fn next_layout(&mut self) {
+        self.layout = (self.layout + 1) % self.layouts.len().max(1);
+    }
+
+    /// Such as "DE", if there is more than one, and with a number if that says the same.
+    pub fn layout_sign(&self) -> Option<String> {
+        let short = |it: &String| {
+            let id = self.resolve(it);
+            id.split(':').next().unwrap_or(id).to_uppercase()
+        };
+        let all: Vec<_> = self.layouts.iter().map(short).collect();
+        let sign = all.get(self.layout).filter(|_| all.len() > 1)?;
+        let same = |all: &[String]| all.iter().filter(|it| *it == sign).count();
+        Some(match same(&all) {
+            1 => sign.clone(),
+            _ => format!("{sign} {}", same(&all[..=self.layout])),
+        })
+    }
+
+    /// How many times as far as it would the pointer goes.
+    pub fn pointer_speed(&self) -> f32 {
+        2f32.powf((self.pointer_speed - FASTEST / 2) as f32 / 2.5)
     }
 
     /// Its name, or that of the most similar one, since other apps only know a few.

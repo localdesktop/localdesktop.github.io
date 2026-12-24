@@ -89,6 +89,15 @@ impl Shell {
                 let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(layout));
                 status::button(&mut right, &mut self.shared, &mut self.notices);
                 in_use::symbols(&mut right);
+                let settings = &mut self.shared.settings;
+                if let Some(sign) = settings.layout_sign() {
+                    let room = right.available_width();
+                    let layout = title(&mut right, "layout", &sign, theme::font(), room);
+                    if layout.clicked() {
+                        settings.next_layout();
+                    }
+                    layout.on_hover_text("Next keyboard layout");
+                }
                 let left = right.available_rect_before_wrap();
                 let layout = Layout::left_to_right(Align::Center);
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(left).layout(layout));
@@ -109,12 +118,15 @@ impl Shell {
         Image::new(&picture).paint_at(ui, rect);
         let (mut overview, mut clipboard) = (false, false);
         self.bar.menu(&bear, |ui| {
-            if widgets::menu_item(ui, "Applications") {
+            let settings = &self.shared.settings;
+            let item =
+                |ui: &mut Ui, name| widgets::menu_line(ui, None, name, settings.keys_of(name));
+            if item(ui, "Applications") {
                 self.launcher.open = true;
             }
-            overview = widgets::menu_item(ui, "All windows");
-            clipboard = widgets::menu_item(ui, "Clipboard");
-            if widgets::menu_item(ui, "Settings") {
+            overview = item(ui, "All windows");
+            clipboard = item(ui, "Clipboard");
+            if item(ui, "Settings") {
                 self.shared.actions.push(Action::Open(OurApp::Settings));
             }
             widgets::menu_gap(ui);
@@ -173,9 +185,9 @@ impl Shell {
         let fits = title_width(ui, &name, bold.clone()) + widths <= room;
 
         let mut chosen = Vec::new();
-        let window_menu = |ui: &mut Ui, chosen: &mut _, actions: &mut _| {
+        let window_menu = |ui: &mut Ui, chosen: &mut _, settings: &_, actions: &mut _| {
             ui.spacing_mut().indent = theme::SYMBOL_INDENT;
-            frame::menu_items(ui, server, window, actions);
+            frame::menu_items(ui, server, settings, window, actions);
             widgets::menu_gap(ui);
             // Theirs has a list of windows too.
             match &theirs {
@@ -192,7 +204,7 @@ impl Shell {
                     });
                 }
                 widgets::submenu(ui, None, "Window", |ui| {
-                    window_menu(ui, &mut chosen, &mut shared.actions);
+                    window_menu(ui, &mut chosen, &shared.settings, &mut shared.actions);
                 });
                 widgets::menu_gap(ui);
             }
@@ -207,7 +219,7 @@ impl Shell {
             }
             let title = title(ui, "window", "Window", theme::font(), room);
             self.bar.menu(&title, |ui| {
-                window_menu(ui, &mut chosen, &mut shared.actions);
+                window_menu(ui, &mut chosen, &shared.settings, &mut shared.actions);
             });
         }
         for command in chosen {

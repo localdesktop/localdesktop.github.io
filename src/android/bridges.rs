@@ -150,6 +150,13 @@ pub const APP: Door = Door {
     words: "other desktops wireless display port restart",
     pages: "android.intent.action.APPLICATION_PREFERENCES",
 };
+pub const POINTER: Door = Door {
+    name: "Pointer speed",
+    symbol: "mouse",
+    words: "mouse touchpad cursor",
+    // It has no page of its own that apps can open.
+    pages: "android.settings.SETTINGS",
+};
 pub const DOORS: &[Door] = &[
     INTERNET,
     Door {

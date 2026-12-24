@@ -25,6 +25,12 @@ pub fn set(name: &'static str, on: bool) {
     }
 }
 
+/// Someone may only listen or watch for a long time.
+pub fn any() -> bool {
+    let all = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
+    !all.is_empty()
+}
+
 pub(super) fn symbols(ui: &mut Ui) {
     let all = IN_USE.lock().unwrap_or_else(PoisonError::into_inner);
     for name in all.iter() {

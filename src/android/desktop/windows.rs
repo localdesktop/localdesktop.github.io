@@ -989,9 +989,10 @@ impl Server {
                     if !is_pulled {
                         return;
                     }
-                    // Keep the pointer on the title bar of what is now a smaller window.
+                    // Keep the pointer on the title bar of what is now a smaller window, or in it.
                     let part = hold.x / window.frame_rect(self).width();
                     hold.x = window.floating.width() * part;
+                    hold.y = hold.y.min(window.floating.height() / 2.0);
                     self.place(id, Placement::Floating);
                 }
                 let there = (screen.id, screen.space);

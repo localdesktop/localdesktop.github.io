@@ -14,6 +14,7 @@ use jni::{
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
+    desktop::dbus::players::takes_media_keys,
     external_display::with_surfaces,
 };
 use android_activity::input::Keycode;
@@ -60,6 +61,16 @@ pub fn is_new_key(scan_code: i32, pressed: bool, time: i64) -> bool {
     true
 }
 
+pub fn is_for_android(key: Keycode) -> bool {
+    use Keycode::*;
+    match key {
+        VolumeUp | VolumeDown | VolumeMute | BrightnessUp | BrightnessDown | Power => true,
+        MediaPlayPause | MediaPlay | MediaPause | MediaStop | MediaNext | MediaPrevious
+        | Headsethook => !takes_media_keys(),
+        _ => false,
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_nativeOnKeyEvent(
     _env: JNIEnv,
@@ -69,16 +80,7 @@ pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_
     scan_code: jint,
     time: jlong,
 ) -> jboolean {
-    let is_for_android = matches!(
-        Keycode::from(key_code as u32),
-        Keycode::VolumeUp
-            | Keycode::VolumeDown
-            | Keycode::VolumeMute
-            | Keycode::BrightnessUp
-            | Keycode::BrightnessDown
-            | Keycode::Power
-    );
-    if is_for_android
+    if is_for_android(Keycode::from(key_code as u32))
         || !matches!(action, ACTION_DOWN | ACTION_UP)
         || scan_code <= 0
         || !takes_keys()
