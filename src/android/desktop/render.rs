@@ -101,6 +101,27 @@ impl Drop for Image {
     }
 }
 
+/// A picture on its way back from the GPU: see `Renderer::shoot`.
+pub struct Shot {
+    size: [usize; 2],
+    pixels: glow::Buffer,
+    /// Tells when it is there. Without it, nothing does.
+    done: Option<OwnedFd>,
+}
+
+impl Shot {
+    /// What to wait for, unless the picture is there.
+    pub fn waits_for(&self) -> Option<BorrowedFd<'_>> {
+        let done = self.done.as_ref()?;
+        is_pending(done).then_some(done.as_fd())
+    }
+}
+
+/// Whether the GPU still works on it.
+fn is_pending(done: &OwnedFd) -> bool {
+    poll(&mut [PollFd::new(done, PollFlags::IN)], 0) == Ok(0)
+}
+
 /// The window that shows a screen, which belongs to Android.
 struct Target {
     screen: i32,
@@ -313,32 +334,88 @@ impl Renderer {
         self.set(id, ImageDelta::full(image.clone(), TextureOptions::LINEAR));
     }
 
-    /// The pixels of what a client drew.
-    pub fn read(&self, picture: Picture) -> ColorImage {
-        let gl = self.painter.gl();
-        let (width, height) = picture.size;
-        let mut bytes = vec![0; (width * height * 4) as usize];
-        unsafe {
-            let buffer = gl.create_framebuffer().expect("Out of GPU memory");
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(buffer));
-            gl.framebuffer_texture_2d(
-                glow::READ_FRAMEBUFFER,
+    /// Draw something where nobody sees it, and have the GPU send back an area of it: left, top,
+    /// right and bottom. It doesn't wait for that. All sizes are in pixels.
+    pub fn shoot(
+        &mut self,
+        shapes: &[ClippedPrimitive],
+        size: [u32; 2],
+        scale: f32,
+        [left, top, right, bottom]: Area,
+    ) -> Shot {
+        const FULL: &str = "Out of GPU memory";
+        let gl = self.painter.gl().clone();
+        let (width, height) = (right - left, bottom - top);
+        let pixels = unsafe {
+            let frame = gl.create_framebuffer().expect(FULL);
+            let canvas = gl.create_renderbuffer().expect(FULL);
+            let pixels = gl.create_buffer().expect(FULL);
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(canvas));
+            let [across, down] = size.map(|it| it as i32);
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, across, down);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(frame));
+            gl.framebuffer_renderbuffer(
+                glow::FRAMEBUFFER,
                 glow::COLOR_ATTACHMENT0,
-                glow::TEXTURE_2D,
-                self.painter.texture(picture.texture),
-                0,
+                glow::RENDERBUFFER,
+                Some(canvas),
             );
-            let into = PixelPackData::Slice(Some(&mut bytes));
-            gl.read_pixels(0, 0, width, height, glow::RGBA, glow::UNSIGNED_BYTE, into);
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
-            gl.delete_framebuffer(buffer);
-        }
-        let color = |it: &[u8]| {
-            let alpha = if picture.opaque { 255 } else { it[3] };
-            Color32::from_rgba_premultiplied(it[2], it[1], it[0], alpha)
+            self.painter.clear(size, [0.0; 4]);
+            self.painter.paint_primitives(size, scale, shapes);
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(pixels));
+            gl.buffer_data_size(
+                glow::PIXEL_PACK_BUFFER,
+                width * height * 4,
+                glow::STREAM_READ,
+            );
+            // The GPU counts rows from the bottom.
+            let from = down - bottom;
+            let into = PixelPackData::BufferOffset(0);
+            gl.read_pixels(
+                left,
+                from,
+                width,
+                height,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                into,
+            );
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(frame);
+            gl.delete_renderbuffer(canvas);
+            pixels
         };
-        let pixels = bytes.chunks_exact(4).map(color).collect();
-        ColorImage::new([width as usize, height as usize], pixels)
+        Shot {
+            size: [width as usize, height as usize],
+            pixels,
+            done: self.fence(),
+        }
+    }
+
+    /// The picture. This waits for the GPU if it isn't done.
+    pub fn develop(&self, shot: Shot) -> ColorImage {
+        let gl = self.painter.gl();
+        let [width, height] = shot.size;
+        let mut pixels = Vec::with_capacity(width * height);
+        unsafe {
+            let (kind, length) = (glow::PIXEL_PACK_BUFFER, width * height * 4);
+            gl.bind_buffer(kind, Some(shot.pixels));
+            let bytes = gl.map_buffer_range(kind, 0, length as i32, glow::MAP_READ_BIT);
+            if bytes.is_null() {
+                pixels.resize(width * height, Color32::BLACK);
+            } else {
+                // Not from the bottom anymore.
+                for row in (0..height).rev() {
+                    let row = bytes.cast::<Color32>().add(row * width);
+                    pixels.extend_from_slice(std::slice::from_raw_parts(row, width));
+                }
+                gl.unmap_buffer(kind);
+            }
+            gl.bind_buffer(kind, None);
+            gl.delete_buffer(shot.pixels);
+        }
+        ColorImage::new(shot.size, pixels)
     }
 
     pub fn free_textures(&mut self, old: impl IntoIterator<Item = TextureId>) {
@@ -412,18 +489,21 @@ impl Renderer {
         }
     }
 
-    /// The GPU may still read it for the last frame.
-    fn give_back(&mut self, buffer: WlBuffer) {
+    /// Tells when the GPU has done all it was asked for until now.
+    fn fence(&self) -> Option<OwnedFd> {
         const NATIVE_FENCE: u32 = 0x3144;
-        let done = unsafe {
+        unsafe {
             let fence = eglCreateSyncKHR(self.display, NATIVE_FENCE, null());
             self.painter.gl().flush();
             let done = eglDupNativeFenceFDANDROID(self.display, fence);
             eglDestroySyncKHR(self.display, fence);
-            done
-        };
-        if done >= 0 {
-            let done = unsafe { OwnedFd::from_raw_fd(done) };
+            (done >= 0).then(|| OwnedFd::from_raw_fd(done))
+        }
+    }
+
+    /// The GPU may still read it for the last frame.
+    fn give_back(&mut self, buffer: WlBuffer) {
+        if let Some(done) = self.fence() {
             self.in_use.push((done, buffer));
         } else {
             unsafe { self.painter.gl().finish() };
@@ -434,7 +514,7 @@ impl Renderer {
     /// Give back what the GPU has read by now. `wait` gets what tells when it has read the others.
     pub fn give_back_read(&mut self, mut wait: impl FnMut(BorrowedFd)) {
         self.in_use.retain(|(done, buffer)| {
-            let reads = poll(&mut [PollFd::new(done, PollFlags::IN)], 0) == Ok(0);
+            let reads = is_pending(done);
             if reads {
                 wait(done.as_fd());
             } else {

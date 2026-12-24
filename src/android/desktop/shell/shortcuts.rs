@@ -2,7 +2,7 @@
 
 use egui::Modifiers;
 
-use super::{Action, Shell};
+use super::{screenshot::Subject, Action, Shell};
 use crate::android::desktop::{
     apps::OurApp,
     keys::{ESCAPE, SUPER},
@@ -128,6 +128,21 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Clipboard",
         "Super+V",
         Act::Do(|shell, server| shell.toggle_clipboard(server, true)),
+    ),
+    shortcut(
+        "Screenshot",
+        "Print",
+        Act::Do(|shell, _| shell.camera.ask(Subject::Screen)),
+    ),
+    shortcut(
+        "Screenshot of a part",
+        "Shift+Print",
+        Act::Do(|shell, _| shell.camera.ask(Subject::Choice)),
+    ),
+    shortcut(
+        "Screenshot of the window",
+        "Alt+Print",
+        Act::Do(|shell, _| shell.camera.ask(Subject::Front)),
     ),
     // Space changes the layout everywhere, but Super+Space is the search.
     shortcut(

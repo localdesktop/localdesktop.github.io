@@ -38,6 +38,8 @@ const LINE: f32 = 13.0;
 /// How much larger the picture below the mouse is, and how many next to it are too.
 const SWELL: f32 = 0.3;
 const REACH: f32 = 2.5;
+/// How far a finger that is held may move without carrying the app.
+const SLOP: f32 = 8.0;
 
 #[derive(Default)]
 pub struct Dock {
@@ -144,6 +146,11 @@ impl Dock {
     pub fn starts(&mut self, app: String, since: f64, after: WindowId) {
         self.starting.retain(|it| it.app != app);
         self.starting.push(Starting { app, since, after });
+    }
+
+    /// It won't.
+    pub fn stopped(&mut self, app: &str) {
+        self.starting.retain(|it| it.app != app);
     }
 
     /// The apps the user keeps, and then the others in the order they were started.
@@ -361,21 +368,44 @@ impl Shell {
         let shared = &mut self.shared;
         self.dock.places.retain(|it| it.0 != screen.id);
         let focus = server.focus.map(|it| server.main_window(it));
+        // From where the pointer moved away while it is pressed.
+        let (from, at) = ui.input(|it| (it.pointer.press_origin(), it.pointer.latest_pos()));
+        let moved = from.filter(|from| at.is_some_and(|at| from.distance(at) > SLOP));
         for (index, item) in items.iter().enumerate() {
             let id = ui.scope_id().with(&item.id);
             let cell = shelf.cell(index + 1);
-            let kept = index + 1 < shelf.kept;
-            let sense = if kept {
-                Sense::click_and_drag()
-            } else {
-                Sense::click()
+            // Only an app we know can be kept.
+            let sense = match item.entry {
+                Some(_) => Sense::click_and_drag(),
+                None => Sense::click(),
             };
             let response = ui.interact(cell, id, sense);
+            // A finger that was held opened the menu, and carries the app if it moves on.
+            let menu = Popup::default_response_id(&response);
+            let carries = item.entry.is_some()
+                && moved.is_some_and(|from| cell.contains(from))
+                && Popup::is_id_open(ui.ctx(), menu);
+            if carries {
+                Popup::close_all(ui.ctx());
+                ui.ctx().set_dragged_id(id);
+            }
             let (mut left, mut time) = (cell.left(), ANIMATION);
             // The last movement can come together with the release.
             let dragged = response.dragged() || response.drag_stopped();
             if let (true, Some(at)) = (dragged, response.interact_pointer_pos()) {
-                reorder(shared, items, index, at.x - cell.center().x, shelf.cell);
+                // One that isn't kept yet is, once it is before the line.
+                let kept = shelf.kept - 1;
+                let passed = (1..=kept).filter(|it| shelf.cell(*it).right() < at.x);
+                let last = if index < kept { kept - 1 } else { kept };
+                let to = passed.count().min(last);
+                if to != index && to < kept {
+                    let pinned = &mut shared.settings.pinned;
+                    pinned.retain(|it| *it != item.id);
+                    let next = items.get(to).map(|it| &it.id);
+                    let place = pinned.iter().position(|it| Some(it) == next);
+                    let place = place.map_or(pinned.len(), |it| it + usize::from(to > index));
+                    pinned.insert(place, item.id.clone());
+                }
                 (left, time) = (at.x - shelf.cell / 2.0, 0.0);
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
@@ -430,23 +460,6 @@ impl Shell {
             let above = shelf.rect.bottom() - LOWER_EDGE - shelf.picture - theme::GAP;
             hint_at(ui, screen.rect(), pos2(x, above), name);
         }
-    }
-}
-
-/// `by`: how far this app was dragged from its place.
-fn reorder(shared: &mut Shared, items: &[Item], index: usize, by: f32, width: f32) {
-    let next = match by {
-        _ if by > width / 2.0 => index + 1,
-        _ if by < -width / 2.0 && index > 0 => index - 1,
-        _ => return,
-    };
-    let kept = &mut shared.settings.pinned;
-    let place = |index: usize| {
-        let id = &items.get(index)?.id;
-        kept.iter().position(|it| it == id)
-    };
-    if let (Some(from), Some(to)) = (place(index), place(next)) {
-        kept.swap(from, to);
     }
 }
 

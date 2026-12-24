@@ -299,9 +299,9 @@ impl Server {
 
 impl Dispatch<XdgWmBase, ()> for Server {
     fn request(
-        _: &mut Self,
+        server: &mut Self,
         _: &Client,
-        _: &XdgWmBase,
+        shell: &XdgWmBase,
         request: xdg_wm_base::Request,
         _: &(),
         _: &DisplayHandle,
@@ -310,7 +310,9 @@ impl Dispatch<XdgWmBase, ()> for Server {
         match request {
             xdg_wm_base::Request::GetXdgSurface { id, surface } => {
                 init.init(id, surface);
+                server.answered(shell);
             }
+            xdg_wm_base::Request::Pong { .. } => server.answered(shell),
             xdg_wm_base::Request::CreatePositioner { id } => {
                 init.init(id, Mutex::new(Positioner::default()));
             }

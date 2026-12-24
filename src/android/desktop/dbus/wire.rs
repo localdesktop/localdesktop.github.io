@@ -254,8 +254,8 @@ pub enum Kind {
     Signal,
 }
 
-/// Takes the values of a reply. An error has none.
-type Taker = Box<dyn FnOnce(Vec<Value>) + Send>;
+/// Takes the values of a reply. None is an error.
+type Taker = Box<dyn FnOnce(Option<Vec<Value>>) + Send>;
 
 /// The fields of a message's header that we use.
 #[derive(Clone, Copy)]
@@ -339,7 +339,7 @@ impl Connection {
         &self,
         [app, path, interface, member]: [&str; 4],
         args: Args,
-        taker: impl FnOnce(Vec<Value>) + Send + 'static,
+        taker: impl FnOnce(Option<Vec<Value>>) + Send + 'static,
     ) {
         let fields = [
             (Field::Path, path),
@@ -358,8 +358,8 @@ impl Connection {
             .as_mut()
             .and_then(|it| it.takers.remove(&message.reply_to));
         match (taker, message.kind) {
-            (Some(taker), Kind::Reply) => taker(message.args),
-            (Some(taker), _) => taker(Vec::new()),
+            (Some(taker), Kind::Reply) => taker(Some(message.args)),
+            (Some(taker), _) => taker(None),
             (None, Kind::Error) => log::warn!("D-Bus error: {:?}", message.args),
             _ => {}
         }

@@ -1,6 +1,8 @@
 //! The bar at the top of the screen: the menus of the app in front, and the status. It lies on the
 //! wallpaper, whose upper end is dark enough for light text.
 
+use std::time::{Duration, Instant};
+
 use egui::{
     vec2, Align, Area, AsIdSalt, Context, FontId, Id, Image, Layout, Order, Popup, Rect, Response,
     ScrollArea, Sense, SetOpenCommand, Ui, UiBuilder,
@@ -8,8 +10,9 @@ use egui::{
 use wayland_server::Resource;
 
 use super::{
-    frame, icons, in_use,
+    calendar, frame, icons, in_use,
     launcher::{app_menu, window_list},
+    screenshot::Subject,
     status, theme, widgets, Action, Shell,
 };
 use crate::android::desktop::{
@@ -25,17 +28,27 @@ pub const HEIGHT: f32 = 36.0;
 const BEAR: f32 = 52.0;
 /// Around what is lit, also at the edge of the screen.
 const EDGE: f32 = 4.0;
+/// A menu waits this long for its app at most.
+const LONGEST_WAIT: Duration = Duration::from_millis(150);
 
 #[derive(Default)]
 pub struct Bar {
     /// The menu that is open. While one is, the pointer opens the others.
     open: Option<Id>,
+    /// The one that waits for its app, and since when.
+    waiting: Option<(Id, Instant)>,
     /// The ids of the screens where a window is below it in this pass, not only the wallpaper.
     pub covered: Vec<i32>,
 }
 
 impl Bar {
-    fn menu(&mut self, title: &Response, content: impl FnOnce(&mut Ui)) {
+    /// `waits`: whether its app still fills it. `content` hears whether it opens in this pass.
+    fn menu(
+        &mut self,
+        title: &Response,
+        waits: impl Fn() -> bool,
+        content: impl FnOnce(&mut Ui, bool),
+    ) {
         let id = Popup::default_response_id(title);
         let screen = title.ctx.content_rect();
         let switches = title.hovered() && self.open.is_some_and(|it| it != id);
@@ -49,10 +62,38 @@ impl Bar {
             true => popup.open_memory(Some(SetOpenCommand::Bool(true))),
             false => popup,
         };
-        if popup.show(content).is_some() {
+        self.show(popup, id, waits, content);
+    }
+
+    /// It is seen once its app has filled it, so that it doesn't change its size then.
+    pub(super) fn show(
+        &mut self,
+        popup: Popup,
+        id: Id,
+        waits: impl Fn() -> bool,
+        content: impl FnOnce(&mut Ui, bool),
+    ) {
+        let ctx = popup.ctx().clone();
+        let waiting = self.waiting.filter(|it| it.0 == id);
+        if let Some((_, since)) = waiting {
+            let rest = LONGEST_WAIT.saturating_sub(since.elapsed());
+            if waits() && !rest.is_zero() {
+                ctx.request_repaint_after(rest);
+            } else {
+                // This pass measures it, the next one shows it.
+                self.waiting = None;
+                ctx.request_repaint();
+            }
+        }
+        let opens = self.open != Some(id);
+        let popup = popup.sizing_pass(waiting.is_some());
+        if popup.show(|ui| content(ui, opens)).is_some() {
             self.open = Some(id);
+            if opens && waits() {
+                self.waiting = Some((id, Instant::now()));
+            }
         } else if self.open == Some(id) {
-            self.open = None;
+            (self.open, self.waiting) = (None, None);
         }
     }
 }
@@ -86,6 +127,7 @@ impl Shell {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let layout = Layout::right_to_left(Align::Center);
                 let mut right = ui.new_child(UiBuilder::new().max_rect(bar).layout(layout));
+                calendar::button(&mut right);
                 status::button(&mut right, &mut self.shared, &mut self.notices);
                 in_use::symbols(&mut right);
                 let settings = &mut self.shared.settings;
@@ -97,6 +139,7 @@ impl Shell {
                     }
                     layout.on_hover_text("Next keyboard layout");
                 }
+                self.tray(&mut right, screen);
                 let left = right.available_rect_before_wrap();
                 let layout = Layout::left_to_right(Align::Center);
                 let mut ui = ui.new_child(UiBuilder::new().max_rect(left).layout(layout));
@@ -115,32 +158,51 @@ impl Shell {
         let center = bear.rect.center() + vec2(EDGE / 2.0, 0.0);
         let rect = Rect::from_center_size(center, size);
         Image::new(&picture).paint_at(ui, rect);
-        let (mut overview, mut clipboard) = (false, false);
-        self.bar.menu(&bear, |ui| {
-            let settings = &self.shared.settings;
-            let item =
-                |ui: &mut Ui, name| widgets::menu_line(ui, None, name, settings.keys_of(name));
-            if item(ui, "Applications") {
-                self.launcher.open = true;
-            }
-            overview = item(ui, "All windows");
-            clipboard = item(ui, "Clipboard");
-            if item(ui, "Settings") {
-                self.shared.actions.push(Action::Open(OurApp::Settings));
-            }
-            widgets::menu_gap(ui);
-            if widgets::menu_item(ui, "Restart desktop") {
-                self.shared.actions.push(Action::Restart);
-            }
-            if widgets::menu_item(ui, "Quit") {
-                self.shared.actions.push(Action::Quit);
-            }
-        });
+        let (mut overview, mut clipboard, mut list) = (false, false, false);
+        self.bar.menu(
+            &bear,
+            || false,
+            |ui, _| {
+                let settings = &self.shared.settings;
+                let item =
+                    |ui: &mut Ui, name| widgets::menu_line(ui, None, name, settings.keys_of(name));
+                if item(ui, "Applications") {
+                    self.launcher.open = true;
+                }
+                overview = item(ui, "All windows");
+                clipboard = item(ui, "Clipboard");
+                widgets::submenu(ui, None, "Screenshot", |ui| {
+                    for (text, name, subject) in [
+                        ("Screen", "Screenshot", Subject::Screen),
+                        ("Window", "Screenshot of the window", Subject::Front),
+                        ("Part", "Screenshot of a part", Subject::Choice),
+                    ] {
+                        if widgets::menu_line(ui, None, text, settings.keys_of(name)) {
+                            self.shared.actions.push(Action::Screenshot(subject));
+                        }
+                    }
+                });
+                if item(ui, "Settings") {
+                    self.shared.actions.push(Action::Open(OurApp::Settings));
+                }
+                list = widgets::menu_item(ui, "Force quit");
+                widgets::menu_gap(ui);
+                if widgets::menu_item(ui, "Restart desktop") {
+                    self.shared.actions.push(Action::Restart);
+                }
+                if widgets::menu_item(ui, "Quit") {
+                    self.shared.actions.push(Action::Quit);
+                }
+            },
+        );
         if overview {
             self.overview(server);
         }
         if clipboard {
             self.toggle_clipboard(server, false);
+        }
+        if list {
+            self.open_list(server);
         }
     }
 
@@ -184,26 +246,38 @@ impl Shell {
         let fits = title_width(ui, &name, bold.clone()) + widths <= room;
 
         let mut chosen = Vec::new();
-        let window_menu = |ui: &mut Ui, chosen: &mut _, settings: &_, actions: &mut _| {
+        let waits = || source.is_some_and(|it| bus.is_awaited(it));
+        let window_menu = |ui: &mut Ui, opens, chosen: &mut _, settings: &_, actions: &mut _| {
             ui.spacing_mut().indent = theme::SYMBOL_INDENT;
             frame::menu_items(ui, server, settings, window, actions);
             widgets::menu_gap(ui);
             // Theirs has a list of windows too.
             match &theirs {
-                Some(menu) => items(ui, menu, source, bus, chosen),
+                Some(menu) => items(ui, opens, menu, source, bus, chosen),
                 None => window_list(ui, &windows, Some(window.id), actions),
             }
         };
         let app = title(ui, "app", &name, bold, room);
-        self.bar.menu(&app, |ui| {
+        self.bar.menu(&app, waits, |ui, opens| {
             if !fits {
+                if let (Some(source), true) = (source, opens) {
+                    let menus: Vec<_> = menus.iter().cloned().map(Item::Menu).collect();
+                    bus.open_menu(source, None, &menus);
+                }
                 for menu in &menus {
                     widgets::submenu(ui, None, &menu.title, |ui| {
-                        items(ui, menu, source, bus, &mut chosen);
+                        items(ui, ui.is_sizing_pass(), menu, source, bus, &mut chosen);
                     });
                 }
                 widgets::submenu(ui, None, "Window", |ui| {
-                    window_menu(ui, &mut chosen, &shared.settings, &mut shared.actions);
+                    let opens = ui.is_sizing_pass();
+                    window_menu(
+                        ui,
+                        opens,
+                        &mut chosen,
+                        &shared.settings,
+                        &mut shared.actions,
+                    );
                 });
                 widgets::menu_gap(ui);
             }
@@ -212,13 +286,19 @@ impl Shell {
         if fits {
             for (index, menu) in menus.iter().enumerate() {
                 let title = title(ui, index, &menu.title, theme::font(), room);
-                self.bar.menu(&title, |ui| {
-                    items(ui, menu, source, bus, &mut chosen);
+                self.bar.menu(&title, waits, |ui, opens| {
+                    items(ui, opens, menu, source, bus, &mut chosen);
                 });
             }
             let title = title(ui, "window", "Window", theme::font(), room);
-            self.bar.menu(&title, |ui| {
-                window_menu(ui, &mut chosen, &shared.settings, &mut shared.actions);
+            self.bar.menu(&title, waits, |ui, opens| {
+                window_menu(
+                    ui,
+                    opens,
+                    &mut chosen,
+                    &shared.settings,
+                    &mut shared.actions,
+                );
             });
         }
         for command in chosen {
@@ -236,10 +316,17 @@ impl Shell {
     }
 }
 
-fn items(ui: &mut Ui, menu: &Menu, source: Option<&Source>, bus: &Bus, chosen: &mut Vec<Command>) {
-    // In the first pass after it opened.
-    if let (Some(source), Some(remote), true) = (source, &menu.remote, ui.is_sizing_pass()) {
-        bus.open_menu(source, remote);
+/// `opens`: this is the first pass that has it.
+pub(super) fn items(
+    ui: &mut Ui,
+    opens: bool,
+    menu: &Menu,
+    source: Option<&Source>,
+    bus: &Bus,
+    chosen: &mut Vec<Command>,
+) {
+    if let (Some(source), true) = (source, opens) {
+        bus.open_menu(source, menu.remote.as_ref(), &menu.items);
     }
     let is_checked = |it: &Item| matches!(it, Item::Command(it) if it.checked);
     let symbol = menu.items.iter().any(is_checked).then_some("");
@@ -253,7 +340,7 @@ fn items(ui: &mut Ui, menu: &Menu, source: Option<&Source>, bus: &Bus, chosen: &
                     widgets::menu_gap(ui);
                 }
                 Item::Menu(menu) => widgets::submenu(ui, symbol, &menu.title, |ui| {
-                    items(ui, menu, source, bus, chosen);
+                    items(ui, ui.is_sizing_pass(), menu, source, bus, chosen);
                 }),
                 Item::Command(it) => {
                     let symbol = if it.checked { Some("check") } else { symbol };
@@ -287,8 +374,8 @@ pub(super) fn button(ui: &mut Ui, id: impl AsIdSalt, width: f32) -> Response {
     let (_, rect) = ui.allocate_space(vec2(width, HEIGHT));
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
-    let left = rect.left().max(ui.clip_rect().left() + EDGE);
-    let rect = rect.shrink2(vec2(0.0, EDGE)).with_min_x(left);
+    let screen = ui.clip_rect().shrink2(vec2(EDGE, 0.0));
+    let rect = rect.shrink2(vec2(0.0, EDGE)).intersect(screen);
     widgets::ground(ui, &response, rect, theme::LIGHT, open);
     response
 }

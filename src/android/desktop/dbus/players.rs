@@ -116,6 +116,7 @@ impl Players {
         self.connection.call(call, args, {
             let app = app.clone();
             move |reply| {
+                let reply = reply.unwrap_or_default();
                 if let Some(player) = reply.first().and_then(|it| read(app, it)) {
                     players.learn(player);
                 }

@@ -259,6 +259,12 @@ fn folders() -> Vec<Folder> {
     all
 }
 
+/// The first of these that there is, now.
+pub fn find_first(names: &[&str], pixels: u32) -> Option<ColorImage> {
+    let folders = folders();
+    names.iter().find_map(|it| load(&folders, it, pixels))
+}
+
 fn load(folders: &[Folder], name: &str, pixels: u32) -> Option<ColorImage> {
     if name.starts_with('/') {
         return read(&host_path(name), pixels);

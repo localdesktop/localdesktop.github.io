@@ -2,7 +2,8 @@
 
 use std::{
     ffi::OsStr,
-    io::{pipe, PipeWriter, Write},
+    fs::{remove_file, File},
+    io::{copy, pipe, sink, PipeWriter, Read, Result, Write},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -13,8 +14,11 @@ use std::{
 };
 
 use android_activity::AndroidApp;
+use rustix::fs::{mknodat, FileType, Mode, CWD};
 
-use super::{entries, language::Language, settings::Settings, shell::Action, system};
+use super::{
+    entries, language::Language, processes::TAG, settings::Settings, shell::Action, system,
+};
 use crate::android::{
     camera,
     proot::{
@@ -23,6 +27,7 @@ use crate::android::{
         setup::replace_known_key,
     },
 };
+use crate::core::config::arch_fs_root;
 
 static SHELL: Mutex<Option<PipeWriter>> = Mutex::new(None);
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -47,6 +52,9 @@ for i in $(seq 50); do
     sleep 0.1
 done >/dev/null 2>&1
 ";
+
+/// In bytes. Some apps print all the time.
+const LONGEST_LOG: u64 = 1 << 20;
 
 /// A desktop that ends this soon didn't start.
 const TOO_SOON: Duration = Duration::from_secs(60);
@@ -95,12 +103,13 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
     });
     let script = match desktop.command {
         None => {
-            let apps = entries::autostart();
-            let commands = apps.iter().filter_map(|it| match it.start(None) {
-                Action::Start { command, .. } => Some(in_background(&command)),
-                _ => None,
-            });
-            [BUS, SERVICES].concat() + &commands.collect::<String>()
+            // They wait until the session can start them.
+            for entry in entries::autostart() {
+                if let Action::Start { app, command } = entry.start(None) {
+                    start_app(&app, &command);
+                }
+            }
+            [BUS, SERVICES].concat()
         }
         Some(command) => format!(
             "ID={}\nDPI={:.0}\n{}{BUS}{command} </dev/null\nexit\n",
@@ -125,13 +134,63 @@ pub fn quote(text: impl AsRef<OsStr>) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-fn in_background(command: &str) -> String {
-    format!("{{ {command}\n}} </dev/null &\n")
+/// Where an app's output is, as a word of a shell command.
+pub fn log_of(app: &str) -> String {
+    format!("\"$XDG_RUNTIME_DIR\"/{}", quote(format!("{app}.log")))
+}
+
+/// Start an app. We hear of it if it fails within ten seconds or crashes: 129, 130 and 143 are the
+/// signals that ask a program to end.
+pub fn start_app(app: &str, command: &str) {
+    let (tag, log) = (quote(app), log_of(app));
+    let script = format!(
+        "export {TAG}={tag}; START=$SECONDS
+{{ {command}
+}} >{log}.pipe 2>&1
+CODE=$?
+case $CODE in
+  0|129|130|143) ;;
+  *) [ $CODE -lt 128 ] && [ $((SECONDS - START)) -ge 10 ] ||
+    dbus-send --session --type=method_call --dest=io.github.localdesktop \
+      / io.github.localdesktop.Stopped string:{tag} int32:$CODE;;
+esac"
+    );
+    let name = format!("{app}.log");
+    thread::spawn(move || {
+        if let Err(error) = run_with_log(&script, &name) {
+            log::warn!("{name}: {error}");
+        }
+    });
+}
+
+/// Run this, and write what comes out of its pipe.
+fn run_with_log(script: &str, name: &str) -> Result<()> {
+    let user = account::current().map_or(0, |it| it.uid);
+    let log = format!("{}/run/user/{user}/{name}", arch_fs_root());
+    let pipe = format!("{log}.pipe");
+    let _ = remove_file(&pipe);
+    let made = mknodat(CWD, &pipe, FileType::Fifo, Mode::from(0o600), 0);
+    run(script);
+    made?;
+    let mut from = File::open(pipe)?;
+    let keep = || {
+        let mut log = File::options().append(true).create(true).open(log)?;
+        while copy(&mut (&from).take(LONGEST_LOG / 16), &mut log)? > 0 {
+            if log.metadata()?.len() > LONGEST_LOG {
+                log.set_len(0)?;
+            }
+        }
+        Ok(())
+    };
+    let kept = keep();
+    // Without a reader, printing would end the app.
+    copy(&mut from, &mut sink())?;
+    kept
 }
 
 /// Run a shell command as the user, in the background.
 pub fn run(command: &str) {
-    tell(&in_background(command));
+    tell(&format!("{{ {command}\n}} </dev/null &\n"));
 }
 
 /// Use this language from now on.

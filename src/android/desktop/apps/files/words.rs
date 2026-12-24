@@ -26,8 +26,23 @@ pub fn count(number: usize, one: &str, many: &str) -> String {
     }
 }
 
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// In the time zone of the phone.
-pub struct Date(libc::tm);
+pub struct Date(pub libc::tm);
 
 impl Date {
     /// `at` in seconds since 1970.
@@ -61,9 +76,6 @@ impl Date {
     }
 
     pub fn in_words(&self) -> String {
-        const MONTHS: [&str; 12] = [
-            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-        ];
         let it = &self.0;
         let is_day = |date: &Self| (date.0.tm_year, date.0.tm_yday) == (it.tm_year, it.tm_yday);
         let now = Self::now();
@@ -74,7 +86,7 @@ impl Date {
         if is_day(&Self::new(unsafe { libc::time(null_mut()) } - 24 * 60 * 60)) {
             return format!("Yesterday {time}");
         }
-        let month = MONTHS[it.tm_mon as usize % 12];
+        let month = &MONTHS[it.tm_mon as usize % 12][..3];
         format!("{} {month} {}", it.tm_mday, it.tm_year + 1900)
     }
 }

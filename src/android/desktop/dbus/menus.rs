@@ -44,6 +44,8 @@ struct App {
     name: String,
     /// Of the menu bar.
     path: String,
+    /// It isn't a menu bar, but the only menu there is.
+    is_single: bool,
     /// GTK has the actions of the app, the window and the menu bar at these paths, and puts these
     /// words before their names.
     actions: Option<[(&'static str, String); 3]>,
@@ -91,18 +93,33 @@ pub enum Remote {
 
 impl Source {
     pub fn canonical(name: String, path: String) -> Self {
-        Self::new(name, path, None)
+        Self::new(name, path, false, None)
+    }
+
+    /// Of an icon in the bar.
+    pub fn single(name: String, path: String) -> Self {
+        Self::new(name, path, true, None)
+    }
+
+    pub fn path(&self) -> &str {
+        &self.0.path
     }
 
     pub fn gtk(name: String, path: String, app: String, window: String) -> Self {
         let actions = [("app", app), ("win", window), ("unity", path.clone())];
-        Self::new(name, path, Some(actions))
+        Self::new(name, path, false, Some(actions))
     }
 
-    fn new(name: String, path: String, actions: Option<[(&'static str, String); 3]>) -> Self {
+    fn new(
+        name: String,
+        path: String,
+        is_single: bool,
+        actions: Option<[(&'static str, String); 3]>,
+    ) -> Self {
         Self(Arc::new(App {
             name,
             path,
+            is_single,
             actions,
             state: Mutex::default(),
         }))
@@ -201,15 +218,24 @@ impl Menus {
                 "children-display",
             ];
             let args = Args::default().signed(0).signed(-1).texts(&properties);
+            let is_single = app.is_single;
             self.ask(
                 app,
                 [&app.path, CANONICAL, "GetLayout"],
                 args,
-                |state, answer| {
+                move |state, answer| {
+                    // The app told of these changes before it answered.
+                    state.stale = false;
                     let layout = answer.get(1).map_or(&[][..], Value::list);
-                    state.menus = match layout {
-                        [_, _, items] => bar(items.list().iter().filter_map(canonical).collect()),
-                        _ => Vec::new(),
+                    let items = layout.get(2).map_or(&[][..], Value::list);
+                    let items = items.iter().filter_map(canonical).collect();
+                    state.menus = match is_single {
+                        true => vec![Menu {
+                            title: String::new(),
+                            items: tidy(items),
+                            remote: Some(Remote::Canonical(0)),
+                        }],
+                        false => bar(items),
                     };
                 },
             );
@@ -227,11 +253,11 @@ impl Menus {
     ) {
         app.state().awaited += 1;
         let (menus, weak) = (self.clone(), Arc::downgrade(app));
-        let taker = move |answer: Vec<Value>| {
+        let taker = move |answer: Option<Vec<Value>>| {
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            take(&mut app.state(), &answer);
+            take(&mut app.state(), &answer.unwrap_or_default());
             let missing = app.state().gtk.missing_groups();
             if !missing.is_empty() {
                 menus.ask_groups(&app, missing);
@@ -275,26 +301,37 @@ impl Menus {
         }
     }
 
-    pub fn open(&self, Source(app): &Source, menu: &Remote) {
-        match menu {
-            Remote::Canonical(id) => {
-                self.event(app, *id, "opened");
-                let (ctx, weak) = (self.ctx.clone(), Arc::downgrade(app));
-                let to = [&app.name, &app.path, CANONICAL, "AboutToShow"];
+    /// Whether the app still has to tell what is in a menu that opened.
+    pub fn is_awaited(&self, Source(app): &Source) -> bool {
+        let state = app.state();
+        state.awaited > 0 || state.stale
+    }
+
+    /// Some apps fill a menu only when it opens. This also fills the menus in it.
+    pub fn open(self: &Arc<Self>, Source(app): &Source, menu: Option<&Remote>, items: &[Item]) {
+        let inner = items.iter().filter_map(|it| match it {
+            Item::Menu(menu) => menu.remote.as_ref(),
+            _ => None,
+        });
+        for menu in menu.into_iter().chain(inner) {
+            if let Remote::Canonical(id) = menu {
                 let args = Args::default().signed(*id);
-                self.connection.call(to, args, move |answer| {
-                    if answer.first().and_then(Value::number) == Some(1) {
-                        weak.upgrade().inspect(|app| app.expire(&ctx));
-                    }
+                let to = [&*app.path, CANONICAL, "AboutToShow"];
+                self.ask(app, to, args, |state, answer| {
+                    state.stale |= answer.first().and_then(Value::number) == Some(1);
                 });
             }
-            Remote::Gtk { action, .. } => {
+        }
+        match menu {
+            Some(Remote::Canonical(id)) => self.event(app, *id, "opened"),
+            Some(Remote::Gtk { action, .. }) => {
                 if let Some((path, name)) = app.find(action) {
                     let args = Args::default().text(name);
                     let args = args.variant(b'b', &Value::Number(1)).no_options();
                     self.tell(app, [path, GTK_ACTIONS, "SetState"], args);
                 }
             }
+            None => {}
         }
     }
 

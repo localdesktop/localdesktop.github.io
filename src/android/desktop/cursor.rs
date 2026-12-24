@@ -4,7 +4,7 @@
 use android_activity::AndroidApp;
 use egui::{
     epaint::Primitive, vec2, ClippedPrimitive, Color32, ColorImage, CursorIcon, Mesh, Pos2, Rect,
-    Vec2,
+    TextureId, Vec2,
 };
 use jni::{
     objects::{JObject, JValue},
@@ -51,17 +51,12 @@ impl Pointer {
                     renderer.load(CURSOR, &shape(*icon, scale)?);
                     self.loaded = Some((*icon, scale));
                 }
-                let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
-                (CURSOR, all, Vec2::splat(SIZE), lines(*icon).0)
+                (CURSOR, whole(), Vec2::splat(SIZE), lines(*icon).0)
             }
         };
-        let mut mesh = Mesh::with_texture(texture);
-        let rect = Rect::from_min_size(at - tip, size);
-        mesh.add_rect_with_uv(screen.snap_rect(rect), uv, Color32::WHITE);
-        Some(ClippedPrimitive {
-            clip_rect: Rect::from_min_size(Pos2::ZERO, screen.size()),
-            primitive: Primitive::Mesh(mesh),
-        })
+        let rect = screen.snap_rect(Rect::from_min_size(at - tip, size));
+        let all = Rect::from_min_size(Pos2::ZERO, screen.size());
+        Some(quad(texture, rect, uv, all))
     }
 
     /// Have Android draw it like this. `redrawn`: the client changed the picture.
@@ -71,7 +66,7 @@ impl Pointer {
         cursor: Cursor,
         redrawn: bool,
         server: &Server,
-        renderer: &Renderer,
+        renderer: &mut Renderer,
     ) {
         let scale = server.pointer_screen().scale;
         let now = Some((cursor, scale));
@@ -85,8 +80,15 @@ impl Pointer {
             Some((Cursor::Picture(surface, tip), _)) => {
                 let surface = server.surfaces.get(&surface.id());
                 let surface = surface.filter(|it| it.has_pixels());
-                let picture = surface.and_then(|it| Some((renderer.read(it.picture?), it.size)));
-                picture.map(|(image, size)| (image, size, *tip))
+                let picture = surface.and_then(|it| Some((it.picture?, it.size)));
+                picture.map(|(picture, size)| {
+                    let (width, height) = picture.size;
+                    let all = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
+                    let shape = [quad(picture.texture, all, whole(), all)];
+                    let pixels = [width as u32, height as u32];
+                    let shot = renderer.shoot(&shape, pixels, 1.0, [0, 0, width, height]);
+                    (renderer.develop(shot), size, *tip)
+                })
             }
             _ => None,
         };
@@ -95,6 +97,21 @@ impl Pointer {
         with_activity(android_app, |env, activity| {
             set_icon(env, activity, picture)
         });
+    }
+}
+
+/// All of a texture.
+fn whole() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0))
+}
+
+/// A part of a texture in this rectangle, for the GPU.
+pub fn quad(texture: TextureId, rect: Rect, uv: Rect, clip_rect: Rect) -> ClippedPrimitive {
+    let mut mesh = Mesh::with_texture(texture);
+    mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
+    ClippedPrimitive {
+        clip_rect,
+        primitive: Primitive::Mesh(mesh),
     }
 }
 

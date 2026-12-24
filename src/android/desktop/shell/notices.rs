@@ -225,6 +225,7 @@ impl Notices {
                 }
                 Request::Open(app) => shared.actions.push(Action::Open(app)),
                 Request::Link(link) => system::open_link(&shared.android_app, &link),
+                Request::Stopped(app, code) => shared.actions.push(Action::Stopped(app, code)),
             }
         }
     }

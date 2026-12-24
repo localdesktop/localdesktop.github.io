@@ -37,6 +37,8 @@ pub struct State {
     /// The way the user's Android writes it, and whether that has "AM" and "PM".
     pub date: String,
     pub is_24_hour: bool,
+    /// 0 is Sunday.
+    pub first_weekday: i32,
     /// In percent, if there is one.
     pub battery: Option<i32>,
     pub charging: bool,
@@ -141,6 +143,10 @@ fn read(env: &mut JNIEnv, activity: &JObject) -> Result<State> {
     let signature = "(Landroid/content/Context;)Z";
     let is_24_hour =
         env.call_static_method(class, "is24HourFormat", signature, &[activity.into()])?;
+    // Unlike Java's own, this one knows the user's choice in Android's settings.
+    let (class, signature) = ("android/icu/util/Calendar", "()Landroid/icu/util/Calendar;");
+    let calendar = env.call_static_method(class, "getInstance", signature, &[])?;
+    let first = env.call_method(calendar.l()?, "getFirstDayOfWeek", "()I", &[])?;
 
     let name = env.new_string("android.intent.action.BATTERY_CHANGED")?;
     let filter = "android/content/IntentFilter";
@@ -168,6 +174,7 @@ fn read(env: &mut JNIEnv, activity: &JObject) -> Result<State> {
     Ok(State {
         date,
         is_24_hour: is_24_hour.z()?,
+        first_weekday: first.i()? - 1,
         battery: (level * 100).checked_div(scale),
         charging: plugged != 0,
         volume: volume("getStreamVolume")?,

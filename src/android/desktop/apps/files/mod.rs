@@ -30,13 +30,13 @@ use self::{
     dialogs::Dialog,
     folder::{File, Tools, PLACES},
     jobs::{Answer, Change, Origin, Task},
-    linux::Linux,
     tab::{Gate, Renaming, Tab},
     thumbnails::Thumbnails,
 };
 pub use self::{
     dialogs::{confirm, QUESTION},
     jobs::{name, Job, News},
+    linux::Linux,
 };
 use super::{App, OurApp, SHELL};
 use crate::android::{

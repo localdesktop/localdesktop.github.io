@@ -83,7 +83,7 @@ impl Desktop {
 }
 
 /// With the app Linux has for it.
-fn open(what: &str) -> Action {
+pub fn open(what: &str) -> Action {
     Action::Run(format!("xdg-open {}", quote(what)))
 }
 

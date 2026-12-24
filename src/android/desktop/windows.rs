@@ -764,7 +764,10 @@ impl Server {
 
     pub fn close(&mut self, id: WindowId) {
         match self.find(id).map(|it| &it.content) {
-            Some(Content::Client(client)) => client.close(),
+            Some(Content::Client(client)) => {
+                client.close();
+                self.ping(&client.surface.clone());
+            }
             Some(Content::App(app)) => {
                 let may_close = app.borrow_mut().may_close();
                 if may_close {

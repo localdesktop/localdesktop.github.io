@@ -1,6 +1,4 @@
-//! The clock and the state of the device in the bar, and the menu behind them.
-
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+//! The state of the device in the bar, and the menu behind it.
 
 use android_activity::AndroidApp;
 use egui::{
@@ -12,7 +10,7 @@ use super::{icons, notices::Notices, theme, widgets, Action, Shared};
 use crate::android::{
     bridges::{self, Door},
     desktop::{
-        apps::{files::words::Date, OurApp},
+        apps::OurApp,
         dbus::{players::Player, Bus},
         pictures,
         system::{self, Network},
@@ -29,31 +27,19 @@ const LOW: Color32 = Color32::from_rgb(0xe5, 0x53, 0x4b);
 /// Its part of the bar, and the menu below it.
 pub fn button(ui: &mut Ui, shared: &mut Shared, notices: &mut Notices) {
     system::refresh();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let next_minute = 60_000 - now.unwrap_or_default().as_millis() as u64 % 60_000;
-    ui.ctx()
-        .request_repaint_after(Duration::from_millis(next_minute));
-
     let Some(state) = system::state() else {
         return;
     };
     let unseen = notices.unseen();
     let color = theme::LIGHT;
-    let time = ui
-        .painter()
-        .layout_no_wrap(Date::now().time(), theme::font(), color);
     let symbols = 2 + i32::from(state.battery.is_some()) + i32::from(unseen > 0);
-    let size = vec2(
-        symbols as f32 * STEP + time.size().x + 32.0,
-        ui.available_height(),
-    );
+    let size = vec2(symbols as f32 * STEP + 16.0, ui.available_height());
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
 
     let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
-    let below = rect.with_max_x(rect.right() - 4.0);
-    let ground = below.shrink2(vec2(0.0, 4.0));
+    let ground = rect.shrink2(vec2(0.0, 4.0));
     widgets::ground(ui, &response, ground, color, open);
-    let mut at = pos2(rect.left() + 24.0, rect.center().y);
+    let mut at = pos2(rect.left() + 22.0, rect.center().y);
     if unseen > 0 {
         icons::paint(ui, "bell", at, 18.0, color);
         at.x += STEP;
@@ -65,17 +51,12 @@ pub fn button(ui: &mut Ui, shared: &mut Shared, notices: &mut Notices) {
     at.x += STEP;
     if let Some(percent) = state.battery {
         battery(ui, at, percent, state.charging, color);
-        at.x += STEP;
     }
-    let right = pos2(rect.right() - 14.0, at.y);
-    let at = right - vec2(time.size().x, time.size().y / 2.0);
-    ui.painter().galley(at, time, color);
 
     let screen = ui.ctx().content_rect();
     let around = 46.0;
     Popup::from_toggle_button_response(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .anchor(below)
         .align(RectAlign::BOTTOM_END)
         .align_alternatives(&[])
         .gap(2.0)

@@ -3,6 +3,7 @@
 
 pub mod menus;
 pub mod players;
+pub mod tray;
 mod wire;
 
 use std::{
@@ -21,20 +22,26 @@ use egui::{Color32, ColorImage, Context, TextureFilter, TextureHandle, TextureOp
 use self::{
     menus::{Menus, Remote, Source},
     players::Players,
+    tray::Tray,
     wire::{Args, Connection, Field, Kind, Message, Value},
 };
-use super::{apps::OurApp, menus::Menu, pictures::host_path};
+use super::{
+    apps::OurApp,
+    menus::{Item, Menu},
+    pictures::host_path,
+};
 use crate::{
     android::proot::{account, desktops, setup::write_file},
     core::config::arch_fs_root,
 };
 
-const NAMES: [&str; 4] = [
+const NAMES: [&str; 5] = [
     "org.freedesktop.Notifications",
     "org.freedesktop.FileManager1",
     "io.github.localdesktop",
     // Apps only tell their menus, and hide their own, while someone has this name.
     "com.canonical.AppMenu.Registrar",
+    tray::WATCHER,
 ];
 
 /// Links that Android has better apps for.
@@ -51,6 +58,8 @@ pub enum Request {
     Open(OurApp),
     /// It is for an app of Android.
     Link(String),
+    /// The app with this id ended with this code: see `session::start_app`.
+    Stopped(String, i64),
 }
 
 /// A notification.
@@ -79,6 +88,7 @@ pub struct Bus {
     connection: Arc<Connection>,
     menus: Arc<Menus>,
     pub players: Arc<Players>,
+    pub tray: Arc<Tray>,
 }
 
 impl Bus {
@@ -87,11 +97,13 @@ impl Bus {
         let connection = Arc::new(Connection::default());
         let menus = Arc::new(Menus::new(connection.clone(), ctx.clone()));
         let players = Arc::new(Players::new(connection.clone(), ctx.clone()));
+        let tray = Arc::new(Tray::new(connection.clone(), ctx.clone()));
         let (sender, requests) = channel();
         let mut service = Service {
             connection: connection.clone(),
             menus: menus.clone(),
             players: players.clone(),
+            tray: tray.clone(),
             requests: sender,
             ctx: ctx.clone(),
             last_id: 0,
@@ -116,6 +128,7 @@ impl Bus {
             connection,
             menus,
             players,
+            tray,
         }
     }
 
@@ -124,9 +137,12 @@ impl Bus {
         self.menus.of(source)
     }
 
-    /// Some apps fill a menu only when it opens.
-    pub fn open_menu(&self, source: &Source, menu: &Remote) {
-        self.menus.open(source, menu);
+    pub fn open_menu(&self, source: &Source, menu: Option<&Remote>, items: &[Item]) {
+        self.menus.open(source, menu, items);
+    }
+
+    pub fn is_awaited(&self, source: &Source) -> bool {
+        self.menus.is_awaited(source)
     }
 
     pub fn choose(&self, source: &Source, command: &Remote) {
@@ -178,7 +194,7 @@ pub fn notify(title: &str, replaces: u32) -> Result<u32> {
     let (sender, answer) = channel();
     let call = [name, "/org/freedesktop/Notifications", name, "Notify"];
     connection.call(call, args, move |reply| {
-        let _ = sender.send(reply.first().and_then(Value::number));
+        let _ = sender.send(reply.and_then(|it| it.first()?.number()));
     });
     loop {
         connection.take(wire::read(&mut reader)?);
@@ -201,6 +217,7 @@ struct Service {
     connection: Arc<Connection>,
     menus: Arc<Menus>,
     players: Arc<Players>,
+    tray: Arc<Tray>,
     requests: Sender<Request>,
     ctx: Context,
     last_id: u32,
@@ -213,7 +230,10 @@ impl Service {
             let args = Args::default().text(name).number(2);
             self.connection.call_bus("RequestName", args);
         }
-        for interface in menus::INTERFACES {
+        // Those of the last bus.
+        self.tray.retain(|_| false);
+        let bus = "org.freedesktop.DBus',member='NameOwnerChanged',arg2='";
+        for interface in menus::INTERFACES.iter().chain(&[tray::ITEM, bus]) {
             let rule = format!("type='signal',interface='{interface}'");
             self.connection
                 .call_bus("AddMatch", Args::default().text(&rule));
@@ -230,6 +250,7 @@ impl Service {
                 Kind::Signal => {
                     self.menus.changed(&message);
                     self.players.changed(&message);
+                    self.tray.changed(&message);
                 }
                 Kind::Reply | Kind::Error => self.connection.take(message),
             }
@@ -294,7 +315,26 @@ impl Service {
                     self.ask(Request::Link(link.into()));
                 }
             }
+            "Stopped" => {
+                if let [Value::Text(app), Value::Number(code)] = &call.args[..] {
+                    self.ask(Request::Stopped(app.clone(), *code));
+                }
+            }
             "Ping" => {}
+            "RegisterStatusNotifierItem" => {
+                let at = first.and_then(Value::text).unwrap_or_default();
+                self.tray.add(&call.sender, at);
+            }
+            "Introspect" if call.path == "/StatusNotifierWatcher" => {
+                answer = answer.text(tray::DESCRIPTION);
+            }
+            "Get" => match call.args.get(1).and_then(Value::text) {
+                Some("IsStatusNotifierHostRegistered") => {
+                    answer = answer.variant(b'b', &Value::Number(1));
+                }
+                Some("ProtocolVersion") => answer = answer.variant(b'i', &Value::Number(0)),
+                _ => return Err("org.freedesktop.DBus.Error.UnknownProperty"),
+            },
             _ => return Err("org.freedesktop.DBus.Error.UnknownMethod"),
         }
         Ok(answer)

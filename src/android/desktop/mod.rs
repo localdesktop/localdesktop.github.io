@@ -2,6 +2,7 @@
 
 pub mod android_apps;
 mod apps;
+mod capture;
 mod cursor;
 pub mod dbus;
 mod entries;
@@ -14,6 +15,7 @@ mod language;
 mod menus;
 mod pictures;
 mod places;
+mod processes;
 mod render;
 mod server;
 mod session;
@@ -951,11 +953,14 @@ impl Desktop {
             self.server.hover(None);
             self.over = Over::Nothing;
         }
+        self.develop_picture();
         self.route_keys();
         self.poll_repeat();
         if self.server.stale_layout {
             self.hover_again();
         }
+
+        let hang = self.server.check_pings();
 
         let refreshed = self.frame_clock.tick();
         // While there is nothing to draw to, clients get no frame callbacks and stop drawing.
@@ -1009,6 +1014,7 @@ impl Desktop {
             self.pen_gone_at,
             repeat,
             repaint,
+            hang,
             keyboard,
             away,
             self.hidden_frame().filter(|_| showing),
@@ -1067,7 +1073,7 @@ impl Desktop {
                 cursor,
                 redrawn,
                 &self.server,
-                &self.renderer,
+                &mut self.renderer,
             );
         }
     }
@@ -1092,8 +1098,12 @@ impl Desktop {
             return;
         }
         if due {
+            let picture = self.asked_picture();
             self.shell.draw(&mut self.server, &mut self.renderer);
             self.run_commands();
+            if let Some(view) = picture {
+                self.take_picture(view);
+            }
         }
         self.drawn_since_refresh = true;
         let cursor = self.cursor();

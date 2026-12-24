@@ -1,6 +1,7 @@
 //! Everything on the desktop that we draw: windows, the bar, the dock, menus and our own apps.
 
 pub mod bar;
+mod calendar;
 pub mod clipboard;
 mod dock;
 mod drag;
@@ -14,12 +15,15 @@ pub mod layout;
 mod notices;
 pub mod pan;
 mod phone;
+mod quit;
+mod screenshot;
 pub mod shortcuts;
 mod spaces;
 mod split;
 mod status;
 mod switcher;
 pub mod theme;
+mod tray;
 pub mod widgets;
 
 use std::{
@@ -35,13 +39,14 @@ use android_activity::AndroidApp;
 use egui::{
     epaint::{MarginF32, Primitive},
     vec2, Align2, Area, ClippedPrimitive, Color32, Context, CursorIcon, Event, IMEPurpose, Id,
-    LayerId, Order, PlatformOutput, Pos2, RawInput, Rect, SafeAreaInsets, Sense, TextureHandle,
-    Theme, Vec2, ViewportId, ViewportInfo,
+    LayerId, Order, PlatformOutput, Popup, Pos2, RawInput, Rect, SafeAreaInsets, Sense,
+    TextureHandle, Theme, Vec2, ViewportId, ViewportInfo,
 };
 
 use self::{
     bar::Bar, clipboard::Panel, dock::Dock, drag::Arrival, frame::Looks, launcher::Launcher,
-    notices::Notices, pan::Pan, shortcuts::Shortcuts, spaces::Slides, switcher::Switcher,
+    notices::Notices, pan::Pan, quit::List, screenshot::Camera, shortcuts::Shortcuts,
+    spaces::Slides, switcher::Switcher,
 };
 use super::{
     android_apps,
@@ -102,6 +107,11 @@ pub enum Action {
     Restart,
     /// End everything. The next start is with an empty desktop.
     Quit,
+    Screenshot(screenshot::Subject),
+    /// End the app with this id at once.
+    ForceQuit(String),
+    /// It ended by itself, with this code.
+    Stopped(String, i64),
 }
 
 /// What the parts of the shell and our apps have in common.
@@ -121,6 +131,8 @@ pub struct Shared {
     pub records: bool,
     /// Those that were pressed: see `Keyboard::shortcut`.
     pub recorded: Option<String>,
+    /// The windows of apps that don't answer.
+    pub hanging: Vec<WindowId>,
 }
 
 /// Of the apps it opens again: Android ends us if we have more than 32 processes.
@@ -147,6 +159,10 @@ pub struct Shell {
     shortcuts: Shortcuts,
     arrivals: Vec<Arrival>,
     clipboard: Option<Panel>,
+    camera: Camera,
+    list: Option<List>,
+    /// When the user ended an app.
+    ended: Option<Instant>,
     /// For the next pass.
     pub events: Vec<Event>,
     /// See `Action::Press`.
@@ -198,6 +214,7 @@ impl Shell {
                 history: History::load(),
                 records: false,
                 recorded: None,
+                hanging: Vec::new(),
             },
             menus_on: PHONE,
             resizes: false,
@@ -213,6 +230,9 @@ impl Shell {
             shortcuts: Shortcuts::default(),
             arrivals: Vec::new(),
             clipboard: None,
+            camera: Camera::default(),
+            list: None,
+            ended: None,
             events: Vec::new(),
             presses: Vec::new(),
             shapes: Vec::new(),
@@ -270,7 +290,7 @@ impl Shell {
 
     /// Something that is above the windows, and needs the keys itself.
     fn covers_windows(&self) -> bool {
-        self.launcher.open || self.switcher.takes_keys()
+        self.launcher.open || self.switcher.takes_keys() || self.camera.is_choosing()
     }
 
     pub fn draw(&mut self, server: &mut Server, renderer: &mut Renderer) {
@@ -389,7 +409,10 @@ impl Shell {
         self.switcher.open &= !self.launcher.open;
         self.launcher.show(ctx, server, shared);
         self.notices.show(ctx, server, shared);
+        self.hanging(ctx, server);
         self.show_clipboard(ctx, server);
+        self.show_list(ctx, server);
+        self.screenshots(ctx, server);
         self.drag(ctx, server);
         self.order(ctx, server);
         for window in &server.windows {
@@ -559,8 +582,8 @@ impl Shell {
             Action::Run(command) => session::run(&command),
             Action::Start { app, command } => {
                 let now = self.ctx.input(|it| it.time);
+                session::start_app(&app, &command);
                 self.dock.starts(app, now, server.last_window);
-                session::run(&command);
             }
             Action::StartInAndroid(activity) => {
                 android_apps::start(&self.shared.android_app, &activity);
@@ -578,6 +601,12 @@ impl Shell {
                 server.places.quits = true;
                 system::quit(&self.shared.android_app);
             }
+            Action::Screenshot(subject) => {
+                Popup::close_all(&self.ctx);
+                self.camera.ask(subject);
+            }
+            Action::ForceQuit(app) => self.force_quit(app, server),
+            Action::Stopped(app, code) => self.stopped(&app, code),
         }
         server.stale_layout = true;
     }

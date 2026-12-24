@@ -203,6 +203,9 @@ impl Server {
             pointer.button(serial, time, button, state);
             frame(pointer);
         }
+        if pressed {
+            self.ping(&surface.clone());
+        }
     }
 
     /// Scroll by this many notches of a wheel or points of fingers, positive right and down. Zero
@@ -273,6 +276,9 @@ impl Server {
         };
         for keyboard in of(&self.seat.keyboards, focus) {
             keyboard.key(serial, time, scancode, state);
+        }
+        if pressed {
+            self.ping(&focus.clone());
         }
     }
 

@@ -16,6 +16,7 @@ mod menus;
 mod output;
 mod pen;
 mod pinch;
+mod ping;
 mod popup;
 mod seat;
 mod surface;
@@ -103,6 +104,7 @@ pub struct Server {
     pub pens: Pens,
     /// The screen stays on while one of these surfaces is there to see, such as that of a video.
     inhibitors: Vec<(ZwpIdleInhibitorV1, WlSurface)>,
+    pings: ping::Pings,
     pub data: Data,
     pub text: TextInputs,
     pub grab: Option<Grab>,
@@ -170,6 +172,7 @@ impl Server {
             pinches: Pinches::default(),
             pens: Pens::default(),
             inhibitors: Vec::new(),
+            pings: ping::Pings::default(),
             data: Data::default(),
             text: TextInputs::default(),
             grab: None,

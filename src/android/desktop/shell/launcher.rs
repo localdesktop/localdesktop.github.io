@@ -12,7 +12,7 @@ use crate::android::desktop::{
     entries::{is_new_window, Entry},
     pictures,
     server::Server,
-    windows::{Window, WindowId},
+    windows::{Content, Window, WindowId},
 };
 
 /// Seconds to come and go.
@@ -345,7 +345,14 @@ pub fn app_menu(ui: &mut Ui, entry: Option<&Entry>, windows: &[&Window], shared:
     if entry.is_some() {
         widgets::menu_gap(ui);
     }
-    if widgets::menu_item(ui, "Quit") {
+    let hangs = windows.iter().any(|it| shared.hanging.contains(&it.id));
+    let is_linux = matches!(windows[0].content, Content::Client(_));
+    if is_linux && (hangs || ui.input(|it| it.modifiers.alt)) {
+        if widgets::menu_item(ui, "Force quit") {
+            let (app, _) = shared.entries.app_of(windows[0]);
+            shared.actions.push(Action::ForceQuit(app));
+        }
+    } else if widgets::menu_item(ui, "Quit") {
         let actions = windows.iter().map(|it| Action::Close(it.id));
         shared.actions.extend(actions);
     }
