@@ -1,100 +1,92 @@
 ---
 title: Building the app
-description: Build the Local Desktop APK from source on macOS, Linux, Windows, Docker or Termux, and how releases are made from pull request labels.
+description: Build the Local Desktop APK from source on macOS, Linux or Windows, in Docker, or on the phone itself.
 ---
 
-Local Desktop is one Rust crate, plus a few Java classes, packaged into an APK by `cargo apk`, our own builder in `apk/`. This page shows how to build it on a computer, in Docker, or on your phone.
+```bash
+git clone https://github.com/localdesktop/localdesktop.github.io.git
+cd localdesktop.github.io
+cargo apk run
+```
+
+This builds a debug APK, installs it on the connected phone and starts it. Run it in the root of the repository, where `cargo apk` is an alias for our own builder in `apk/`.
 
 ## What you need
 
-- [Rust](https://www.rust-lang.org/tools/install), with the Android target: `rustup target add aarch64-linux-android`
-- The Android NDK. `cargo apk` finds it through `ANDROID_NDK_HOME` (or `ANDROID_NDK_ROOT`), then the newest one in `$ANDROID_HOME/ndk/`, then Homebrew's `android-ndk` (`brew install android-ndk`).
-- `adb` (Android platform-tools) to install the app.
+- **[Rust](https://www.rust-lang.org/tools/install)** with Android's target: `rustup target add aarch64-linux-android`
+- **The Android NDK**, for example with `brew install android-ndk` or from Android Studio. `cargo apk` looks at `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK` and `NDK_HOME`, then takes the newest one in the SDK's `ndk` folder, then Homebrew's.
+- **`adb`**, to install the app.
+- **An arm64 phone or emulator** with Android 7 or newer.
 
-You don't need a JDK, Gradle or the Android SDK, unless you change the Java code (see [Changing the Java code](#changing-the-java-code)).
-
-:::tip
-If you use VS Code or Cursor, the [Local Desktop Dev extension](/docs/developer/using-the-maintainer-tools) has a **Doctor** that checks all of this for you and tells you what's missing.
-:::
+A JDK, Gradle and the Android SDK are only for [changes to the Java code](#java).
 
 ## Build
 
-1. Clone the repository:
-
-   ```bash
-   git clone https://github.com/localdesktop/localdesktop.github.io.git
-   cd localdesktop.github.io
-   ```
-
-2. Build a debug APK:
-
-   ```bash
-   cargo apk
-   ```
-
-   Or a release APK:
-
-   ```bash
-   cargo apk --release
-   ```
-
-   Run it from the repository root: `cargo apk` is an alias in `.cargo/config.toml` for the builder in `apk/`.
-
-The APKs are in `target/apk/debug/localdesktop.apk` and `target/apk/release/localdesktop.apk` (in cargo's target directory, if you moved it with `CARGO_TARGET_DIR`).
-
-| Command | What it does |
+| Command | What you get |
 |---|---|
-| `cargo apk` | Builds a debug APK |
-| `cargo apk --release` | Builds a release APK |
-| `cargo apk --aab` | Builds an Android App Bundle (`.aab`) for Google Play instead |
-| `cargo apk run` | Builds, installs with `adb install -r` and starts the app |
-| `cargo apk dex` | Recompiles the Java code, see [below](#changing-the-java-code) |
+| `cargo apk` | `target/apk/debug/localdesktop.apk` |
+| `cargo apk --release` | `target/apk/release/localdesktop.apk` |
+| `cargo apk --release --aab` | `target/apk/release/localdesktop.aab`, for Google Play |
+| `cargo apk run` | A debug APK, installed and started |
+| `cargo apk dex` | The Java code, compiled again |
 
-Building also takes `--debuggable` or `--no-debuggable` (by default only non-release builds are debuggable, which `run-as` and LLDB need) and `-o <path>`. `cargo apk --help` lists every option.
+| Option | What it does |
+|---|---|
+| `--debuggable`, `--no-debuggable` | Allows `run-as` and debuggers. On, except with `--release` |
+| `--keystore <file>` | [Signs](#signing) with your key |
+| `-o <file>` | Writes the package somewhere else |
 
-`cargo apk` also builds our PRoot (the `proot/` package) in release, even for a debug APK, and packages it as `libproot_rs.so` and `libproot_rs_loader.so`. That's the `bins` entry of `[package.metadata.android]` in `Cargo.toml`, next to the assets it packages. The Android manifest is `src/android/AndroidManifest.xml` and the resources are in `src/android/res/`.
+`target` is cargo's target directory, so `CARGO_TARGET_DIR` moves the packages too. The library with all symbols, for a debugger, is `target/aarch64-linux-android/debug/liblocaldesktop.so`.
 
-For a debug build, the unstripped app library (with symbols, for a debugger or a crash report) is `target/aarch64-linux-android/debug/liblocaldesktop.so`.
+PRoot is always built in release, also for a debug APK.
 
-Install it with `adb install -r <apk>`, or use `cargo apk run`. Only arm64 devices are supported.
+## Signing
 
-### Signing
+Without `--keystore`, the key is `~/.android/debug.keystore`, the one of Android Studio. If you have none, it is a debug key that is in the repository.
 
-By default `cargo apk` signs with `~/.android/debug.keystore`, the key Android Studio and Gradle use, so an existing debug install upgrades in place. Without that file it uses a public debug key. To sign with your own key, pass `--keystore <file>` (PKCS#12 or JKS, passwords in `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`, alias in `ANDROID_KEY_ALIAS`).
+Your own key can be a PKCS#12 or JKS file. Its passwords come from `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_PASSWORD`, its alias from `ANDROID_KEY_ALIAS`.
 
-:::danger
-If `adb install` fails with a signature mismatch (for example, a debug build over a release from GitHub), **don't uninstall the app** unless you are ready to lose its data. Uninstalling deletes Arch Linux and everything in it. `cargo apk run` stops there for the same reason.
+:::danger[Never uninstall the app to get past a signature error]
+Android only updates an app with the same key, so a debug build doesn't install over a release. Uninstalling deletes Arch Linux with all its files. `cargo apk run` stops instead.
 :::
 
-### Changing the Java code
+To test a change on a phone with the release, take the [APK that GitHub signs](/docs/developer/contributing#what-happens-after-you-label-it). The label of the pull request also makes the releases.
 
-The Java classes in `src/android/java/` are compiled into `src/android/dex/classes.dex`, which is committed, so most builds don't need a JDK. When the Java code changes, `cargo apk` recompiles it if a JDK and the Android SDK's build-tools are installed, and tells you what's missing otherwise. `cargo apk dex` recompiles it on demand. Commit `classes.dex` and `sources.sha256` with your Java change.
+## Java
 
-### With Docker
+The classes in `src/android/java/` are in the repository as `src/android/dex/classes.dex` too, so most builds need no JDK. After a change, `cargo apk` compiles them with `javac`, and with the build-tools and a platform from the Android SDK. If one is missing, it stops and says which.
 
-`make build-docker` builds a release APK inside Docker (Rust and the NDK are set up in the `Dockerfile`), then copies it to `localdesktop.apk`. Use it if you don't want to install the toolchain.
+Commit `classes.dex` and `sources.sha256` with your change.
 
-## Release builds
+## Docker
 
-You don't build releases yourself: GitHub Actions builds and signs them from the label on your pull request. See [Contributing](/docs/developer/contributing#the-release-label).
+```bash
+make build-docker
+```
 
-## FAQ
+Rust and the NDK stay in the image. The release APK is `localdesktop.apk` in the root of the repository.
 
-### Can I test a release-signed APK from a PR?
+## On the phone
 
-Yes, see [Contributing](/docs/developer/contributing#what-happens-after-you-label-it).
-
-### Can I build on Termux?
-
-Yes, right on your phone. See [Anyone Can Code](/blog/2026/02/28/anyone-can-code) for the whole story.
-
-On Android, `cargo apk` uses Termux's own toolchain, so Rust is all you need:
+In [Termux](https://termux.dev/), Rust is all you need:
 
 ```bash
 pkg i rust
 cargo apk --release
+termux-open target/apk/release/localdesktop.apk
 ```
 
-### Can I build inside Local Desktop, or Termux + `proot-distro`?
+It doesn't work inside Local Desktop or `proot-distro`: there `cargo apk` needs the NDK, which Google doesn't publish for ARM64 Linux. [Anyone can code](/blog/2026/02/28/anyone-can-code) has the whole story.
 
-Not easily. Inside a Linux distro `cargo apk` cross-compiles with the NDK, and Google doesn't publish the NDK for ARM64 Linux. Use Termux on the same phone instead, it's the path we test.
+## Other platforms
+
+Only `arm64-v8a` works. Nobody has finished a port to another processor. These parts are made for arm64:
+
+| Part | Where |
+|---|---|
+| The compiler's target | `TRIPLE` in `apk/src/native.rs` |
+| The folder of the libraries | `lib/arm64-v8a/` in `apk/src/main.rs`, and `native` in `apk/src/res/pb.rs` for bundles |
+| PRoot, with its registers and system calls | `proot/src/arch.rs` |
+| The loader, with its assembly | `proot/src/bin/proot-rs-loader.rs` |
+| The program that tests PRoot | `assets/ld-linux-aarch64.so.1` |
+| The download of Arch Linux | `ARCH_FS_ARCHIVE` in `src/core/config.rs` |

@@ -532,6 +532,12 @@ img[src$="#step"] {
   border-radius: clamp(0.875rem, 2vw, 1.375rem);
 }
 
+@media (min-width: 761px) {
+  p:has(img[src$="#step"]:nth-child(3):last-child) img {
+    max-width: calc((100% - 2.5rem) / 3);
+  }
+}
+
 /* A table of pictures: no head, captions below, and fewer in a row on a phone */
 .markdown table:has(td > img) thead {
   display: none;
@@ -570,6 +576,11 @@ a[class*="tag_"] {
 }
 
 @media (max-width: 760px) {
+  .markdown :is(th, td) {
+    padding: 0.5rem;
+    font-size: 0.875rem;
+  }
+
   .navbar {
     padding: 0 0.875rem;
   }

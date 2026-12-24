@@ -3,8 +3,6 @@ title: Cheat sheet
 description: Wayland on one page. The messages of a window in order, protocol errors and what they mean, common symptoms and their causes, tools and environment variables, a glossary, who is who, and good things to read next.
 ---
 
-Everything you will want to look up again, on one page.
-
 ## The life of a window
 
 1. `wl_display.get_registry`, `wl_display.sync`: wait for `done`, then you know all globals.
@@ -19,7 +17,9 @@ Everything you will want to look up again, on one page.
 
 ## Errors, and what they mean
 
-After an error the compositor hangs up. The mistake is in a request that you sent *before*, so look at the end of the `WAYLAND_DEBUG=1` log. Each text here is from a real compositor (Weston 16), to which we sent the mistake on purpose. Others word them differently, but the object and the code are nearly always the same.
+The mistake is in a request that you sent *before* the error, so look at the end of the `WAYLAND_DEBUG=1` log. We sent each of these mistakes to Weston 16. Other compositors word them differently, but the object and the code are nearly always the same.
+
+<Filter label="Find an error">
 
 | Object, code, text | What happened |
 |---|---|
@@ -34,9 +34,11 @@ After an error the compositor hangs up. The mistake is in a request that you sen
 | `xdg_surface`, 3: "xdg_surface has never been configured" | You showed a picture before you answered the first `configure` with `ack_configure` |
 | `xdg_wm_base`, 4: "Wrong configure serial: 12345" | `ack_configure` with a serial that never came, or that you already used. The protocol file has another code for it, `xdg_surface`, 4, so you may see that one too |
 
-Two more come from the libraries of the app, not from the compositor:
+</Filter>
 
-- **"Broken pipe"**: the connection is gone. Either the compositor ended, or it hung up because of an error. Look for that error above this line.
+Two more come from the libraries of the app:
+
+- **"Broken pipe"**: the compositor ended, or it hung up because of an error. Look for that error above this line.
 - **"Error 22 (Invalid argument) dispatching to Wayland display"**: libwayland is confused by a message. We saw it when an app went on although a global was missing.
 
 ## It doesn't work, and there is no error
@@ -68,6 +70,8 @@ Two more come from the libraries of the app, not from the compositor:
 
 ## Glossary
 
+<Filter label="Find a word">
+
 - **App ID**: a name like `org.example.Editor`. The desktop uses it to find the icon and to group windows.
 - **Buffer**: a finished picture, in memory that both sides can see.
 - **Client**: the app.
@@ -98,6 +102,8 @@ Two more come from the libraries of the app, not from the compositor:
 - **Toplevel**: a normal window.
 - **Xwayland**: an X server for old apps, which is a Wayland app itself.
 
+</Filter>
+
 ## Who is who
 
 | Name | What it is |
@@ -105,17 +111,16 @@ Two more come from the libraries of the app, not from the compositor:
 | Mutter, KWin, Sway, niri | Compositors. Mutter belongs to GNOME, KWin to KDE Plasma |
 | Weston | The compositor of the Wayland project itself, for trying things out |
 | wlroots, Smithay | Libraries for writing a compositor, in C and in Rust. Sway uses wlroots, niri uses Smithay |
-| libwayland | The C library that turns function calls into messages and back. Nearly all apps and compositors use it, but nobody has to |
+| libwayland | The C library that turns function calls into messages and back. Nearly all apps and compositors use it |
 | wayland-protocols | A collection of protocol files, for everything the core of Wayland doesn't have |
-| GTK, Qt, SDL, winit | Toolkits. They speak Wayland for the app, so most app developers never see it |
+| GTK, Qt, SDL, winit | Toolkits. They speak Wayland for the app |
 | Mesa, EGL, Vulkan | The graphics drivers and their interfaces. They hand pictures from the graphics chip to the compositor |
 | libinput, xkbcommon | Help compositors with mice and touchpads, and everybody with keyboard layouts |
-| Xwayland | An X server that is a Wayland app. It lets old X11 apps run on a Wayland desktop |
 
 ## What to read next
 
-- [wayland.app](https://wayland.app/protocols/): all protocols on readable pages. Keep it open while you work.
-- [The Wayland Protocol, by Drew DeVault](https://wayland-book.com/): a short book with examples in C and libwayland. Read it if you want to use the library.
+- [wayland.app](https://wayland.app/protocols/): all protocols on readable pages.
+- [The Wayland Protocol, by Drew DeVault](https://wayland-book.com/): a short book with examples in C and libwayland.
 - [The official documentation](https://wayland.freedesktop.org/docs/book/): the exact rules. Its [chapter on the wire format](https://wayland.freedesktop.org/docs/book/Protocol.html) is what our `send` and `receive` follow.
 - [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols): the files themselves, and how a new protocol comes to life.
 - [Writing a Wayland rendering loop](https://emersion.fr/blog/2018/wayland-rendering-loop/), [Introduction to damage tracking](https://emersion.fr/blog/2019/intro-to-damage-tracking/) and [Wayland clipboard and drag & drop](https://emersion.fr/blog/2020/wayland-clipboard-drag-and-drop/): three short articles by a maintainer of wlroots.

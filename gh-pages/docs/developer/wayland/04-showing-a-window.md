@@ -3,21 +3,19 @@ title: Showing a window
 description: Surfaces, commits, shared memory buffers, damage, frame callbacks and scaling in Wayland, and a window in Rust that does it all without a library.
 ---
 
-After this page you have an animated window on your screen, and you know what happens to each of its pictures.
-
 ## A surface, and two more objects
 
-A **surface** (`wl_surface`) is a rectangle that can show pixels. It is the heart of Wayland: windows, menus, mouse pointers and the picture you drag along during drag and drop are all surfaces.
+A **surface** (`wl_surface`) is a rectangle that can show pixels. It is the heart of Wayland: windows, menus, mouse pointers and the picture you drag along are all surfaces.
 
-What a surface is used for is its **role**. To be a window, it needs two more objects:
+What a surface is used for is its **role**. To be a window, it needs two more objects, from the extension `xdg-shell`:
 
-![wl_compositor creates wl_surface. wl_shm creates wl_shm_pool, which creates wl_buffer. xdg_wm_base creates xdg_surface, which creates xdg_toplevel or xdg_popup. wl_seat creates wl_pointer, wl_keyboard and wl_touch.](/img/wayland/objects.svg)
+![Which object creates which](/img/wayland/objects.svg)
 
 - `wl_surface` has the pixels.
 - `xdg_surface` has what windows and menus have in common.
 - `xdg_toplevel` is a window, with a title and a close button.
 
-The last two come from the extension `xdg-shell`. This is the start of `src/bin/window.rs`. The rest of `main` comes further down, so wait with compiling until the end of this page:
+This is the start of `src/bin/window.rs`. It compiles when you have the whole page:
 
 ```rust title="src/bin/window.rs"
 use std::{
@@ -56,31 +54,31 @@ fn main() {
     wire.send(surface, 6, &[]);
 ```
 
-We bind `wl_compositor` in version 4 because one request that we need, `damage_buffer`, came with it.
+We bind `wl_compositor` in version 4, because `damage_buffer` came with it.
 
-If the last few lines look familiar: they are the ones from the log on the last page. The commit at the end has no picture yet. It asks the compositor how big the window should be, and [the next page](/docs/developer/wayland/behaving-like-a-window) is about its answer.
+The commit has no picture yet. It asks the compositor how big the window should be, and the [next page](/docs/developer/wayland/behaving-like-a-window) is about its answer.
 
 ## Nothing happens until you commit
 
-When you resize a window, a lot has to change together: the picture, its size, and the area that changed. If the compositor drew the screen in the middle of that, you would see half of it.
+When you resize a window, the picture, its size and the area that changed have to change together. If the compositor drew the screen in the middle of that, you would see half of it.
 
 So requests to a surface are only notes. They collect in the **pending** state. `wl_surface.commit` turns all of them into the **current** state, in one step.
 
-![attach, damage, set_buffer_scale and frame only change the pending state. The commit makes all of it current at once.](/img/wayland/commit.svg)
+![A commit makes all changes current at once](/img/wayland/commit.svg)
 
-The descriptions call this "double-buffered". Forgetting the commit is the most common mistake in Wayland. Nothing happens and nothing complains.
+The descriptions call this "double-buffered". Forgetting the commit is the most common mistake in Wayland: nothing happens, and nothing complains.
 
 ## A picture is a file
 
-Where do the pixels come from? The simplest way is `wl_shm`, shared memory:
+The simplest way to pass pixels is `wl_shm`, shared memory:
 
 1. Create a file without a name, and write the pixels into it.
 2. Pass it to the compositor. This gives a **pool**.
 3. Say which part of the pool is a picture. This gives a **buffer**.
 
-A buffer has a width, a height, a **stride** and a format. The stride is the number of bytes from one line to the next, because some programs leave a gap at the end of each line. Our format is `xrgb8888`: four bytes per pixel, which lie in memory as blue, green, red, and one that is not used.
+The **stride** of a buffer is the number of bytes from one line to the next, because some programs leave a gap at the end of each line. Our format is `xrgb8888`: four bytes per pixel, which lie in memory as blue, green, red, and one that is not used.
 
-Put this at the very end of `src/bin/window.rs`. It draws green rings that move outwards, and shows them:
+This goes to the very end of the file. It draws green rings that move outwards:
 
 ```rust title="src/bin/window.rs: at the end"
 fn draw(wire: &mut Wire, shm: u32, surface: u32, picture: &Picture) {
@@ -141,31 +139,27 @@ fn draw(wire: &mut Wire, shm: u32, surface: u32, picture: &Picture) {
 }
 ```
 
-Most real apps use `memfd_create`, which makes a file that only exists in memory, and then map it into their own memory. We write to a normal file and delete its name, because that also works on macOS and needs no `unsafe`.
+Most apps use `memfd_create`, which makes a file that only exists in memory, and map it. We write to a normal file and delete its name, because that also works on macOS and needs no `unsafe`.
 
 ## Whose memory is it?
 
-Both programs can now see the same memory. After the commit, **the buffer belongs to the compositor**. It may read it at any time. If you draw into it now, people see half of the old picture and half of the new one.
+Both programs see the same memory. After the commit, **the buffer belongs to the compositor**, which may read it at any time. If you draw into it now, people see half of the old picture and half of the new one.
 
-The event `wl_buffer.release` gives it back. Real apps have two or three buffers and take turns with them. Ours makes a new one for each picture and destroys it when it is released, which is slower, but simpler to follow.
+The event `wl_buffer.release` gives it back. Real apps take turns with two or three buffers. Ours makes a new one for each picture, which is slower, but simpler to follow.
 
 ## Say what changed
 
-`damage_buffer` tells the compositor which part of the picture is new. The compositor often copies the pixels to the graphics chip, and this way it copies only that part. A text editor with a blinking cursor changes 40 pixels per blink, not two million.
+`damage_buffer` names the part of the picture that is new. The compositor often copies the pixels to the graphics chip, and this way it copies only that part. A blinking cursor changes 40 pixels, not two million. If you forget the damage, the compositor may keep showing the old picture.
 
-If you attach a new picture and forget the damage, the compositor may keep showing the old one.
-
-There is also an older request, `damage`. It counts in units of the surface instead of pixels of the buffer. The difference matters as soon as the window is scaled, see [below](#sharp-on-every-screen).
+The older request `damage` counts in units of the surface instead of pixels of the buffer. That matters as soon as the window is [scaled](#sharp-on-every-screen).
 
 ## When to draw the next one
 
-An animation could use a timer and draw 60 times per second. But the screen may refresh 120 times, or the window may be hidden, and all that work would be for nothing.
+With a timer, an app might draw 60 times per second while the screen refreshes 120 times, or while the window is hidden. So it asks instead: `wl_surface.frame` creates a callback, and its event `done` means that now is a good time to draw.
 
-So an app asks. `wl_surface.frame` creates a callback, and its event `done` means: now is a good time to draw.
+![One picture per refresh](/img/wayland/frames.svg)
 
-![At each refresh the compositor sends done. The app draws the next picture and commits it. The compositor mixes it with the other windows, and the screen shows it at the next refresh.](/img/wayland/frames.svg)
-
-The app never draws a picture that nobody sees. While the window is hidden, `done` comes rarely or not at all, and the app sleeps. So never let anything wait for a frame callback that has nothing to do with drawing.
+While the window is hidden, `done` comes rarely or not at all, and the app sleeps. So nothing but drawing should ever wait for a frame callback.
 
 The rest of `main` is a loop over events. It goes above `draw`, right after the first block:
 
@@ -213,30 +207,63 @@ The rest of `main` is a loop over events. It goes above `draw`, right after the 
 }
 ```
 
-Read the arms of the `match` as a summary of this page:
+Without the arm for `wl_display.error`, a mistake looks like a window that vanishes for no reason.
 
-- **`configure`**: the compositor has answered, so we may draw the first picture.
-- **`done`**: time for the next one. The number is a time in milliseconds, which moves the rings.
-- **`release`**: we get the old picture back.
+Run `cargo run --bin window`, and stop it with Ctrl+C:
 
-`wl_display.error` is there because you will need it. Without it, a mistake looks like a window that vanishes for no reason.
+![Our window on Local Desktop](/img/wayland/window.webp)
 
-Run `cargo run --bin window`:
+If yours has no title bar, the compositor expects [the app to draw it](/docs/developer/wayland/behaving-like-a-window#who-draws-the-title-bar).
 
-![A window with green rings on the desktop of Local Desktop, with the title Made by hand](/img/wayland/window.webp)
+This is one of its pictures, printed by a compositor with `WAYLAND_DEBUG=server`. The arrows are what the compositor sends.
 
-If your window has no title bar, your compositor expects the app to draw it. That is also a topic for the next page. For now, stop the program with Ctrl+C.
+<Talk left="the compositor" right="our window">
+
+```text
+wl_shm#5.create_pool(new id wl_shm_pool#14, fd 28, 614400)
+wl_shm_pool#14.create_buffer(new id wl_buffer#15, 0, 480, 320, 1920, 1)
+wl_shm_pool#14.destroy()
+ -> wl_display#1.delete_id(14)
+```
+
+614400 bytes are 480 x 320 pixels of 4 bytes. The pool may go, the buffer keeps the memory.
+
+```text
+wl_surface#7.attach(wl_buffer#15, 0, 0)
+wl_surface#7.damage_buffer(0, 0, 480, 320)
+wl_surface#7.frame(new id wl_callback#19)
+wl_surface#7.commit()
+```
+
+Until the last line, nothing has changed on the screen.
+
+```text
+ -> wl_buffer#17.release()
+wl_buffer#17.destroy()
+ -> wl_display#1.delete_id(17)
+```
+
+The picture before this one comes back, and we destroy it.
+
+```text
+ -> wl_callback#19.done(962309)
+ -> wl_display#1.delete_id(19)
+```
+
+Time for the next one. The number is a time in milliseconds, which moves the rings.
+
+</Talk>
 
 ## Sharp on every screen
 
-The screen of a phone has as many pixels as a big monitor. If one unit of the window were one pixel, you couldn't read any text there. So Wayland has two sizes for everything:
+A phone has as many pixels as a big monitor. If one unit of the window were one pixel, you couldn't read any text there. So everything has two sizes:
 
 - **Buffer size**: the pixels in the picture.
-- **Surface size**: what the user sees, in units that are about equally big on every screen. The positions of the mouse are in these units too.
+- **Surface size**: what the user sees, in units that are about equally big on every screen. The mouse uses them too.
 
 The first solution was a whole number. `wl_surface.set_buffer_scale(2)` says that 2 x 2 pixels are one unit. That is too coarse: many laptops need 1.5.
 
-Today two extensions work together. The compositor sends the scale it would like, and the app brings a bigger picture and says how big it should appear. This is the GTK 4 program Zenity on Local Desktop, where the scale is 1.5:
+Today the compositor sends the scale it would like, with `fractional-scale`. The app brings a bigger picture, and says with `viewporter` how big it should appear. This is Zenity, a GTK 4 program, at a scale of 1.5:
 
 ```text
 wp_fractional_scale_v1#32.preferred_scale(180)
@@ -244,25 +271,23 @@ wp_fractional_scale_v1#32.preferred_scale(180)
  -> wp_viewport#33.set_destination(344, 293)
 ```
 
-The 180 means 180 / 120 = 1.5, because the protocol counts in steps of 1/120. The window is 344 x 293 units big. Times 1.5 that is a picture of 516 x 440 pixels, and the text is sharp.
+The protocol counts in steps of 1/120, so 180 means 1.5. The window is 344 x 293 units big, and its picture 516 x 440 pixels.
 
-Our window ignores all of this, so the compositor enlarges it, and it looks a little soft.
+Our window ignores all of this. The compositor enlarges it, and it looks a little soft.
 
 ## Surfaces inside surfaces
 
-A video player has a problem: the video changes 60 times per second, the buttons around it almost never. With a **subsurface** (`wl_subsurface`), the video gets a surface of its own inside the window. The compositor can scale it on the graphics chip, and the app doesn't have to mix it into its picture.
+In a video player, the video changes 60 times per second, the buttons around it almost never. With a **subsurface** (`wl_subsurface`), the video gets a surface of its own inside the window, and the app doesn't have to mix it into its picture.
 
-By default the changes of a subsurface wait until the parent commits, so that both change together. This is the "synchronized" mode, and a video turns it off.
+By default the changes of a subsurface wait until the parent commits, so that both change together. A video turns this "synchronized" mode off.
 
 ## Pictures from the graphics chip
 
-A picture of 1920 x 1200 pixels has 9 MB. At 60 per second, that is more than 500 MB to copy every second. Games and browsers draw on the graphics chip anyway, so their picture is already where the compositor needs it.
+A picture of 1920 x 1200 pixels has 9 MB. At 60 per second, that is more than 500 MB to copy every second. But games and browsers draw on the graphics chip, so their picture is already where the compositor needs it.
 
-A **dmabuf** is a file descriptor for such memory. The extension `linux-dmabuf` turns it into a normal `wl_buffer`, and everything on this page stays the same. The compositor first says which formats it can read, because graphics chips store pixels in many strange orders. If your app uses OpenGL or Vulkan, the driver does all of this for you.
+A **dmabuf** is a file descriptor for such memory. The extension `linux-dmabuf` turns it into a normal `wl_buffer`, and everything on this page stays the same. The compositor first says which formats it can read, because graphics chips store pixels in many strange orders. With OpenGL or Vulkan, the driver does all of this for you.
 
-One question remains. The chip works on its own, so it may still be drawing when the commit arrives. The compositor has to wait for it, and there are two ways to know for how long:
+The chip may still be drawing when the commit arrives, and the compositor has to wait for it. There are two ways to know for how long:
 
 - **Implicit**: the driver attaches the information to the memory, and everybody who uses it waits without knowing.
 - **Explicit**: with each commit the app names two marks on a counter. The graphics chip reaches the first when the picture is finished. The compositor sets the second when it no longer needs the memory. This is the extension `linux-drm-syncobj`.
-
-Local Desktop does it the first way, on phones [whose GPU Linux can use](/docs/developer/inside/drawing-the-desktop#apps-that-use-the-gpu).

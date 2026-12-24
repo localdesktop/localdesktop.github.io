@@ -1,15 +1,13 @@
 ---
 title: Building a compositor
-description: A Wayland compositor in fewer than 200 lines of Rust that shows real apps in a terminal, then what a real one needs. Which globals apps can't live without, the main loop, focus, menus, frame pacing and X11 apps, with Local Desktop as the example.
+description: A Wayland compositor in fewer than 200 lines of Rust that shows real apps in a terminal, then what a real one needs. Which globals apps can't live without, the main loop, focus, menus, frame pacing and X11 apps.
 ---
-
-After this page you have a compositor of your own, and you know what is still missing until Firefox runs in it.
 
 ## The other side of the socket
 
-Everything you know about apps works in the other direction, too. The compositor receives requests and sends events, and the messages look the same. So we can use our library again.
+The compositor receives requests and sends events, and the messages look the same. So we can use our library again.
 
-A compositor needs a place to show windows. A real one takes over the screen or, as Local Desktop does, lives in an Android app. Ours draws with colored characters into the terminal it runs in. That is no joke: it shows real Wayland apps, at 80 x 54 "pixels".
+A real compositor takes over the screen. Ours draws with colored characters into the terminal it runs in. It shows real Wayland apps, at 80 x 54 "pixels".
 
 This is the start of `src/bin/compositor.rs`:
 
@@ -53,7 +51,7 @@ fn main() {
 
 It offers three globals, the least with which an app can open a window. It listens on a socket called `by-hand`, and serves one app at a time.
 
-Now the conversation. First the greeting, which you know from the other side:
+First the greeting, which you know from the other side:
 
 ```rust title="src/bin/compositor.rs"
 /// Speaks with one app until it leaves.
@@ -104,7 +102,7 @@ fn serve(mut wire: Wire) {
             }
 ```
 
-Look at `sync`: the whole secret of the round trip is one answer. It only works because we handle every message in order.
+The whole secret of the round trip is the answer to `sync`. It only works because we handle every message in order.
 
 Next, the objects of a window. We mostly have to remember what each number is:
 
@@ -157,7 +155,7 @@ Next, the objects of a window. We mostly have to remember what each number is:
             }
 ```
 
-Remember that the file of `create_pool` isn't in the message. It waits in the queue `files`.
+The file of `create_pool` isn't in the message. It waits in the queue `files`.
 
 Then the surface, where everything comes together:
 
@@ -197,9 +195,7 @@ Then the surface, where everything comes together:
 }
 ```
 
-`attach` and `frame` only write something down. `commit` does the work: it answers the first commit with a proposal for the size, shows the picture, gives the buffer back, and sends the callbacks after a short sleep. That sleep is our screen: it "refreshes" about 60 times per second.
-
-A real compositor wouldn't sleep here, because other apps want something too. You will see a better way below.
+`attach` and `frame` only write something down. `commit` does the work. The short sleep is our screen: it "refreshes" about 60 times per second. A real compositor [wouldn't sleep here](#the-loop), because other apps want something too.
 
 Last, the drawing. The character `▀` is the upper half of a block. With one color for the letter and one for its background, it is two pixels:
 
@@ -239,15 +235,13 @@ In a second terminal, start our window:
 WAYLAND_DISPLAY=by-hand cargo run --release --bin window
 ```
 
-![A terminal that shows the green rings of our window with colored characters](/img/wayland/terminal.webp)
+![Our window in our compositor](/img/wayland/terminal.webp)
 
-And because it is a protocol, it also works with programs that we didn't write. Try `WAYLAND_DISPLAY=by-hand weston-simple-shm`.
+It also works with programs that we didn't write. Try `WAYLAND_DISPLAY=by-hand weston-simple-shm`.
 
 ## What real apps need
 
-Now try Firefox. It won't run, because three globals are not enough for it. But which ones does it miss?
-
-To find out, we put a small program between some apps and the compositor of Local Desktop, which removes one global from the list. The apps were Firefox 162, Mousepad (GTK 3), Zenity (GTK 4) and FeatherPad (Qt 6). This is what we saw in December 2026:
+Firefox needs more than three globals. But which ones? We put a small program between some apps and a compositor that has them all, and removed one global at a time. The apps were Firefox 162, Mousepad (GTK 3), Zenity (GTK 4) and FeatherPad (Qt 6), in December 2026:
 
 | Without this | Firefox | GTK 3 | GTK 4 | Qt 6 |
 |---|---|---|---|---|
@@ -260,9 +254,11 @@ To find out, we put a small program between some apps and the compositor of Loca
 | `wl_output` | works | works | works | works |
 | `wp_viewporter` | works | works | works | works |
 
-"Tries X11" means that it gives up on Wayland, and stops if there is no X11 either. "Exits" means that it ends with an error message, and "works" that its window appears. Every app is allowed to expect the core, and the big ones really do.
+- **Tries X11:** it gives up on Wayland, and stops if there is no X11 either.
+- **Exits:** it ends with an error message.
+- **Works:** its window appears.
 
-So the list for a first compositor that runs normal apps is short:
+So a first compositor for normal apps needs:
 
 1. `wl_compositor`, `wl_subcompositor`, `wl_shm`
 2. `xdg_wm_base`, with windows *and* menus
@@ -284,9 +280,7 @@ Then add what makes it pleasant:
 
 ## Adding a protocol
 
-Our window asks the compositor to draw the title bar, and our compositor doesn't even listen. But it does show the title, in its first line. So let's add `xdg-decoration` and say so.
-
-The steps are the same for every protocol:
+Our window asks for a title bar, and our compositor doesn't answer, although it does show the title. So let's add `xdg-decoration`. The steps are the same for every protocol:
 
 1. **Read its file.** Which requests create objects? Which events do you have to send, and when?
 2. **Announce it** in the list of globals.
@@ -294,7 +288,7 @@ The steps are the same for every protocol:
 4. **Wait for the commit** with everything that the file calls double-buffered.
 5. **Send the events.**
 
-This file is short. `get_toplevel_decoration` creates an object, and the app waits for its event `configure`, which says who draws the title bar. First the list:
+Here, `get_toplevel_decoration` creates an object, and the app waits for its event `configure`, which says who draws the title bar. First the list:
 
 ```rust title="src/bin/compositor.rs: instead of the old GLOBALS"
 const GLOBALS: [(&str, u32); 4] = [
@@ -319,45 +313,35 @@ Then the request, above `_ => {}`:
 
 An app can also say what it would like, with `set_mode`. Our answer is always the same, so we may ignore that.
 
-Restart the compositor. `WAYLAND_DISPLAY=by-hand cargo run --bin globals` prints a fourth line now, and an app that knows this protocol leaves out its own title bar.
+Restart the compositor. `WAYLAND_DISPLAY=by-hand cargo run --bin globals` prints a fourth line, and an app that knows this protocol leaves out its own title bar.
 
 With a library you take the same steps. In `wayland-server` for Rust, `create_global` announces it, the trait `GlobalDispatch` answers `bind`, and `Dispatch` answers the requests.
 
 ## What a real compositor does
 
-Ours serves one app, believes every number and has no mouse. Here is what you run into when you go on from there, whatever you build.
-
-The examples come from Local Desktop. Its compositor is Rust, too, and lives in `src/android/desktop/`. The part that speaks Wayland, in `server/`, leaves only the messages to the library `wayland-server`. To find your way around, see [Drawing the desktop](/docs/developer/inside/drawing-the-desktop) and [Handling windows and input](/docs/developer/inside/handling-windows-and-input).
+Ours serves one app, believes every number and has no mouse. This is what you run into when you go on.
 
 ### The loop
 
-Our compositor waits for one app. A real one has many, and a screen, and a keyboard. So its heart is a loop that sleeps until something happens, does what is due, and sleeps again:
+A real compositor has many apps, a screen and a keyboard. So its heart is a loop that sleeps until something happens:
 
-![The loop: sleep until something happens, read requests and input, send input to the window with focus, draw only if something changed, send frame callbacks once per refresh, flush all events, and sleep again.](/img/wayland/loop.svg)
-
-Three rules keep it honest:
+![The main loop of a compositor](/img/wayland/loop.svg)
 
 - **Never wait for an app.** An app can hang or be slow. The compositor always works with the last complete picture.
 - **Never draw without a reason.** If nobody commits and nothing moves, the loop sleeps, and so does the graphics chip. On a phone, this is battery life.
 - **Flush before you sleep.** Events collect in memory. If you forget to send them, the app waits for you while you wait for it.
 
-In Local Desktop: the function `idle` in `mod.rs`.
-
 ### Surfaces
 
-Every surface has a pending and a current state, as on the [page about windows](/docs/developer/wayland/showing-a-window#nothing-happens-until-you-commit). The hard part is subsurfaces, whose changes have to wait for the parent.
+The hard part of the [pending state](/docs/developer/wayland/showing-a-window#nothing-happens-until-you-commit) is subsurfaces, whose changes have to wait for the parent.
 
-When a buffer has changed, copy the damaged part to the graphics chip and give the buffer back at once. Then apps get their `release` early, and most of them can live with a single buffer.
-
-In Local Desktop: `server/surface.rs` and `render.rs`.
+When a buffer has changed, copy the damaged part to the graphics chip and give the buffer back at once. Then most apps can live with a single buffer.
 
 ### Frame pacing
 
-Send the callbacks once per refresh of the screen, and only to surfaces that have asked. If you send them without a clock, for example right after each commit, apps draw as fast as they can. It looks fine, and the fan gets loud.
+Send the callbacks once per refresh of the screen, and only to surfaces that have asked. If you send them right after each commit, apps draw as fast as they can. It looks fine, and the fan gets loud.
 
-Hidden windows need less: one callback per second is enough. While the screen is off, send none at all, and all apps stop their animations by themselves.
-
-In Local Desktop: `frame_clock.rs` and `mod.rs`.
+For hidden windows, one callback per second is enough. While the screen is off, send none at all, and all apps stop their animations by themselves.
 
 ### Sizes and places
 
@@ -365,47 +349,31 @@ Send a [proposal for the size](/docs/developer/wayland/behaving-like-a-window) o
 
 Who is on top, where does a new window go, what happens at the edges? Wayland has no opinion about any of that. This is where compositors differ, and where the fun is.
 
-In Local Desktop: `server/toplevel.rs` for the sizes and `windows.rs` for the places.
-
 ### Focus
 
 Look for the surface under the pointer from the top window to the bottom one. When it is another one than before, send `leave` to the old one and `enter` to the new one. Two details are easy to miss:
 
-- When a window moves or closes *under* a resting pointer, the pointer is on another surface now. You have to look again, although the mouse didn't move.
-- When the keyboard focus changes, the protocol asks for the new selection first and `enter` after it, so that the app can paste right away. But GTK 3 ignores selected text that it is offered before it has the keys. So Local Desktop sends `enter` first.
-
-In Local Desktop: `windows.rs` finds the surface, and `server/seat.rs` sends the events.
+- **A window moves or closes under a resting pointer.** The pointer is on another surface now, although the mouse didn't move. Look again.
+- **The clipboard.** When the keyboard focus changes, the protocol asks for the selection first and `enter` after it, so that the app can paste right away. But GTK 3 ignores selected text that it is offered before it has the keys.
 
 ### Menus
 
 If a menu doesn't fit, first flip it, then slide it, then make it smaller. A click outside closes all menus from the newest to the oldest.
 
-If menus appear at strange places in your compositor, look at the window geometry first. Apps count from there, and not from the corner of the picture.
-
-In Local Desktop: `server/popup.rs`.
+If menus appear at strange places, look at the window geometry first. Apps count from there, and not from the corner of the picture.
 
 ### Apps that break the rules
 
-Every number in every message can be wrong, by mistake or on purpose. A buffer can say that it is bigger than its file, and then reading it would crash the compositor and close every window. So the first rule is: check everything that comes in.
+Every number in every message can be wrong, by mistake or on purpose. A buffer can say that it is bigger than its file, and then reading it would crash the compositor and close every window. Check everything that comes in.
 
-The protocol says which mistakes end the connection. Weston checks nearly all of them, others are more relaxed. Local Desktop doesn't complain, for example, if an app shows a picture before the first `configure`. So test an app with Weston, too: what works on one desktop can be thrown out by a stricter one.
+The protocol says which mistakes end the connection. Weston checks nearly all of them, others are more relaxed. So test an app with Weston, too: what works on one desktop can be thrown out by a stricter one.
 
 ## X11 apps
 
-Some apps still only know X11. **Xwayland** is an X server for them. To the compositor it looks like a Wayland app that has many windows.
+Some apps still only know X11. **Xwayland** is an X server for them. To the compositor it looks like a Wayland app that has many windows. But X11 apps expect a window manager, and somebody has to translate titles, sizes, menus and the clipboard:
 
-There is work left, though. X11 apps expect a window manager, and somebody has to translate between the two worlds: titles, sizes, menus, the clipboard. There are two ways:
-
-1. The compositor does it. It starts Xwayland and is an X11 window manager at the same time. Mutter, KWin and Sway do this, and it is a lot of code.
-2. A helper does it. [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) runs Xwayland and turns each X11 window into a normal Wayland window. The compositor doesn't have to know anything about X11.
-
-Local Desktop takes the second way, as `session.rs` shows. The helper needs a few globals itself. When we removed them, it stopped right away without `wl_shm`, `wl_subcompositor`, `xdg_wm_base` and `wp_viewporter`, with messages like this one:
-
-```text
-Could not bind wp_viewporter: NotPresent
-```
-
-It did start without `wl_seat`, `wl_output` and `wl_data_device_manager`. But what is a window worth that you can't click?
+1. **The compositor does it.** It starts Xwayland and is an X11 window manager at the same time. Mutter, KWin and Sway do this, and it is a lot of code.
+2. **A helper does it.** [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) runs Xwayland and turns each X11 window into a normal Wayland window. It needs `wl_shm`, `wl_subcompositor`, `xdg_wm_base` and `wp_viewporter`, or it stops with a message like `Could not bind wp_viewporter: NotPresent`.
 
 ## Where to go from here
 
@@ -416,4 +384,6 @@ Our small compositor is a good place to play. From easy to hard:
 3. Send a `ping` every second, and print a warning when no `pong` comes.
 4. Serve two apps at once. `receive` blocks, so you first have to find out which socket has something to read. That is `poll`, which rustix has in its feature `event`.
 
-If you want a real desktop, don't start from the bytes. Take [Smithay](https://smithay.github.io/) for Rust or [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) for C. They bring the graphics, the input devices and most of the protocols, and each has a small example compositor that you can change step by step. Now you will know what it is doing.
+If you want a real desktop, don't start from the bytes. Take [Smithay](https://smithay.github.io/) for Rust or [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) for C. They bring the graphics, the input devices and most of the protocols, and each has a small example compositor that you can change step by step.
+
+The compositor of Local Desktop is in between: only the messages come from a library, `wayland-server`. [Drawing the desktop](/docs/developer/inside/drawing-the-desktop) and [Handling windows and input](/docs/developer/inside/handling-windows-and-input) show how it is made.

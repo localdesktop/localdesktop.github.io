@@ -13,7 +13,7 @@
 <text x="225" y="134" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">offer(&quot;text/plain&quot;)</text>
 <path d="M93 186L356 196" fill="none" stroke="#0a5f2a" stroke-width="2" marker-end="url(#l)"/>
 <rect x="120.2" y="166.7" width="209.6" height="18.2" rx="0" fill="#e4e6ee"/>
-<text x="225" y="180" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">set_selection(source, 6)</text>
+<text x="225" y="180" font-size="14" fill="#0a5f2a" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">set_selection(source, 41)</text>
 <rect x="265" y="214" width="190" height="52" rx="5" fill="#ffffff" stroke="#c3c7d4" stroke-width="1.5"/>
 <text x="360" y="235" font-size="14" fill="#0f1c14" text-anchor="middle">Remembers who offers</text>
 <text x="360" y="254" font-size="14" fill="#0f1c14" text-anchor="middle">what. No text yet.</text>

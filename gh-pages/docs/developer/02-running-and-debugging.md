@@ -1,65 +1,105 @@
 ---
 title: Running and debugging
-description: Set up VS Code with the Local Desktop Dev extension to build, install, debug with breakpoints and read logs on a real Android device.
+description: Run Local Desktop on a phone from VS Code or a shell, stop at breakpoints, and control the device with tools that coding agents can use too.
 ---
 
-Local Desktop runs on a phone, but you write it on a computer. This page shows the setup we use every day: build, install and debug on a real device with one key, and read its logs in the editor.
+The **Local Desktop Dev** extension for VS Code, Cursor and VSCodium builds, installs and debugs with one key.
 
-Recommended setup:
+![A breakpoint in Rust code on a phone](/img/debugging-capability.webp)
 
-- **IDE**: Visual Studio Code (Cursor and VSCodium work too)
+## Debug with F5
 
-- **Extensions**:
+1. On the phone, tap **Settings > About phone > Build number** seven times. Then turn on **Developer options > USB debugging**, and connect the phone.
+2. Install the extension from [Open VSX](https://open-vsx.org/extension/mister-teddy/localdesktop-dev). VS Code takes the `.vsix` file from that page, with **Install from VSIX**. Also install [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb), for the breakpoints.
+3. Run **Local Desktop: Check Environment**. It names what is missing, and how to get it.
+4. Press F5.
 
-  - [Rust Analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
-  - **Local Desktop Dev**, the project's own extension. Its source lives in [`vscode-extension/`](https://github.com/localdesktop/localdesktop.github.io/tree/main/vscode-extension). Install it from [Open VSX](https://open-vsx.org/extension/mister-teddy/localdesktop-dev) (in VS Code, download the `.vsix` and use Install from VSIX), or run it from source: open the `vscode-extension/` folder and press F5 (see [Using the maintainer tools](/docs/developer/using-the-maintainer-tools#working-on-the-extension)).
-  - [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb) 1.11.4 or newer, which Local Desktop Dev uses for breakpoints.
+Breakpoints work everywhere in the Rust code, also in `android_main`. An arm64 emulator does as well as a phone.
 
-Run **Local Desktop: Check Environment** from the Command Palette once. It checks adb, the Android SDK, cargo, the Rust target, the NDK, lldb-server and scrcpy, and tells you how to fix anything that's missing.
+| To | Do |
+|---|---|
+| Run without the debugger | Press Ctrl+F5 |
+| Debug what runs already | Start **Local Desktop: Attach to Running App** |
+| Choose between several devices | Click the device in the status bar |
+| Always be asked for the device | Write `"device": "pick"` into `.vscode/launch.json` |
+| Read the logs | Run **Local Desktop: Show Logcat** |
 
-### How to debug
+You can attach to the app and to PRoot, but not to Linux programs: a process can only have one debugger, and theirs is PRoot. To see [what they do](/docs/developer/inside/running-linux-programs#looking-inside), ask PRoot.
 
-1. Connect a phone with USB debugging enabled, or pair one over Wi‑Fi (see below). The device shows up in the **Local Desktop** sidebar under **Devices**, and in the status bar. Click either to choose a device when several are connected.
-2. Press <kbd>F5</kbd> (or launch `Local Desktop: Debug on Android` from the Run and Debug panel). This will:
-   - Build the debug APK with `cargo apk`. Compile errors land in the Problems view.
-   - Install it on the selected device (skipped when the APK hasn't changed).
-   - Launch the app waiting for the debugger, attach LLDB inside the app's sandbox, then let the app continue.
-   - Mirror the app's stdout/stderr, warnings and errors into the Debug Console.
-3. Set breakpoints anywhere in the Rust code, even in `android_main` in `src/android/main.rs`: they bind as soon as `liblocaldesktop.so` is loaded.
+In another editor, set rust-analyzer's target to `aarch64-linux-android`, or it ignores most of the code. For VS Code and Helix, the repository does that.
 
-If the session stops with "No arm64 lldb-server found", see [Debugger can't find lldb-server](/docs/developer/bug-cheat-sheet/android-debug).
+## Over Wi-Fi
 
-![Debugging Capability](/img/debugging-capability.webp)
+For Android 11 and newer, with the phone and the computer in the same network:
 
-Other ways to run:
+1. On the phone, open **Developer options > Wireless debugging > Pair device with QR code**.
+2. In VS Code, run **Pair Device over Wi-Fi (QR Code)** and scan the code.
 
-- <kbd>Ctrl</kbd> + <kbd>F5</kbd> builds, installs and starts the app without the debugger. Stopping the session stops the app.
-- `Local Desktop: Attach to Running App` attaches to a process that's already running: the app itself, or PRoot. Linux programs such as PulseAudio can't be debugged this way: a process can only have one tracer, and theirs is PRoot.
-- In `.vscode/launch.json` you can set `"device": "pick"` to always choose a device, `"build": false` to reuse the last APK, `"stopOnEntry": true`, or `"lldbServerLog": true` to troubleshoot the debugger.
+For older phones, connect the cable once and run **Switch USB Device to Wi-Fi**.
 
-> **Tip**: You can debug the app on a physical device or on an arm64 emulator. Emulators that translate arm64 code on an x86_64 image can only run the app, not debug it.
+## Device tools
 
-### Wireless debugging
+They work from any shell:
 
-Android 11 and newer can be debugged over Wi‑Fi, with the phone and computer on the same network:
+```sh
+node vscode-extension/bin/localdesktop.cjs app_start
+node vscode-extension/bin/localdesktop.cjs logcat --since launch
+node vscode-extension/bin/localdesktop.cjs tap --x 300 --y 500
+```
 
-- **Pair Device over Wi‑Fi (QR Code)**: on the phone, open **Developer options** > **Wireless debugging** > **Pair device with QR code** and scan the code the extension shows.
-- **Pair Device over Wi‑Fi (Pairing Code)**: enter the IP address, port and six-digit code from **Pair device with pairing code**.
-- **Connect to Device over Wi‑Fi**: reconnect to a phone you've paired before.
-- **Switch USB Device to Wi‑Fi**: the classic `adb tcpip 5555` switch for older phones; plug in once, then unplug.
+| Tool | What it does |
+|---|---|
+| `devices`, `select_device`, `connect_device` | Lists devices, chooses one, connects over Wi-Fi |
+| `doctor` | Checks what a build needs |
+| `build_apk`, `install_apk` | Builds and installs |
+| `app_start`, `app_stop`, `app_status` | Starts and stops the app, lists its processes |
+| `logcat` | Only the lines of the app and its Linux programs |
+| `crash_report` | Crashes of Rust, native code and Java, with their lines in the code |
+| `screenshot`, `screen_record` | A picture, also in `.localdesktop/screenshots/`, or an MP4 |
+| `tap`, `swipe`, `mouse` | Coordinates are those of the last screenshot |
+| `type_text`, `press_key` | ASCII only. Shortcuts such as `ctrl+alt+t` need Android 13 |
+| `audio_status`, `audio_record` | Measures the sound: silence, gaps, clipping. Recording needs scrcpy |
+| `shell`, `pull_file` | A command on the phone, a file from it |
 
-### How to view the logs
+`--json` prints JSON. With several devices, `--serial` or `ANDROID_SERIAL` chooses one, then the choice in the editor counts.
 
-The **Local Desktop Logcat** output panel streams everything the app's process logs: Rust stdout/stderr (including panics), `log::` messages, and the proot child processes. Open it with **Local Desktop: Show Logcat**, or from the Devices view. **Local Desktop: Filter Logcat** narrows it by level or regex.
+Without the extension, build the tools first:
 
-When something goes wrong, look for `E` lines and `RustStdoutStderr` lines first. A panic looks like `thread '<unnamed>' panicked at src/...`, followed by the message.
+```sh
+pnpm -C vscode-extension install
+pnpm -C vscode-extension run build
+```
 
-See [Reading the logs](/docs/developer/reading-the-logs#how-to-read-it) for what each tag means.
+## With a coding agent
 
-Every line is also saved to `.localdesktop/logs/logcat.log` in the repository, which is handy for sharing logs or for coding agents to read.
+Claude Code and Cursor find the same tools by themselves, as an MCP server. For Codex, run this in the root of the repository:
 
-Without the extension, run the `[Android] Logcat` task, or follow [Reading the logs](/docs/developer/reading-the-logs).
+```sh
+codex mcp add localdesktop -- node "$PWD/vscode-extension/bin/localdesktop-mcp.cjs"
+```
 
-### With a coding agent
+`AGENTS.md` tells agents how to use them.
 
-The repository ships an MCP server with the same device tools (build, install, screenshot, tap, type, logcat, crash reports, audio checks), so Claude Code, Cursor or Codex can run the app and see the result by themselves. `AGENTS.md` at the root of the repository explains how to connect it, and [Using the maintainer tools](/docs/developer/using-the-maintainer-tools) lists every tool.
+## Working on the extension
+
+It is in `vscode-extension/`, in TypeScript. Open that folder in VS Code and press F5 to try a change in a second window.
+
+```sh
+cd vscode-extension
+pnpm install
+pnpm test
+pnpm run typecheck
+pnpm run lint
+```
+
+A change on `main` is published to Open VSX.
+
+The extension also shows releases and builds, publishes the website, and has a chat for maintainers. **Private channels of the chat are not secret:** GitHub only has them encrypted, but everybody with the extension can read them.
+
+## When F5 fails
+
+**`No arm64 lldb-server found in any Android NDK`:** the debugger needs a program from the NDK that runs on the phone. Install an NDK in Android Studio, under **SDK Tools > NDK (Side by side)**, or set `localdesktop.lldbServerPath` to the file. In an NDK, it is here:
+
+```text
+toolchains/llvm/prebuilt/<computer>/lib/clang/<version>/lib/linux/aarch64/lldb-server
+```

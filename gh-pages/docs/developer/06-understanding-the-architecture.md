@@ -1,89 +1,111 @@
 ---
 title: Understanding the architecture
-description: A map of Local Desktop, with its parts, what runs in which process, where Android and Linux meet, and the rules that shaped everything.
+description: The parts of Local Desktop, what runs in which process, where Android and Linux meet, the rules behind the code, and which file does what.
 ---
 
-Local Desktop is one Android app with two jobs. It runs Arch Linux ARM on the phone without root, and it is the desktop on which the Linux apps appear. This page shows which parts there are, how they talk to each other, and why they are built the way they are.
+Local Desktop is one Android app. It runs Arch Linux ARM without root, and it is the desktop that shows the Linux apps.
 
-![Linux apps draw through the android_main thread, which sends them input, gets events from Android and shows frames on the screen. It also sends commands to a login shell that starts the apps. PulseAudio sends its sound through a pipe to the Speaker thread, which plays it.](/img/inside/architecture.svg)
+## Taken apart
 
-## The two halves
+<!-- part: homeart -->
 
-**Linux runs on Android's own kernel.** There is no virtual machine and no emulator. The programs of Arch Linux are files in the app's data folder, and PRoot, a program of ours, starts them and stays in between: when a program opens `/etc/passwd`, PRoot makes the kernel open the one in our folder. To the program it looks like a normal Linux where it can even be root.
+![The app, Arch Linux and what goes between them](/img/inside/architecture.svg)
 
-**The app is the desktop.** On most Linux systems the compositor (the program that puts all windows on the screen), the panel, the terminal and the file manager are separate programs. Here they are Rust code in the app, on one thread. Linux apps connect to it with Wayland, the language that apps and compositors speak on Linux. For apps that only know X11, [a helper in Linux](/docs/developer/inside/drawing-the-desktop#x11-apps) translates.
+- **Linux runs on Android's kernel**, without a virtual machine. Its programs are files in the app's data folder. [PRoot](/docs/developer/inside/running-linux-programs) starts them, and makes them see that folder as `/`.
+- **The app is the compositor**, the panel, the terminal and the file manager, all on one thread. Linux apps connect to it with [Wayland](/docs/developer/wayland/from-a-key-press-to-a-pixel).
+- **Another desktop**, such as KDE Plasma, is a single window that fills the screen.
 
-The user can also choose another desktop, such as KDE Plasma or GNOME. Then all of that desktop runs in Linux, and is a single window that fills the screen.
+## One start in two phases
 
-## The parts
-
-| Part | Where | Read more |
-|---|---|---|
-| Start, main loop, Android's events | `src/android/main.rs`, `src/android/app/` | [Starting up](/docs/developer/inside/starting-up) |
-| Installing and repairing Arch Linux | `src/android/proot/` | [Setting up Linux](/docs/developer/inside/setting-up-linux) |
-| Running programs without root | `proot/` | [Running Linux programs](/docs/developer/inside/running-linux-programs) |
-| Compositor and drawing | `src/android/desktop/server/`, `render.rs` | [Drawing the desktop](/docs/developer/inside/drawing-the-desktop) |
-| Windows, touch, mouse and keyboard | `src/android/desktop/windows.rs`, `gestures.rs`, `typing.rs` | [Handling windows and input](/docs/developer/inside/handling-windows-and-input) |
-| Bar, dock, launcher, notifications | `src/android/desktop/shell/` | [Building the shell](/docs/developer/inside/building-the-shell) |
-| Files, Terminal and Settings | `src/android/desktop/apps/` | [Writing our own apps](/docs/developer/inside/writing-our-own-apps) |
-| Monitors and the wireless display | `external_display.rs`, `wireless_display.rs`, `src/core/wireless/` | [Using other screens](/docs/developer/inside/using-other-screens) |
-| Sound | `src/android/sound.rs`, `Speaker.java` | [Bridging sound to Android](/docs/developer/bridging-sound-to-android) |
-| The APK and its builder | `apk/` | [Packaging the app](/docs/developer/inside/packaging-the-app) |
-
-New to Wayland? The guide starts [from a key press to a pixel](/docs/developer/wayland/from-a-key-press-to-a-pixel) and ends with [building a compositor](/docs/developer/wayland/building-a-compositor), with ours as the example. To find your way around the files, continue with [Reading the code](/docs/developer/reading-the-code).
-
-## One start, in two phases
-
-Our code starts in `android_main`, on a thread of its own. What follows has two phases:
-
-1. **Setup** decides what this run shows. If Linux, its packages and the user are there, it is the desktop. If not, it is the setup page, or a page that says that PRoot doesn't work on this phone. `setup` doesn't wait for the installation, but starts it on another thread and returns.
-2. **Run** is the main loop. It hands events to whichever of the two is active, and sleeps in between. When the setup is done, the desktop replaces the page without a restart.
+1. **Setup** looks at what is there, and takes the desktop or the setup page. The installation runs on a thread of its own.
+2. **Run** is the [main loop](/docs/developer/inside/starting-up#the-main-loop). When the installation is done, the desktop takes the place of the page without a restart.
 
 ## What runs in which process
 
-| Process | What it does |
+| Process | What |
 |---|---|
-| `io.github.localdesktop` | The desktop: `android_main`, Android's main thread with our few Java classes, and workers for everything slow |
-| `io.github.localdesktop:settings` | The settings in Android's App info. They still open when the desktop is stuck, and can restart it |
-| `libproot_rs.so` | PRoot. One for everything the user starts, one for PulseAudio, and more for a while, such as for `pacman` during setup |
-| Firefox, `bash`, `pacman` and all others | Linux programs. Each is an ordinary process, started and watched by its PRoot |
+| `io.github.localdesktop` | The desktop, on the thread `android_main`. Workers for all that is slow |
+| `io.github.localdesktop:settings` | The settings in Android's App info. They can restart a desktop that is stuck |
+| `libproot_rs.so` | [PRoot](/docs/developer/inside/running-linux-programs#several-proots-at-once): one for the session, one for PulseAudio, more for a while |
+| `firefox`, `bash` and so on | Linux programs, each watched by its PRoot |
 
-`node vscode-extension/bin/localdesktop.cjs app_status` lists them on a connected phone.
+`node vscode-extension/bin/localdesktop.cjs app_status` lists them. To Android they are all one app, with one user and one set of permissions. They end together.
 
-To Android they all are the same app, with the same user id and the same permissions. So a Linux program can do what the app may do, and nothing more. When Android stops the app, Linux is gone too. And Android counts them: version 12 and newer end processes of apps that have [too many](/docs/developer/bug-cheat-sheet/random-crashes#when-android-killed-it).
+## Where the halves meet
 
-## Where the two halves meet
-
-The app and Linux are separate processes, so everything between them goes through a file, a socket or a pipe. The paths here are those in Linux. On the phone, they are below `files/arch` in the app's data folder, except for `/dev`, which is Android's own.
+Paths are those in Linux. On the phone they are below `files/arch`, except for `/dev` and Android's files.
 
 | Where | What goes through |
 |---|---|
-| `/run/user/<uid>/wayland-0` | Wayland: pictures of windows, input, the clipboard |
-| `/run/user/<uid>/bus` | D-Bus: notifications, the menus of apps, "show this in its folder" |
-| The input of a login shell | The commands that start apps, written by `run` in `src/android/desktop/session.rs` |
-| `/dev/pts/<number>` | What you type in our terminal, and what programs print there |
-| `/tmp/localdesktop-sound` | Sound, mixed by PulseAudio |
-| The files themselves | The setup and the file manager read and write them directly, without PRoot |
+| `/run/user/<uid>/wayland-0` | Windows, input, the clipboard |
+| `/run/user/<uid>/bus` | D-Bus: notifications, menus |
+| Standard input of the login shell | Commands that start apps, from `run` in `desktop/session.rs` |
+| `/dev/pts/<number>` | Our terminal |
+| `/tmp/localdesktop-sound` | [Sound](/docs/developer/inside/bridging-sound-and-camera) |
+| `/android`, `~/Android` | [Android's files](/docs/developer/inside/bridging-files-and-apps) |
+| The files themselves | Setup and Files read and write them without PRoot |
 
-The last row has a trap. PRoot remembers owners and hard links in files of its own, next to the real ones, and code that goes around PRoot has to respect them. That is why `write_file` in `src/android/proot/setup.rs` and the file manager use the helpers in `account.rs` next to it.
+## Rules that shaped it
 
-## The rules that shaped everything
+- **Android only starts programs that came with the APK.** So PRoot is packaged as a library, and maps Linux programs into memory.
+- **Android may end us at any time.** What matters is on disk before we go on. Setup continues where it stopped.
+- **One thread draws, so it never waits** for a Linux program, the network or Android's main thread. That belongs on a worker, which sends an event.
+- **It runs on a battery.** Nothing changes, nothing is drawn. No timer looks for changes: the change wakes the loop.
+- **Linux belongs to the user.** Our files in it are [written again at every start](/docs/developer/inside/setting-up-linux#written-at-every-start), and what PRoot stores keeps its format.
+- **Everybody can build it**, even on a phone. So the APK builder is ours, and the compiled Java code is in the repository.
 
-If a piece of code looks more complicated than it should be, the reason is often one of these:
+## What is ours and what isn't
 
-- **No root.** The app works on a phone as it was bought. Real mounts and `chroot` are out, so PRoot has to imitate them.
-- **Android only starts programs that came with the APK.** That is why PRoot and its loader are packaged as if they were libraries, and why nothing that we download can be started directly. The loader maps Linux programs into memory instead.
-- **Android may end us at any time**, without a word. There is no clean exit to rely on. What matters is on disk before we go on, the setup continues where it stopped, and leftovers are cleaned up at the next start.
-- **One thread draws, so it must not wait.** One slow call on `android_main` freezes the whole desktop. Reading a small file such as the settings is fine. Waiting for a Linux program, the network or Android's main thread isn't: that belongs on another thread, which reports back when it is done.
-- **It runs on a battery.** If nothing changes, nothing is drawn and no sound is played, and the main loop sleeps. The clock wakes it once a minute. Don't add a timer that looks for changes, let the change wake the loop.
-- **The kernel is Android's.** It blocks what sandboxes need, hides some files in `/proc`, and has GPU devices that the drivers of Arch Linux don't know. So there are a stand-in for the sandbox tool `bwrap`, made-up files, and a [translator for the GPU](/docs/developer/inside/running-linux-programs#the-gpu).
-- **Linux belongs to the user.** Updates of the app meet installations of any age, with other packages and changed files. So `apply_fixes` in `src/android/proot/setup.rs` brings our own files in Linux up to date at every start, and what PRoot stores on disk keeps its format.
-- **Everybody can build it.** `cargo apk` needs Rust and the Android NDK, and in Termux on a phone only Rust. That is why the builder is ours, and why the compiled Java code is in the repository.
+| | |
+|---|---|
+| Ours | PRoot, compositor, shell, Files, Terminal, Settings, D-Bus client, main loop, APK builder |
+| Libraries | `wayland-server` for Wayland's messages, `egui` for text and buttons, `alacritty_terminal` for terminals, `kbvm` for keyboard layouts, `str0m` for WebRTC |
+| Arch Linux | `dbus-daemon`, PulseAudio, Xwayland, xwayland-satellite, the portal for file dialogs, all apps |
 
-## What is ours, and what isn't
+`pacman -Syu` updates the last row on every phone at another time, so a program can behave differently from the one you tested.
 
-Ours are PRoot, the compositor, the shell, the three apps, the D-Bus service, the main loop and the APK builder. Most of them replaced a ready-made program or library that needed more workarounds than it saved work.
+## Habits of the code
 
-Libraries do the parts where we have nothing to add: `wayland-server` reads and writes Wayland's messages, egui draws text and buttons, `alacritty_terminal` understands what terminal programs print, `kbvm` knows keyboard layouts, and `str0m` speaks WebRTC to the browser.
+- **Points and pixels:** Android counts in pixels, the desktop in points. `Pos2` and `Rect` are in points, except in input from Android and in `render.rs`.
+- **Paths:** put `arch_fs_root()` in front of a path in Linux. A link to `/usr/share/x` would lead out of Linux, so follow links with `host_path` in `desktop/pictures.rs`, or with `Linux::real` in `desktop/apps/files/linux.rs` if a folder on the way can be one.
+- **Owners:** Rust code that writes into `files/arch` has to [record them](/docs/developer/inside/running-linux-programs#root-without-root), because PRoot doesn't see it.
+- **Change now, draw later:** set `stale_layout` or `stale_pictures` on the `Server`, and the next `Desktop::idle` draws.
+- **Ask now, act later:** while the shell draws, it can't change the list of windows. It pushes an `Action`, and `Shell::act` carries it out afterwards.
+- **`log::error!` sends a report to the maintainers**, from debug builds too. For what goes wrong on a healthy phone, use `log::warn!`.
+- **Old names:** `PolarBearApp` is from the first name of the project. A *guest* is Linux, but `Server::is_guest` means that another desktop runs in place of ours.
 
-From Arch Linux come `dbus-daemon`, PulseAudio, Xwayland, xwayland-satellite, the portal for file dialogs, and of course the apps. They are normal packages, so `pacman -Syu` updates them, and a new version can behave differently from the one you tested.
+## Where to look
+
+To find a button, search for its text. For a Wayland request such as `set_title`, search for `Request::SetTitle`. Java methods that nobody calls are called by their name in quotes, with `call_java`.
+
+| Path | What |
+|---|---|
+| `src/android/main.rs`, `app/` | [Start and main loop](/docs/developer/inside/starting-up) |
+| `src/android/proot/` | [Installing Linux](/docs/developer/inside/setting-up-linux), its user, desktops and apps to choose from |
+| `src/android/desktop/mod.rs` | One turn of the desktop: `Desktop::idle`, and `Desktop::handle` for input |
+| `render.rs`, `gpu.rs`, `frame_clock.rs`, `cursor.rs` in there | [Drawing](/docs/developer/inside/drawing-the-desktop) |
+| `windows.rs`, `gestures.rs`, `keys.rs`, `typing.rs` | [Windows and input](/docs/developer/inside/handling-windows-and-input) |
+| `session.rs`, `entries.rs`, `android_apps.rs` | The login shell, the lists of apps |
+| `settings.rs`, `system.rs`, `menus.rs`, `pictures.rs` | What the user chose, battery and volume, menus, icons |
+| `desktop/server/` | What Linux apps see: a file per topic of Wayland |
+| `desktop/shell/` | [Bar, dock, launcher, title bars](/docs/developer/inside/building-the-shell) |
+| `desktop/apps/` | [Files, Terminal, Settings](/docs/developer/inside/writing-our-own-apps) |
+| `desktop/dbus/` | Notifications and menus of Linux apps |
+| `src/android/external_display.rs`, `wireless_display.rs`, `src/core/wireless/` | [Other screens](/docs/developer/inside/using-other-screens) |
+| `src/android/bridges.rs`, `shares.rs`, `clipboard.rs` | [What Linux and Android share](/docs/developer/inside/bridging-files-and-apps) |
+| `src/android/sound.rs`, `accessibility.rs` | Sound, keys that Android would take |
+| `src/android/java/`, `dex/` | The Java half, and the same compiled |
+| `src/android/AndroidManifest.xml`, `res/` | What Android knows before the app runs |
+| `src/core/config.rs` | Paths, the address of Arch Linux |
+| `proot/`, `apk/` | [PRoot](/docs/developer/inside/running-linux-programs) and [the APK builder](/docs/developer/inside/packaging-the-app), each a package of its own |
+| `assets/` | Setup page, fonts, icons |
+| `src/bin/build_docs.rs`, `gh-pages/` | [Manuals and website](/docs/developer/writing-the-manuals) |
+| `vscode-extension/` | The [editor extension and device tools](/docs/developer/running-and-debugging#device-tools) |
+
+Most files say in their first line what they are for:
+
+```sh
+grep -rm1 '^//!' src/android proot/src
+```
+
+`cargo test --lib` runs the unit tests. Only `src/core/` has any, because the rest needs Android.

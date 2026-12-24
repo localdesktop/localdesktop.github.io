@@ -12,8 +12,6 @@ type Props = WrapperProps<typeof LayoutType>;
 const THIN_PAGE_PATHS = new Set([
   "/blog/2025/07/08/thank-you-for-100-github-stars",
   "/blog/2026/04/07/thank-you-new-contributors",
-  "/docs/developer/bug-cheat-sheet/android-debug",
-  "/docs/developer/bug-cheat-sheet/pacman-progress",
 ]);
 
 const GENERATED_LISTING_PAGE_PATHS = new Set([
