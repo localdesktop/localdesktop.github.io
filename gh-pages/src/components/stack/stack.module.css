@@ -342,41 +342,33 @@
 }
 
 .wall {
-  --f: #08303a;
-  --l: #2b7183;
+  --f: #14301b;
+  --l: #3f7f4c;
   overflow: visible;
-  background: radial-gradient(90% 120% at 72% 100%, #1f7084, #0e4552);
+  background: radial-gradient(90% 120% at 72% 100%, #377d44, #26462d);
 }
 
 .wall > svg {
   position: absolute;
-  right: 0;
+  right: 3%;
   bottom: 0;
-  width: 62%;
+  width: 60%;
   height: auto;
-  max-height: calc(100% - 52px);
-  fill: #2c8196;
+  max-height: calc(100% - 36px);
+  fill: rgb(255 255 255 / 0.05);
 }
 
 .cast {
   position: absolute;
   max-height: 460px;
-  background: #021a20;
+  background: #06170b;
   filter: blur(14px);
 }
 
 .plane {
-  transform: translateZ(2px);
-}
-
-.panel {
-  position: absolute;
-  inset: 0 0 auto;
-  display: flex;
-  height: 40px;
-  overflow: hidden;
-  background: #16282e;
   color: #fff;
+  font: 14px/1.2 Roboto, system-ui, sans-serif;
+  transform: translateZ(2px);
 }
 
 .plane button {
@@ -387,90 +379,187 @@
   cursor: pointer;
 }
 
-.panel > button,
-.panel > span {
-  display: inline-flex;
+.plane svg {
   flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.panel {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
   align-items: center;
-  padding: 0 14px;
-  font-size: 15px;
+  height: 36px;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
-.panel > span {
-  font-weight: 700;
+.panel > svg {
+  width: 26px;
+  height: 24px;
+  margin: 0 7px 0 16px;
+  fill: currentColor;
+  stroke: none;
 }
 
-.panel > button:hover,
-.panel > button[data-top="true"] {
-  background: #34494f;
+.panel > :is(b, span) {
+  padding: 0 11px;
+}
+
+.panel > b {
+  font-weight: 600;
 }
 
 .tray {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   margin-left: auto;
   padding: 0 14px;
-  font-size: 15px;
-}
-
-.tray svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2;
 }
 
 .desk {
   position: absolute;
-  inset: 40px 0 0;
+  inset: 36px 0 66px;
 }
 
-.icons {
+.dock,
+.all {
   position: absolute;
-  inset: 12px auto 12px 10px;
-  display: flex;
-  flex-flow: column wrap;
-  align-content: flex-start;
-  gap: 6px;
-  color: #fff;
+  left: 50%;
+  transform: translate3d(-50%, 0, calc(var(--flat) * 22px + 1px));
 }
 
-.icons button {
+.dock {
+  bottom: 6px;
+  display: flex;
+  width: max-content;
+  max-width: calc(100% - 12px);
+  height: 54px;
+  padding: 6px 3px 0;
+  border-radius: 16px;
+  background: rgb(221 249 226 / 0.22);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25), 0 6px 24px rgb(0 0 0 / 0.27);
+}
+
+.dock button {
+  position: relative;
+  display: flex;
+  flex: 0 1 46px;
+  align-items: flex-end;
+  min-width: 0;
+  height: 40px;
+  padding: 0 3px;
+}
+
+.dock img {
+  width: 100%;
+  transform-origin: 50% 100%;
+  transition: scale 0.16s;
+}
+
+@media (hover: hover) {
+  .dock button:hover img {
+    scale: 1.2;
+  }
+}
+
+.dock button:focus-visible {
+  outline-color: #fff;
+}
+
+.dock [data-open="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5.5px;
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: #fff;
+  translate: -50%;
+  transition: width 0.16s;
+}
+
+.dock [data-top="true"]::after {
+  width: 14px;
+}
+
+.dock hr {
+  flex: none;
+  width: 1px;
+  height: 26px;
+  margin: 7px 6px;
+  background: rgb(255 255 255 / 0.25);
+}
+
+.all {
+  bottom: 74px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  width: min(600px, 100% - 16px);
+  max-height: calc(100% - 118px);
+  overflow: hidden auto;
+  padding: 12px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.27);
+  color: #1d1d20;
+}
+
+.space[inert] .all {
+  display: none;
+}
+
+.all button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  width: 96px;
-  padding: 6px 4px;
-  border-radius: 4px;
-  font-size: 14.5px;
-  line-height: 1.2;
+  gap: 6px;
+  height: 104px;
+  padding: 12px 4px 0;
+  border-radius: 6px;
 }
 
-.icons button:hover {
-  background: rgb(255 255 255 / 0.16);
+.all button:hover {
+  background: #ebebed;
 }
 
-.icons svg {
-  width: 38px;
-  height: 38px;
+.all img {
+  width: 48px;
+  height: 48px;
 }
 
 .win {
   --d: 9px;
-  max-height: 460px;
   --f: #7d8894;
   --l: #fff;
   position: absolute;
   display: flex;
   flex-direction: column;
-  border: 1px solid #17241c;
-  border-radius: 8px 8px 0 0;
-  background: #fff;
-  box-shadow: 0 10px 30px rgb(4 20 26 / 0.35);
+  max-height: 460px;
+  background: #ebebed;
+  color: #1d1d20;
+  border-radius: 10px 10px calc(var(--flat) * 10px) calc(var(--flat) * 10px);
+  box-shadow: 0 0 0 0.5px rgb(29 29 32 / 0.3), 0 6px 24px rgb(0 0 0 / 0.27);
   transform: translateZ(calc(var(--air, 0px) * var(--i)));
+}
+
+.win[data-top="true"] {
+  box-shadow: 0 0 0 0.5px rgb(29 29 32 / 0.3), 0 14px 44px rgb(0 0 0 / 0.43);
+}
+
+.win[data-big="true"] {
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .win[hidden] {
@@ -480,10 +569,13 @@
 .win > header {
   display: flex;
   flex: none;
-  height: 40px;
-  border-radius: 7px 7px 0 0;
-  background: #f3f6f7;
-  color: #4f5b62;
+  align-items: center;
+  height: 36px;
+  margin-bottom: -1px;
+  border-radius: inherit;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  background: inherit;
   cursor: grab;
   touch-action: none;
 }
@@ -492,64 +584,107 @@
   cursor: grabbing;
 }
 
-.win[data-top="true"] > header {
-  background: #d9dce6;
-  color: var(--ld-ink);
-}
-
 .win b {
   flex: 1;
-  align-self: center;
   min-width: 0;
   overflow: hidden;
-  padding-left: 14px;
-  font-size: 15px;
+  padding-left: 12px;
+  font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 
 .win > header button {
   display: grid;
   place-items: center;
   width: 42px;
+  height: 100%;
   padding: 0;
 }
 
-.win > header button:hover {
-  background: rgb(0 0 0 / 0.12);
+.win > header svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
 }
 
-.win > header .close:hover {
+.win:not([data-top="true"]) > header > * {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.win > header button:hover {
+  background: rgb(128 128 128 / 0.24);
+}
+
+.win > header button:last-child {
+  border-top-right-radius: inherit;
+}
+
+.win > header button:last-child:hover {
   background: #c22f2f;
   color: #fff;
 }
 
-.win > header path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
+.win[data-whole="true"] {
+  background: linear-gradient(90deg, #ebebed 21.667%, #fff 0);
+}
+
+.win[data-whole="true"] > header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: auto;
+  aspect-ratio: 960 / 52;
+  background: none;
+}
+
+.win[data-whole="true"] > .body {
+  border-radius: inherit;
+}
+
+.win[data-whole="true"] img {
+  height: auto;
+}
+
+.win[data-app="code"] b {
+  padding-left: 38px;
+  font-weight: 400;
+}
+
+.win[data-app="firefox"] b {
+  flex: 0 1 190px;
+  margin: 0 auto 0 14px;
+  padding: 6px 14px;
+  border-radius: 14px;
+  background: #f7f7f6;
+  font-weight: 400;
 }
 
 .body {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
-.body > img {
+.body img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: 0 0;
 }
 
 .term {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: #0c1417;
+  background: #18191b;
   color: #dbe6ea;
-  font: 400 14.5px/1.55 var(--ifm-font-family-monospace);
+  font: 400 14px/1.55 var(--ifm-font-family-monospace);
 }
 
 .out {
@@ -558,12 +693,12 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   line-height: 1.35;
-  padding: 12px 14px 0;
+  padding: 6px 12px 0;
   white-space: pre-wrap;
 }
 
 .out i {
-  color: #4cc3f0;
+  color: #4cc5c9;
   font-style: normal;
   font-weight: 600;
 }
@@ -574,7 +709,7 @@
 }
 
 .out [data-kind="ok"] {
-  color: #ffcf73;
+  color: #e3bd57;
 }
 
 .out [data-kind="dim"] {
@@ -584,9 +719,9 @@
 .ask {
   display: flex;
   align-items: center;
-  gap: 8px;
   margin: 0;
-  padding: 0 14px;
+  padding: 0 12px;
+  white-space: pre;
 }
 
 .ask:focus-within {
@@ -596,7 +731,8 @@
 .ask input {
   flex: 1;
   min-width: 0;
-  height: 44px;
+  height: 36px;
+  padding: 0;
   border: 0;
   outline: none;
   background: none;
@@ -607,18 +743,18 @@
 
 .tries {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   overflow: hidden;
-  padding: 4px 14px 12px;
+  padding: 0 12px 10px;
 }
 
 .plane .tries button {
   flex: none;
   min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid #41545c;
-  border-radius: 4px;
-  font: 400 13.5px var(--ifm-font-family-monospace);
+  padding: 0 9px;
+  border: 1px solid #4a4d52;
+  border-radius: 6px;
+  font: 400 13px var(--ifm-font-family-monospace);
 }
 
 .plane .tries button:hover {
@@ -791,7 +927,7 @@
     justify-content: center;
     max-width: max(170px, var(--u) * 200);
     padding: 0 10px;
-    font-size: max(12px, var(--u) * 12.9);
+    font-size: max(12px, var(--u) * 12.4);
     white-space: nowrap;
   }
 
@@ -803,15 +939,8 @@
     font-size: 12px;
   }
 
-  .panel > button {
-    display: block;
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    padding: 0 9px;
-    font-size: 14px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .panel > span {
+    display: none;
   }
 
   .win {
@@ -819,27 +948,26 @@
     width: auto !important;
     height: auto !important;
     max-height: none;
-    border: 0;
     border-radius: 0;
+    box-shadow: none !important;
   }
 
   .win > header {
-    border-radius: 0;
     cursor: default;
     touch-action: auto;
   }
 
-  .win .max,
-  .panel > span,
-  .tray svg,
-  .tries button:nth-child(2) {
-    display: none;
+  .win[data-whole="true"] {
+    background: #fff;
   }
 
-  .tray {
-    padding: 0 10px;
-    background: #16282e;
-    font-size: 13px;
+  .win[data-whole="true"] > header {
+    aspect-ratio: 480 / 52;
+  }
+
+  .win > header button:nth-last-child(2),
+  .tries button:nth-child(2) {
+    display: none;
   }
 
   .phone {
@@ -926,7 +1054,7 @@
   }
 }
 
-@media (max-height: 620px) {
+@media (max-height: 620px) and (orientation: landscape) {
   .stage {
     padding-top: 52px;
   }

@@ -5,6 +5,8 @@ const LEAN = (58 * Math.PI) / 180;
 const RISE = Math.sin(LEAN);
 const SHUT = 24;
 const PHONE = 46;
+const BAR = 36;
+const DOCK = 66;
 
 export const FULL = { narrow: 460, wide: 600 };
 
@@ -27,7 +29,7 @@ export const ease = (p: number, from: number, to: number) => {
 export type Slot = { W: number; narrow: boolean; y: number; room: number; k: number; w: number; h: number };
 
 export function fit(W: number, narrow: boolean, y: number, width: number, room: number): Slot {
-  const [w, h] = narrow ? [374, 340] : [1216, 420];
+  const [w, h] = narrow ? [374, 358] : [1216, 420];
   const fill = Math.min(width / w, room / h);
   const k = narrow && fill > 1 ? fill ** 0.6 : fill;
   const most = narrow ? [Infinity, Infinity] : [1900, 900];
@@ -87,7 +89,7 @@ export function scene(p: number, { W, narrow, y, room: below, k, w, h: flat }: S
   const touch = narrow ? [0.3, 0.55] : [0.56, 0.53];
   const hits = seen.map((id) => {
     const [left, top, bw, bh] = narrow || desk.big.includes(id) ? [0, 0, 100, 100] : desk.box[id];
-    const [tx, ty] = [touch[0] * 100, ((touch[1] * h - 40) / (h - 40)) * 100];
+    const [tx, ty] = [touch[0] * 100, ((touch[1] * h - BAR) / (h - BAR - DOCK)) * 100];
     return tx > left && tx < left + bw && ty > top && ty < top + bh;
   });
   const [tx, ty] = [(touch[0] - 0.5) * w, (touch[1] - 0.5) * h];

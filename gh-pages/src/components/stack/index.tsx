@@ -2,14 +2,13 @@ import React, { useEffect, useMemo, useRef, useState, type ReactNode } from "rea
 import { css } from "../shell";
 import { BEAR } from "../bear";
 import { FOLDER, PACKAGE, SEARCH, blocks, board, phone } from "./art";
-import Desktop, { DESK, Now, TIME, shown } from "./desktop";
+import Desktop, { DESK, NARROW, Now, TIME, shown } from "./desktop";
 import { FULL, ease, fit, scene, type Slot } from "./scene";
 import s from "./stack.module.css";
 
 const DAY = { weekday: "long", month: "short", day: "numeric" } as const;
 
 const ARROW = "M0 0v19l4.600 -4.300l3.200 7l3.600 -1.700l-3.200 -6.800h6.300z";
-const NARROW = "(max-width: 760px), (max-aspect-ratio: 17/20)";
 
 function useStage() {
   const run = useRef<HTMLElement>(null);
@@ -183,7 +182,11 @@ export default function Stack({ children }: { children: ReactNode }) {
           {children}
         </div>
         <div className={s.slot} ref={slot}>
-          <div className={s.space} inert={p > 0.02} style={v ? css({ ...v.space, "--air": `${v.air}px` }) : { opacity: 0 }}>
+          <div
+            className={s.space}
+            inert={p > 0.02}
+            style={v ? css({ ...v.space, "--air": `${v.air}px`, "--flat": 1 - v.tilt }) : { opacity: 0 }}
+          >
             {v && (
               <>
                 <div className={s.ground} style={layer(v.ground, { opacity: v.tilt * 0.5 })} />
@@ -214,23 +217,25 @@ export default function Stack({ children }: { children: ReactNode }) {
               <svg viewBox="238 205 563 383" preserveAspectRatio="xMaxYMax meet" fillRule="evenodd" aria-hidden="true">
                 <path d={BEAR} />
               </svg>
-              {v &&
-                shown(desk).map((id) => {
-                  const [x, y, bw, bh] = narrow || desk.big.includes(id) ? [0, 0, 100, 100] : desk.box[id];
-                  return (
-                    <i
-                      key={id}
-                      className={s.cast}
-                      style={{
-                        left: `${x}%`,
-                        top: `${y * 0.92 + 8}%`,
-                        width: `${bw}%`,
-                        height: `${bh * 0.92}%`,
-                        opacity: v.lift * 0.5,
-                      }}
-                    />
-                  );
-                })}
+              <div className={s.desk}>
+                {v &&
+                  shown(desk).map((id) => {
+                    const [x, y, bw, bh] = narrow || desk.big.includes(id) ? [0, 0, 100, 100] : desk.box[id];
+                    return (
+                      <i
+                        key={id}
+                        className={s.cast}
+                        style={{
+                          left: `${x}%`,
+                          top: `${y}%`,
+                          width: `${bw}%`,
+                          height: `${bh}%`,
+                          opacity: v.lift * 0.5,
+                        }}
+                      />
+                    );
+                  })}
+              </div>
             </div>
             <Desktop desk={desk} setDesk={setDesk} />
             {v && (
