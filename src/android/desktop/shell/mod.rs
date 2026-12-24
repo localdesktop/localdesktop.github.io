@@ -10,7 +10,7 @@ pub mod frame;
 mod ground;
 pub mod icons;
 pub mod in_use;
-mod launcher;
+pub mod launcher;
 pub mod layout;
 mod notices;
 pub mod pan;
@@ -50,7 +50,10 @@ use self::{
 };
 use super::{
     android_apps,
-    apps::OurApp,
+    apps::{
+        files::{self, Browser},
+        OurApp,
+    },
     entries::{self, Entries},
     history::History,
     language::Language,
@@ -112,6 +115,10 @@ pub enum Action {
     ForceQuit(String),
     /// It ended by itself, with this code.
     Stopped(String, i64),
+    /// Have the files of a folder on the desktop, by its path from the user's home, or none.
+    ShowOnDesktop(Option<String>),
+    /// Put the app with this id there, or take it away.
+    ToggleIcon(String),
 }
 
 /// What the parts of the shell and our apps have in common.
@@ -163,6 +170,8 @@ pub struct Shell {
     list: Option<List>,
     /// When the user ended an app.
     ended: Option<Instant>,
+    /// The files on the desktop, if the user wants to see any.
+    icons: Option<Browser>,
     /// For the next pass.
     pub events: Vec<Event>,
     /// See `Action::Press`.
@@ -233,6 +242,7 @@ impl Shell {
             camera: Camera::default(),
             list: None,
             ended: None,
+            icons: None,
             events: Vec::new(),
             presses: Vec::new(),
             shapes: Vec::new(),
@@ -269,6 +279,11 @@ impl Shell {
     pub fn covers(&self, at: Pos2) -> bool {
         let layer = self.ctx.layer_id_at(at);
         layer.is_some_and(|layer| layer.order > Order::Middle)
+    }
+
+    /// Behind the windows there are files.
+    pub fn has_icons(&self) -> bool {
+        self.icons.is_some()
     }
 
     /// Windows that are otherwise covered or minimized are on the screen.
@@ -400,6 +415,7 @@ impl Shell {
         self.shared.drag = server.dragged(ctx);
         self.shared.copied = server.data.selection.clone();
         self.shared.records = false;
+        self.icons(ctx, server);
         self.windows(ctx, server);
         self.splits(ctx, server);
         self.switcher.show(ctx, server, &mut self.shared);
@@ -607,6 +623,16 @@ impl Shell {
             }
             Action::ForceQuit(app) => self.force_quit(app, server),
             Action::Stopped(app, code) => self.stopped(&app, code),
+            Action::ShowOnDesktop(folder) => {
+                files::show_on_desktop(folder, &mut self.shared.settings);
+                self.icons = None;
+            }
+            Action::ToggleIcon(id) => {
+                let app = self.shared.entries.get(&id);
+                if let Some((icons, app)) = self.icons.as_mut().zip(app) {
+                    icons.toggle_app(app);
+                }
+            }
         }
         server.stale_layout = true;
     }

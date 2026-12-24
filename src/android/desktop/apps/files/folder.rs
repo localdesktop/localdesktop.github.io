@@ -23,7 +23,7 @@ use super::{
     linux::{is_hidden, Linux},
     types::{symbol, Types},
 };
-use crate::android::proot::account::hard_link;
+use crate::android::{desktop::entries::Entry, proot::account::hard_link};
 
 /// Waiting this long for a folder is not felt, but an empty window in between is seen.
 const PATIENCE: Duration = Duration::from_millis(60);
@@ -46,9 +46,16 @@ pub struct File {
     pub size: u64,
     /// Seconds since 1970, or 0 if that isn't known.
     pub modified: i64,
+    /// What it starts: see `Entries::of_file`.
+    pub app: Option<Arc<Entry>>,
 }
 
 impl File {
+    /// What people call it.
+    pub fn title(&self) -> &str {
+        self.app.as_ref().map_or(&self.name, |it| &it.name)
+    }
+
     pub fn is_dotfile(&self) -> bool {
         self.path
             .file_name()
@@ -151,6 +158,7 @@ impl Tools {
             is_link,
             size: about.map_or(0, |it| it.len()),
             modified: modified.map_or(0, |it| it.as_secs() as i64),
+            app: None,
             path,
         })
     }
@@ -177,7 +185,7 @@ pub const PLACES: [(&str, &str); 6] = [
     ("Videos", "video"),
 ];
 
-fn sort_key(name: &str) -> String {
+pub fn sort_key(name: &str) -> String {
     let mut key = String::new();
     let mut number = String::new();
     for letter in name.chars().flat_map(char::to_lowercase).chain(['\0']) {
@@ -202,7 +210,8 @@ pub struct Folder {
 }
 
 impl Folder {
-    pub fn open(path: &Path, tools: &Tools) -> Self {
+    /// `names_first`: before the sizes and dates, if there are many.
+    pub fn open(path: &Path, tools: &Tools, names_first: bool) -> Self {
         let host = tools.linux.content(path);
         if path == tools.linux.trash() {
             let _ = tools.linux.create_folders(&host);
@@ -223,7 +232,8 @@ impl Folder {
         let watch = watch().ok();
         let (sender, listings) = channel();
         let (path, tools, inotify) = (path.to_owned(), tools.clone(), watch.clone());
-        thread::spawn(move || keep_reading(&path, &tools, inotify.map(|(it, _)| it), sender));
+        let inotify = inotify.map(|(it, _)| it);
+        thread::spawn(move || keep_reading(&path, &tools, inotify, sender, names_first));
         let listing = listings.recv_timeout(PATIENCE).ok();
         Self {
             listings,
@@ -247,15 +257,22 @@ impl Drop for Folder {
     }
 }
 
-fn keep_reading(path: &Path, tools: &Tools, watch: Option<Arc<OwnedFd>>, sender: Sender<Listing>) {
+fn keep_reading(
+    path: &Path,
+    tools: &Tools,
+    watch: Option<Arc<OwnedFd>>,
+    sender: Sender<Listing>,
+    names_first: bool,
+) {
     let mut watching = watch.is_some();
     let send = |listing| {
         let heard = sender.send(listing).is_ok();
         tools.ctx.request_repaint();
         heard
     };
-    let names = tools.list(path, false);
-    if names.as_ref().is_ok_and(|it| it.len() > MANY) && !send(names) {
+    let names = names_first.then(|| tools.list(path, false));
+    let names = names.filter(|it| it.as_ref().is_ok_and(|it| it.len() > MANY));
+    if names.is_some_and(|it| !send(it)) {
         return;
     }
     while send(tools.list(path, true)) && watching {

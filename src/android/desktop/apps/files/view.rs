@@ -12,14 +12,15 @@ use super::{part, tab::Gate, words, Browser, Command, File, Sort, Task};
 use crate::android::{
     bridges::{self, Bridge, State},
     desktop::{
+        pictures,
         server::{Files, Selection},
         shell::{clipboard, file_icons, icons, theme, widgets, Action, Shared},
     },
 };
 
-const MARGIN: f32 = 10.0;
-const TILE: Vec2 = vec2(120.0, 132.0);
-const TILE_PICTURE: f32 = 72.0;
+pub const MARGIN: f32 = 10.0;
+pub const TILE: Vec2 = vec2(120.0, 132.0);
+pub const TILE_PICTURE: f32 = 72.0;
 const HEADER: f32 = 32.0;
 const ROW: f32 = 32.0;
 const ROW_PICTURE: f32 = 22.0;
@@ -34,17 +35,23 @@ const GAP: f32 = 24.0;
 const SLOP: f32 = 8.0;
 
 /// Where each file is.
-struct Layout {
-    origin: Pos2,
-    cell: Vec2,
-    columns: usize,
-    list: bool,
-    tall: bool,
+pub struct Layout {
+    pub origin: Pos2,
+    pub cell: Vec2,
+    pub columns: usize,
+    /// On the desktop, where they fill one column after the other. Elsewhere 0: they fill rows,
+    /// as many as it takes.
+    pub rows: usize,
+    pub list: bool,
+    pub tall: bool,
 }
 
 impl Layout {
-    fn cell(&self, index: usize) -> Rect {
-        let (row, column) = (index / self.columns, index % self.columns);
+    pub fn cell(&self, index: usize) -> Rect {
+        let (row, column) = match self.rows {
+            0 => (index / self.columns, index % self.columns),
+            rows => (index % rows, index / rows),
+        };
         let corner = self.origin + self.cell * vec2(column as f32, row as f32);
         Rect::from_min_size(corner, self.cell)
     }
@@ -54,7 +61,12 @@ impl Layout {
         if place.x < 0.0 || place.y < 0.0 || place.x >= self.columns as f32 {
             return None;
         }
-        let index = place.y as usize * self.columns + place.x as usize;
+        let (row, column) = (place.y as usize, place.x as usize);
+        let index = match self.rows {
+            0 => row * self.columns + column,
+            rows if row >= rows => return None,
+            rows => column * rows + row,
+        };
         // Between tiles there is room to start a rubber band.
         let gap = if self.list { 0.0 } else { 4.0 };
         (index < count && self.cell(index).shrink(gap).contains(at)).then_some(index)
@@ -91,6 +103,7 @@ impl Browser {
                 if narrow { TALL_ROW } else { ROW },
             ),
             columns: 1,
+            rows: 0,
             list,
             tall: narrow,
         };
@@ -99,7 +112,9 @@ impl Browser {
             layout.columns = (room / TILE.x).max(1.0) as usize;
             layout.cell = vec2((room / layout.columns as f32).floor(), TILE.y);
         }
-        self.grid = (layout.columns, (all.height() / layout.cell.y) as usize);
+        let columns = layout.columns;
+        let page = columns * (all.height() / layout.cell.y) as usize;
+        self.grid = [usize::from(columns > 1), columns, page];
 
         let tab = self.tab();
         let rows = tab.shown.len().div_ceil(layout.columns);
@@ -125,7 +140,7 @@ impl Browser {
             }
             self.scroll(ui, &layout);
             self.band(ui, &layout);
-            Popup::context_menu(&response).show(|ui| self.menu(ui));
+            Popup::context_menu(&response).show(|ui| self.menu(ui, shared));
         });
         self.empty(ui, all);
         shown.state.clamped_offset().y > 0.0
@@ -169,7 +184,7 @@ impl Browser {
     }
 
     /// Clicks, taps and drags on the files and in between.
-    fn touch(
+    pub fn touch(
         &mut self,
         ui: &mut Ui,
         shared: &mut Shared,
@@ -245,7 +260,9 @@ impl Browser {
                         tab.select_only(&file.path);
                     }
                     let pixels = (layout.picture() * ui.pixels_per_point()).round() as u32;
-                    let picture = self.thumbnails.get(&file, pixels);
+                    let app = file.app.as_ref();
+                    let app = app.and_then(|it| pictures::get(ui.ctx(), &it.icon, TILE_PICTURE));
+                    let picture = app.or_else(|| self.thumbnails.get(&file, pixels));
                     let picture = picture.unwrap_or_else(|| {
                         file_icons::picture(ui.ctx(), file.is_folder, file.symbol, TILE_PICTURE)
                     });
@@ -264,7 +281,7 @@ impl Browser {
             self.band = None;
         }
         if let (true, Some(folder)) = (response.middle_clicked(), file) {
-            if folder.is_folder {
+            if folder.is_folder && !self.is_desktop {
                 self.open_tab(folder.path);
             }
         }
@@ -272,7 +289,7 @@ impl Browser {
     }
 
     /// What is dragged goes to the folder under the pointer, or else to the one that is shown.
-    fn drop_in(&mut self, ui: &Ui, visible: Rect, layout: &Layout) {
+    pub fn drop_in(&mut self, ui: &Ui, visible: Rect, layout: &Layout) {
         let at = self.dragged.as_ref().map(|it| it.at);
         let Some(at) = at.filter(|it| visible.contains(*it)) else {
             return;
@@ -299,7 +316,7 @@ impl Browser {
     }
 
     /// The rubber band.
-    fn band(&mut self, ui: &Ui, layout: &Layout) {
+    pub fn band(&mut self, ui: &Ui, layout: &Layout) {
         let Some((from, to)) = self.band.zip(ui.input(|it| it.pointer.latest_pos())) else {
             return;
         };
@@ -320,7 +337,7 @@ impl Browser {
         ui.scroll_to_rect(Rect::from_center_size(to, Vec2::splat(24.0)), None);
     }
 
-    fn file(&mut self, ui: &mut Ui, index: usize, layout: &Layout) {
+    pub fn file(&mut self, ui: &mut Ui, index: usize, layout: &Layout) {
         let cell = layout.cell(index);
         let tab = self.tab();
         let file = &tab.shown[index];
@@ -380,18 +397,15 @@ impl Browser {
         };
         let color = color.gamma_multiply(strength);
         if !layout.list {
-            widgets::caption(
-                ui,
-                file.name.clone(),
-                color,
-                ground,
-                text.center_top(),
-                text.width(),
-            );
+            let (at, width) = (text.center_top(), text.width());
+            if self.is_desktop && !selected {
+                shade(ui, file.title(), at, width);
+            }
+            widgets::caption(ui, file.title().into(), color, ground, at, width);
         } else if layout.tall {
             let name = widgets::line(
                 ui,
-                file.name.clone(),
+                file.title().into(),
                 theme::font(),
                 color,
                 text.width() - 8.0,
@@ -411,7 +425,7 @@ impl Browser {
             let put = |rect, align, words: &str, color| {
                 widgets::text(ui, rect, align, words, theme::font(), color);
             };
-            put(name, Align2::LEFT_CENTER, &file.name, color);
+            put(name, Align2::LEFT_CENTER, file.title(), color);
             if !file.is_folder {
                 let size_in_words = words::size(file.size);
                 put(size, Align2::RIGHT_CENTER, &size_in_words, muted);
@@ -424,6 +438,11 @@ impl Browser {
     }
 
     pub fn picture(&mut self, ui: &Ui, file: &File, rect: Rect, strength: f32) {
+        if let Some(app) = &file.app {
+            let mut painter = ui.painter().clone();
+            painter.multiply_opacity(strength);
+            return pictures::paint(&painter, &[&app.icon], &app.name, rect);
+        }
         let tint = Color32::WHITE.gamma_multiply(strength);
         let pixels = (rect.width() * ui.pixels_per_point()).round();
         if let Some(thumbnail) = self.thumbnails.get(file, pixels as u32) {
@@ -608,6 +627,19 @@ pub fn is_mouse(ui: &Ui) -> bool {
     ui.input(|it| {
         it.pointer.latest_pos().is_some() && !it.any_touches() && !it.events.iter().any(touch)
     })
+}
+
+/// Below a name on the desktop, which has to be readable on any picture.
+pub fn shade(ui: &Ui, name: &str, at: Pos2, width: f32) {
+    let color = Color32::from_black_alpha(90);
+    for by in [
+        vec2(0.0, 1.0),
+        vec2(-1.0, 0.5),
+        vec2(1.0, 0.5),
+        vec2(0.0, 2.0),
+    ] {
+        widgets::caption(ui, name.into(), color, Color32::TRANSPARENT, at + by, width);
+    }
 }
 
 /// Around where files are about to be dropped, even in a window without the focus.

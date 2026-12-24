@@ -7,8 +7,8 @@ use egui::{
     lerp, pos2,
     style::HandleShape,
     text::{LayoutJob, TextWrapping},
-    vec2, Align, Align2, Button, Color32, FontId, Frame, Galley, Id, Layout, Margin, Pos2, Rect,
-    Response, RichText, Sense, Slider, Stroke, TextEdit, Ui, Widget,
+    vec2, Align, Align2, Area, Button, Color32, Context, FontId, Frame, Galley, Id, Layout, Margin,
+    Order, Pos2, Rect, Response, RichText, Sense, Slider, Stroke, TextEdit, Ui, Widget,
 };
 
 use super::{icons, theme, Shared};
@@ -444,6 +444,27 @@ pub fn caption(ui: &Ui, text: String, color: Color32, ground: Color32, at: Pos2,
         ui.painter().rect_filled(rect, 5.0, ground);
     }
     ui.painter().galley(at, name, color);
+}
+
+/// Above the windows, for something that takes a while. It is around `center`, but inside `room`.
+pub fn floating_card<R>(
+    ctx: &Context,
+    id: Id,
+    room: Rect,
+    center: Pos2,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let area = Area::new(id).order(Order::Foreground);
+    let area = area.pivot(Align2::CENTER_CENTER).constrain_to(room);
+    let shown = area.fixed_pos(center).show(ctx, |ui| {
+        let frame = Frame::popup(ui.style()).inner_margin(12);
+        let layout = Layout::left_to_right(Align::Center);
+        frame.show(ui, |ui| {
+            ui.allocate_ui_with_layout(vec2(320.0, 32.0), layout, add)
+                .inner
+        })
+    });
+    shown.inner.inner
 }
 
 /// The picture of the app a window belongs to.

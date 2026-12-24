@@ -24,6 +24,7 @@ pub mod shell;
 pub mod system;
 mod typing;
 mod windows;
+mod xdg;
 
 pub use apps::files::{for_android, receive};
 pub use keys::scancode;
@@ -163,6 +164,9 @@ impl Desktop {
         let server = Server::new(display.handle(), seat, is_guest);
         printing::start(&android_app);
         device_lock::serve_sudo(&android_app);
+        if let Some(linux) = apps::files::Linux::new() {
+            xdg::set_up(&linux);
+        }
         Self {
             listener: ListeningSocket::bind_absolute(socket.into())
                 .expect("Failed to open the Wayland socket"),
@@ -466,9 +470,11 @@ impl Desktop {
     fn target(&self, reach: f32) -> Target {
         let at = self.server.seat.pointer;
         if self.shell.covers(at) {
-            Target::Nothing
-        } else {
-            self.server.target_at(at, reach)
+            return Target::Nothing;
+        }
+        match self.server.target_at(at, reach) {
+            Target::Nothing if self.shell.has_icons() => Target::Ground,
+            target => target,
         }
     }
 
@@ -610,6 +616,11 @@ impl Desktop {
             Target::Frame(window) => {
                 self.server.close_popups(None);
                 window
+            }
+            Target::Ground => {
+                self.server.close_popups(None);
+                self.server.set_focus(None);
+                return None;
             }
             Target::Nothing => {
                 self.server.close_popups(None);

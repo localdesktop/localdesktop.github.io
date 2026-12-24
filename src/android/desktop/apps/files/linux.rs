@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     android::{
-        bridges::{self, MEDIA},
+        bridges::{self, Bridge, MEDIA},
         proot::account::{self, Account},
     },
     core::config::arch_fs_root,
@@ -87,6 +87,11 @@ impl Linux {
 
     pub fn is_shared(&self, real: &Path) -> bool {
         is_android(&self.host_of(real))
+    }
+
+    /// Android doesn't let us in there.
+    pub fn is_closed(&self, path: &Path) -> bool {
+        !Bridge::Files.is_on() && self.is_shared(&self.real(path))
     }
 
     /// In a card or stick that is gone.

@@ -25,20 +25,25 @@ use crate::android::desktop::{
     pictures,
     server::URI_LIST,
     shell::{
+        launcher,
         layout::Chrome,
         theme,
         widgets::{ground, menu_gap, menu_line, primary_button, switch, text},
         Shared,
     },
+    xdg,
 };
 use crate::android::proot::account::hard_link;
 
 pub enum Dialog {
     OpenWith {
         file: PathBuf,
+        mime: String,
         /// The first ones say that they are `able` to open it.
         apps: Vec<Arc<Entry>>,
         able: usize,
+        /// The next files of this type open with the same app.
+        always: bool,
     },
     /// For good.
     Delete(Vec<PathBuf>),
@@ -62,10 +67,13 @@ type Item = Option<Command>;
 
 impl Browser {
     /// For the selected files, or for the folder without any.
-    pub fn menu(&mut self, ui: &mut Ui) {
+    pub fn menu(&mut self, ui: &mut Ui, shared: &mut Shared) {
         let files = self.tab().selection();
         if files.is_empty() {
-            return self.menu_of(ui, &self.folder_commands());
+            return match self.is_desktop {
+                true => self.desktop_menu(ui, shared),
+                false => self.menu_of(ui, &self.folder_commands()),
+            };
         }
         if self.in_trash() {
             let restore = [Some(Command::Restore), Some(Command::Delete)];
@@ -73,6 +81,18 @@ impl Browser {
             return self.menu_of(ui, &[restore, about].concat());
         }
         let changeable = self.may_change(&files);
+        if let [File { app: Some(app), .. }] = &files[..] {
+            launcher::app_menu(ui, Some(app), &[], shared);
+            // That can already take it away from the desktop.
+            if changeable && !self.is_desktop {
+                menu_gap(ui);
+                let (_, name, keys) = Command::Trash.look();
+                if menu_line(ui, None, name, keys) {
+                    self.asked.push(Command::Trash);
+                }
+            }
+            return;
+        }
         let one = if let [file] = &files[..] {
             Some(file)
         } else {
@@ -83,7 +103,7 @@ impl Browser {
             items.push(Some(Command::Open));
         }
         if let Some(file) = one {
-            if file.is_folder {
+            if file.is_folder && !self.is_desktop {
                 items.push(Some(Command::OpenInTab));
             }
             items.push(Some(match file.is_folder {
@@ -114,6 +134,9 @@ impl Browser {
         let home = &self.linux().home;
         if one.is_some_and(|it| it.is_folder && self.view.place_of(home, &it.path).is_none()) {
             items.push(Some(Command::Keep));
+        }
+        if one.is_some_and(|it| it.is_folder && !self.is_desktop) {
+            items.push(Some(Command::ShowOnDesktop));
         }
         if changeable {
             items.push(None);
@@ -161,7 +184,15 @@ impl Browser {
                 continue;
             };
             let (mut symbol, name, keys) = command.look();
-            if command == Command::HiddenFiles && self.view.hidden_files {
+            let is_on = match command {
+                Command::HiddenFiles => self.view.hidden_files,
+                Command::ShowOnDesktop => {
+                    let mut chosen = self.tab().selected.iter();
+                    chosen.next() == self.on_desktop.as_ref()
+                }
+                _ => false,
+            };
+            if is_on {
                 symbol = "check";
             }
             let enabled = command != Command::Paste || can_paste;
@@ -184,7 +215,7 @@ impl Browser {
         };
         let (wanted, height) = match &dialog {
             Dialog::OpenWith { apps, .. } => {
-                (340.0, 126.0 + 40.0 * (apps.len() as f32).clamp(1.0, 7.5))
+                (340.0, 158.0 + 40.0 * (apps.len() as f32).clamp(1.0, 7.5))
             }
             Dialog::Delete(_) => QUESTION,
             Dialog::Conflict(_, None) => (280.0, 194.0),
@@ -198,9 +229,18 @@ impl Browser {
         let key = |key| chrome.focused && ui.input(|it| it.key_pressed(key));
         let (escape, enter) = (key(Key::Escape), key(Key::Enter));
         let done = match &mut dialog {
-            Dialog::OpenWith { file, apps, able } => {
-                let app = open_with(&mut ui, file, apps, *able);
+            Dialog::OpenWith {
+                file,
+                mime,
+                apps,
+                able,
+                always,
+            } => {
+                let app = open_with(&mut ui, file, apps, *able, always);
                 if let Some(app) = &app {
+                    if *always {
+                        xdg::set_app(self.linux(), mime, &app.id);
+                    }
                     shared.actions.push(app.start(Some(file)));
                 }
                 let cancel = buttons(&mut ui, |ui| {
@@ -429,12 +469,18 @@ fn buttons<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Option<R>) -> Option
         .inner
 }
 
-fn open_with(ui: &mut Ui, file: &Path, apps: &[Arc<Entry>], able: usize) -> Option<Arc<Entry>> {
+fn open_with(
+    ui: &mut Ui,
+    file: &Path,
+    apps: &[Arc<Entry>],
+    able: usize,
+    always: &mut bool,
+) -> Option<Arc<Entry>> {
     heading(ui, &format!("Open “{}” with", jobs::name(file)));
     ui.add_space(4.0);
     let mut chosen = None;
     let area = ScrollArea::vertical().auto_shrink(false);
-    area.max_height(ui.available_height() - 44.0)
+    area.max_height(ui.available_height() - 80.0)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (index, app) in apps.iter().enumerate() {
@@ -463,5 +509,8 @@ fn open_with(ui: &mut Ui, file: &Path, apps: &[Arc<Entry>], able: usize) -> Opti
                 );
             }
         });
+    if !apps.is_empty() {
+        ui.checkbox(always, "Always for this type");
+    }
     chosen
 }

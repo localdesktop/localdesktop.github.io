@@ -2,10 +2,45 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use egui::{pos2, vec2, Color32, Context, LayerId, Painter, Pos2, Rect, TextureHandle, Vec2};
+use egui::{
+    pos2, vec2, Color32, Context, Id, LayerId, Painter, Pos2, Rect, TextureHandle, Theme, Ui,
+    UiBuilder, Vec2,
+};
 
-use super::{icons, theme};
-use crate::android::desktop::server::{Screen, Server};
+use super::{icons, theme, Shell};
+use crate::android::desktop::{
+    apps::files::Browser,
+    server::{Screen, Server},
+};
+
+impl Shell {
+    /// The files in the folder the user chose for the desktop, on the first screen.
+    pub(super) fn icons(&mut self, ctx: &Context, server: &Server) {
+        let Some(folder) = &self.shared.settings.desktop else {
+            return;
+        };
+        if self.icons.is_none() {
+            self.icons = Browser::for_desktop(ctx, folder);
+        }
+        let focused = server.focus.is_none() && !self.covers_windows();
+        let Some(icons) = &mut self.icons else {
+            return;
+        };
+        let room = server.screens[0].work_area();
+        // Dark, because names are light on any picture.
+        let builder = UiBuilder::new()
+            .max_rect(room.translate(vec2(0.0, -server.pan)))
+            .style(ctx.style_of(Theme::Dark));
+        let mut ui = Ui::new(ctx.clone(), Id::unique("icons"), builder);
+        ui.set_opacity(1.0 - self.switcher.part);
+        if !focused {
+            theme::rest(ui.visuals_mut());
+        }
+        if let Some(text) = icons.icons(&mut ui, &mut self.shared, focused) {
+            self.notices.tell(ctx, text, Vec::new());
+        }
+    }
+}
 
 pub fn show(ctx: &Context, server: &Server) {
     for screen in &server.screens {

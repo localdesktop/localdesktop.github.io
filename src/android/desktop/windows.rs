@@ -13,7 +13,10 @@ use super::{
     server::{Screen, Server, Toplevel},
 };
 
+/// They start at 1.
 pub type WindowId = u64;
+/// In place of a window: the files on the desktop.
+pub const GROUND: WindowId = 0;
 
 pub const TITLE_BAR: f32 = 32.0;
 const SMALLEST: Vec2 = vec2(200.0, 120.0);
@@ -143,6 +146,8 @@ pub enum Target {
     Client(WindowId, WlSurface, TSTransform),
     /// Something we draw: a title bar, the edge of a window or an app of ours.
     Frame(WindowId),
+    /// The files on the desktop.
+    Ground,
     Nothing,
 }
 
@@ -844,7 +849,7 @@ impl Server {
         self.set_focus(top.map(|it| it.id));
     }
 
-    fn set_focus(&mut self, id: Option<WindowId>) {
+    pub fn set_focus(&mut self, id: Option<WindowId>) {
         let old = std::mem::replace(&mut self.focus, id);
         if old != id {
             self.close_popups(None);

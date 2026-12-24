@@ -1,6 +1,7 @@
 //! Browses the files of the Linux system.
 
 mod bars;
+mod desktop;
 mod dialogs;
 mod documents;
 mod folder;
@@ -20,23 +21,25 @@ use std::{
         mpsc::{channel, Receiver, Sender},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use egui::{Context, Id, Key, Modifiers, Pos2, Rect, Ui, UiBuilder};
 use serde::{Deserialize, Serialize};
 
+pub use self::{
+    desktop::{choose, desktop_folder, has_icon, offers, show_on_desktop},
+    dialogs::{confirm, QUESTION},
+    folder::PLACES,
+    jobs::{name, Job, News},
+    linux::Linux,
+};
 use self::{
     dialogs::Dialog,
-    folder::{File, Tools, PLACES},
+    folder::{File, Tools},
     jobs::{Answer, Change, Origin, Task},
     tab::{Gate, Renaming, Tab},
     thumbnails::Thumbnails,
-};
-pub use self::{
-    dialogs::{confirm, QUESTION},
-    jobs::{name, Job, News},
-    linux::Linux,
 };
 use super::{App, OurApp, SHELL};
 use crate::android::{
@@ -117,6 +120,7 @@ enum Command {
     Print,
     Share,
     Keep,
+    ShowOnDesktop,
     OpenInAndroid,
     SaveToAndroid,
     FromAndroid,
@@ -161,6 +165,7 @@ impl Command {
             Self::Print => ("print", "Print", ""),
             Self::Share => ("share", "Share", ""),
             Self::Keep => ("sidebar", "Add to sidebar", ""),
+            Self::ShowOnDesktop => ("display", "Show on the desktop", ""),
             Self::OpenInAndroid => ("phone", "Open in Android", ""),
             Self::SaveToAndroid => ("up", "Save to Android app", ""),
             Self::FromAndroid => ("phone", "From Android apps", ""),
@@ -180,6 +185,25 @@ impl Command {
             Self::Redo => ("", "Redo", "Ctrl+Shift+Z"),
         }
     }
+
+    /// The icons on the desktop have no bars and tabs, and stay in their folder.
+    fn needs_window(self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            OpenInTab
+                | HiddenFiles
+                | Search
+                | TypePath
+                | Back
+                | Forward
+                | Up
+                | NewTab
+                | CloseTab
+                | NextTab
+                | PreviousTab
+        )
+    }
 }
 
 type Pasted = (Arc<Content>, PathBuf);
@@ -193,15 +217,24 @@ struct History {
 
 pub struct Browser {
     tools: Tools,
+    /// It is the icons on the desktop, not a window.
+    is_desktop: bool,
+    /// The folder whose files are there, whoever this is.
+    on_desktop: Option<PathBuf>,
+
     tabs: Vec<Tab>,
     active: usize,
     view: View,
-    /// How many files are next to and above each other.
-    grid: (usize, usize),
+    /// When the apps were read that the tabs know.
+    apps: Option<Instant>,
+    /// How many files further the one at the right, the one below and the next page are.
+    grid: [usize; 3],
     /// Where the rubber band starts, relative to the first file.
     band: Option<Pos2>,
     /// A finger rests on a file, and drags it once it moves.
     held: bool,
+    /// The start of a name that is typed on the desktop, and when its last letter came.
+    typed: (String, f64),
     /// Over this window, and the folder there that takes it.
     dragged: Option<Dragged>,
     drop: Option<PathBuf>,
@@ -231,14 +264,22 @@ impl Browser {
     pub fn new(ctx: &Context, start: Option<PathBuf>) -> Option<Self> {
         let tools = Tools::new(ctx)?;
         let start = start.unwrap_or_else(|| tools.linux.home.clone());
-        Some(Self {
-            tabs: vec![Tab::open(start, &tools)],
+        Some(Self::with(Tab::open(start, &tools), tools))
+    }
+
+    fn with(tab: Tab, tools: Tools) -> Self {
+        Self {
+            tabs: vec![tab],
             active: 0,
             tools,
+            is_desktop: false,
+            on_desktop: None,
             view: View::default(),
-            grid: (1, 1),
+            apps: None,
+            grid: [0, 1, 1],
             band: None,
             held: false,
+            typed: Default::default(),
             dragged: None,
             drop: None,
             dialog: None,
@@ -254,7 +295,7 @@ impl Browser {
             asked: Vec::new(),
             next: None,
             done: false,
-        })
+        }
     }
 
     fn tab(&self) -> &Tab {
@@ -331,6 +372,9 @@ impl Browser {
         }
         for tab in &mut self.tabs {
             tab.update(&self.tools);
+            if !self.is_desktop && self.tools.linux.is_unplugged(&tab.place) {
+                tab.go(self.tools.linux.home.clone(), &self.tools);
+            }
         }
         let news: Vec<_> = self.job.iter().flat_map(|it| it.news.try_iter()).collect();
         for news in news {
@@ -373,8 +417,17 @@ impl Browser {
         if self.job.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
-        if self.view != shared.settings.files {
-            self.view = shared.settings.files.clone();
+        let settings = &shared.settings;
+        let mut view = settings.files.clone();
+        if self.is_desktop {
+            (view.list, view.hidden_files) = (false, false);
+            (view.sort, view.backwards) = (settings.desktop_sort, false);
+        }
+        let home = &self.tools.linux.home;
+        self.on_desktop = settings.desktop.as_ref().map(|it| home.join(it));
+        let apps = Some(shared.entries.loaded);
+        if (&self.view, self.apps) != (&view, apps) {
+            (self.view, self.apps) = (view, apps);
             self.tabs.iter_mut().for_each(|it| it.stale = true);
         }
     }
@@ -422,6 +475,9 @@ impl Browser {
     }
 
     fn act(&mut self, command: Command, ui: &Ui, shared: &mut Shared) {
+        if self.is_desktop && command.needs_window() {
+            return;
+        }
         self.finish_renaming(ui);
         let files = self.tab().selection();
         let paths: Vec<_> = files.iter().map(|it| it.path.clone()).collect();
@@ -436,6 +492,10 @@ impl Browser {
         match command {
             Command::Open if tab.gate.is_some() => self.open_gate(shared),
             Command::Open => match &files[..] {
+                [folder] if folder.is_folder && self.is_desktop => {
+                    let open = OurApp::Files(Some(folder.path.clone()));
+                    shared.actions.push(Action::Open(open));
+                }
                 [folder] if folder.is_folder => tab.go(folder.path.clone(), &self.tools),
                 files => {
                     for file in files.iter().filter(|it| !it.is_folder) {
@@ -498,7 +558,9 @@ impl Browser {
                 ui.ctx().copy_text(paths.join("\n"));
             }
             Command::Rename if !in_trash => {
-                if let ([file], true) = (&files[..], changeable) {
+                // That of an app says which one it is.
+                let fixed = files.iter().any(|it| it.app.is_some());
+                if let ([file], true) = (&files[..], changeable && !fixed) {
                     self.rename(&file.path);
                 }
             }
@@ -575,6 +637,13 @@ impl Browser {
                     shared.settings.files.keep(home, &folder.path);
                 }
             }
+            Command::ShowOnDesktop => {
+                if let [folder] = &paths[..] {
+                    let shows = self.on_desktop.as_ref() == Some(folder);
+                    let folder = Some(folder.as_path()).filter(|_| !shows);
+                    shared.actions.push(choose(self.linux(), folder));
+                }
+            }
             Command::SaveToAndroid => {
                 if let [file] = &paths[..] {
                     let to = Received::default();
@@ -645,13 +714,19 @@ impl Browser {
         if self.linux().create(&host, folder).is_err() {
             return self.tell(ui, format!("{title}: it didn't work"));
         }
-        let files = vec![(path.clone(), Origin::New(jobs::print(&host)))];
+        self.made(&path, name);
+        self.rename(&path);
+    }
+
+    /// Select a new file. `name`: see `Change`.
+    fn made(&mut self, path: &Path, name: &'static str) {
+        let print = jobs::print(&self.linux().host(path));
+        let files = vec![(path.to_owned(), Origin::New(print))];
         self.remember(Change { name, files }, None);
         let tab = &mut self.tabs[self.active];
         tab.stop_search();
-        tab.awaited = vec![path.clone()];
+        tab.awaited = vec![path.to_owned()];
         tab.refresh(&self.tools);
-        self.rename(&path);
     }
 
     fn rename(&mut self, path: &Path) {
@@ -695,6 +770,9 @@ impl Browser {
     }
 
     fn open(&mut self, file: &File, shared: &mut Shared) {
+        if let Some(app) = shared.entries.of_file(&file.path) {
+            return shared.actions.push(app.start(None));
+        }
         match self.open_with(file, shared) {
             Dialog::OpenWith {
                 apps, able: 1.., ..
@@ -721,8 +799,10 @@ impl Browser {
         apps.extend(others);
         Dialog::OpenWith {
             file: file.path.clone(),
+            mime,
             apps,
             able,
+            always: false,
         }
     }
 
@@ -806,7 +886,9 @@ impl Browser {
             });
             text.collect()
         });
-        if !text.trim().is_empty() {
+        if self.is_desktop && !text.is_empty() {
+            self.select_by_name(ui, &text);
+        } else if !text.trim().is_empty() {
             tab.search_for(text, self.view.hidden_files, &self.tools);
         }
     }
@@ -819,7 +901,7 @@ impl App for Browser {
         if chrome.focused && idle {
             self.keys(ui, shared);
         }
-        self.tabs[self.active].arrange(&self.view);
+        self.tabs[self.active].arrange(&self.view, &shared.entries, None);
 
         let narrow = Chrome::is_narrow(ui);
         self.drop = None;

@@ -9,6 +9,7 @@ use egui::{
 
 use super::{icons, theme, widgets, Action, Shared};
 use crate::android::desktop::{
+    apps::files,
     entries::{is_new_window, Entry},
     pictures,
     server::Server,
@@ -330,6 +331,15 @@ fn entry_menu(ui: &mut Ui, entry: &Entry, is_open: bool, shared: &mut Shared) {
             pinned.retain(|it| *it != entry.id);
         } else {
             pinned.push(entry.id.clone());
+        }
+    }
+    if let Some(is_there) = files::has_icon(&shared.settings, &entry.id) {
+        let text = match is_there {
+            true => "Remove from desktop",
+            false => "Add to desktop",
+        };
+        if widgets::menu_item(ui, text) {
+            shared.actions.push(Action::ToggleIcon(entry.id.clone()));
         }
     }
 }

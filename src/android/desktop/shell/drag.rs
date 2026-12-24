@@ -3,15 +3,16 @@
 use std::time::{Duration, Instant};
 
 use egui::{
-    emath::TSTransform, vec2, Align, Align2, Area, Color32, Context, Frame, Id, LayerId, Layout,
-    Order, Pos2, Rect, Ui, Vec2,
+    emath::TSTransform, vec2, Align2, Color32, Context, Id, LayerId, Order, Pos2, Rect, Ui, Vec2,
 };
 use wayland_server::{
     protocol::{wl_data_device_manager::DndAction, wl_surface::WlSurface},
     Resource,
 };
 
-use super::{frame::paint_surface, notices::Notices, phone, theme, Shared, Shell};
+use super::{
+    frame::paint_surface, notices::Notices, phone, theme, widgets::floating_card, Shared, Shell,
+};
 use crate::android::{
     clipboard::AndroidDrag,
     desktop::{
@@ -176,19 +177,9 @@ impl Arrival {
     }
 
     fn card(&self, ctx: &Context, server: &Server, add: impl FnOnce(&mut Ui) -> bool) -> bool {
-        let area = Area::new(Id::unique(("arrival", self.start)));
-        let area = area.order(Order::Foreground).pivot(Align2::CENTER_CENTER);
+        let id = Id::unique(("arrival", self.start));
         // Android only drops on the phone, which is the one screen then.
         let room = server.screens[0].work_area();
-        let area = area.constrain_to(room).fixed_pos(self.place);
-        let shown = area.show(ctx, |ui| {
-            let frame = Frame::popup(ui.style()).inner_margin(12);
-            let layout = Layout::left_to_right(Align::Center);
-            frame.show(ui, |ui| {
-                ui.allocate_ui_with_layout(vec2(320.0, 32.0), layout, add)
-                    .inner
-            })
-        });
-        shown.inner.inner
+        floating_card(ctx, id, room, self.place, add)
     }
 }

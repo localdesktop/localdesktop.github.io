@@ -1,9 +1,6 @@
 //! What is around the files: the sidebar, the toolbar, the path and the footer.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use egui::{
     pos2, vec2, Align, Align2, Id, Key, Label, Layout, Popup, ProgressBar, Rect, Response,
@@ -67,12 +64,7 @@ impl Browser {
                 "" => "folder",
                 it => it,
             };
-            let shows = match it == "Desktop" {
-                // Ours doesn't show the files there, and most people have none.
-                true => has_files(&host),
-                false => host.is_dir(),
-            };
-            shows.then_some((path, symbol))
+            host.is_dir().then_some((path, symbol))
         });
         let favorites: Vec<_> = favorites.collect();
         let volumes = bridges::volumes();
@@ -457,10 +449,4 @@ impl Job {
         })
         .inner
     }
-}
-
-fn has_files(folder: &Path) -> bool {
-    let files = fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut names = files.map(|it| it.file_name());
-    names.any(|it| !it.to_string_lossy().starts_with('.'))
 }

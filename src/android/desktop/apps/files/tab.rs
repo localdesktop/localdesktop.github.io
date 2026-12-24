@@ -9,11 +9,11 @@ use std::{
 use egui::{Key, Ui};
 
 use super::{
-    folder::{File, Folder, Listing, Search, Tools},
+    folder::{sort_key, File, Folder, Listing, Search, Tools},
     linux::Linux,
     Sort, View,
 };
-use crate::android::bridges::{self, Bridge};
+use crate::android::{bridges, desktop::entries::Entries};
 
 /// What Android wants before it shows a folder.
 #[derive(Clone, Copy, PartialEq)]
@@ -36,6 +36,8 @@ pub struct Tab {
     pub back: Vec<PathBuf>,
     pub ahead: Vec<PathBuf>,
     folder: Folder,
+    /// The one it is in, to notice when it is there again.
+    above: Option<Folder>,
     pub listing: Listing,
     /// The folder can be changed.
     pub writable: bool,
@@ -45,6 +47,8 @@ pub struct Tab {
     pub typed_path: Option<String>,
     /// Sorted, and without those that shouldn't be seen.
     pub shown: Vec<File>,
+    /// How many there are that the desktop has no room for.
+    pub more: usize,
     pub stale: bool,
     pub selected: HashSet<PathBuf>,
     /// Where the arrow keys go on from.
@@ -72,8 +76,17 @@ impl Tab {
             .unwrap_or(&start)
             .to_owned();
         Self {
+            awaited: (!is_folder).then_some(start).into_iter().collect(),
+            ..Self::at(place, tools)
+        }
+    }
+
+    /// In this folder, even if it isn't there.
+    pub fn at(place: PathBuf, tools: &Tools) -> Self {
+        Self {
             opened: Instant::now(),
-            folder: Folder::open(&place, tools),
+            folder: Folder::open(&place, tools, true),
+            above: None,
             listing: Ok(Vec::new()),
             writable: tools.linux.may_change(&place),
             gate: None,
@@ -83,11 +96,12 @@ impl Tab {
             deeper: None,
             typed_path: None,
             shown: Vec::new(),
+            more: 0,
             stale: true,
             selected: HashSet::new(),
             cursor: None,
             anchor: None,
-            awaited: (!is_folder).then_some(start).into_iter().collect(),
+            awaited: Vec::new(),
             place,
             reveal: false,
             picking: false,
@@ -98,7 +112,7 @@ impl Tab {
     fn gate(&self, linux: &Linux) -> Option<Gate> {
         let volumes = bridges::volumes();
         let volume = volumes.iter().find(|it| self.place.starts_with(&it.path));
-        if !Bridge::Files.is_on() && linux.is_shared(&linux.real(&self.place)) {
+        if linux.is_closed(&self.place) {
             Some(Gate::Connect)
         } else {
             volume.filter(|it| it.needs_restart).map(|_| Gate::Restart)
@@ -111,18 +125,24 @@ impl Tab {
         if std::mem::replace(&mut self.gate, gate) != gate {
             self.refresh(tools);
         }
-        if tools.linux.is_unplugged(&self.place) {
-            self.go(tools.linux.home.clone(), tools);
-        }
         if let Some(listing) = self.folder.news() {
             self.listing = listing;
             self.stale = true;
         }
+        if self.listing.is_ok() {
+            self.above = None;
+        } else if self.above.is_none() {
+            let above = self.place.parent();
+            self.above = above.map(|it| Folder::open(it, tools, false));
+        } else if self.above.as_mut().is_some_and(|it| it.news().is_some()) {
+            self.refresh(tools);
+        }
         self.stale |= self.deeper.as_mut().is_some_and(|it| it.update());
     }
 
-    /// Find out what to show, and in which order.
-    pub fn arrange(&mut self, view: &View) {
+    /// Find out what to show, and in which order. `room`: for so many on the desktop, where apps
+    /// come first.
+    pub fn arrange(&mut self, view: &View, entries: &Entries, room: Option<usize>) {
         if !std::mem::take(&mut self.stale) {
             return;
         }
@@ -131,6 +151,12 @@ impl Tab {
         let files = files.filter(|it| view.hidden_files || !it.is_dotfile());
         let files = files.filter(|it| it.name.to_lowercase().contains(&words));
         self.shown = files.cloned().collect();
+        for file in self.shown.iter_mut().filter(|it| !it.is_folder) {
+            file.app = entries.of_file(&file.path).cloned();
+            if let Some(app) = &file.app {
+                file.key = sort_key(&app.name);
+            }
+        }
         self.shown.sort_by(|a, b| {
             let order = match view.sort {
                 Sort::Name => a.key.cmp(&b.key),
@@ -142,8 +168,15 @@ impl Tab {
             } else {
                 order
             };
-            b.is_folder.cmp(&a.is_folder).then(order)
+            let group = |it: &File| (room.is_some() && it.app.is_some(), it.is_folder);
+            group(b).cmp(&group(a)).then(order)
         });
+        self.more = 0;
+        if let Some(room) = room.filter(|it| self.shown.len() > *it) {
+            // The last place tells how many.
+            self.more = self.shown.len() + 1 - room;
+            self.shown.truncate(room - 1);
+        }
         let deeper = self.deeper.iter().flat_map(|it| &it.found);
         self.shown.extend(deeper.cloned());
 
@@ -172,7 +205,9 @@ impl Tab {
 
     /// Don't wait until the change is noticed.
     pub fn refresh(&mut self, tools: &Tools) {
-        self.folder = Folder::open(&self.place, tools);
+        // By name alone, those that are shown would change places for a moment.
+        let names_first = self.shown.is_empty() || !self.awaited.is_empty();
+        self.folder = Folder::open(&self.place, tools, names_first);
         if let Some(listing) = self.folder.news() {
             self.listing = listing;
         }
@@ -284,19 +319,20 @@ impl Tab {
         self.cursor = place;
     }
 
-    /// With the arrow keys and such. `grid` says how many files are next to and above each other.
-    pub fn move_cursor(&mut self, ui: &Ui, (columns, rows): (usize, usize), typing: bool) {
+    /// With the arrow keys and such. `steps`: see `Browser::grid`.
+    pub fn move_cursor(&mut self, ui: &Ui, steps: [usize; 3], typing: bool) {
+        let [beside, below, page] = steps.map(|it| it as isize);
         let count = self.shown.len();
         let now = self.index_of(&self.cursor);
         let now = now.filter(|_| !self.selected.is_empty());
         let step = |key| match key {
-            Key::ArrowDown => Some(columns as isize),
-            Key::ArrowUp => Some(-(columns as isize)),
-            Key::PageDown => Some((columns * rows) as isize),
-            Key::PageUp => Some(-((columns * rows) as isize)),
+            Key::ArrowDown => Some(below),
+            Key::ArrowUp => Some(-below),
+            Key::PageDown => Some(page),
+            Key::PageUp => Some(-page),
             _ if typing => None,
-            Key::ArrowRight if columns > 1 => Some(1),
-            Key::ArrowLeft if columns > 1 => Some(-1),
+            Key::ArrowRight if beside > 0 => Some(beside),
+            Key::ArrowLeft if beside > 0 => Some(-beside),
             Key::Home => Some(-(count as isize)),
             Key::End => Some(count as isize),
             _ => None,

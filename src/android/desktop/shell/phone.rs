@@ -40,6 +40,9 @@ impl Desktop {
         shell.shared.settings.android_layout = bridges::keyboard_layout();
         shell.shared.entries.android = android_apps::all();
         shell.speak();
+        if let Some(icons) = &mut shell.icons {
+            icons.look_again();
+        }
         shell.repaint();
     }
 

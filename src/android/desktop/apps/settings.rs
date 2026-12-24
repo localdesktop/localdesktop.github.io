@@ -8,11 +8,15 @@ use std::{
 };
 
 use egui::{
-    pos2, vec2, Align, Align2, Button, Context, Frame, Id, Image, Key, Label, Layout, Margin, Pos2,
-    Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2,
+    pos2, vec2, Align, Align2, Button, Context, Frame, Id, Image, Key, Label, Layout, Margin,
+    Popup, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    Vec2,
 };
 
-use super::App;
+use super::{
+    files::{self, Linux},
+    App,
+};
 use crate::{
     android::{
         bridges::{self, Bridge, State, DOORS},
@@ -25,7 +29,7 @@ use crate::{
                 layout::Chrome,
                 shortcuts::{is_free, SHORTCUTS, WITH_MOUSE},
                 theme,
-                widgets::{self, icon_button},
+                widgets::{self, icon_button, menu_line},
                 Action, Shared,
             },
             system,
@@ -586,8 +590,8 @@ impl SettingsPage {
 }
 
 fn general(ui: &mut Ui, shared: &mut Shared) {
-    let settings = &mut shared.settings;
     widgets::card(ui, |ui| {
+        let settings = &mut shared.settings;
         widgets::row(ui, "Dark mode", |ui| {
             if widgets::switch(ui, &mut settings.is_dark()).changed() {
                 settings.toggle_dark();
@@ -613,6 +617,7 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
         if let [screen] = &shared.screens[..] {
             size(ui, settings, screen);
         }
+        desktop_folder(ui, shared);
     });
     widgets::card(ui, |ui| {
         widgets::row(ui, "Volume", |ui| {
@@ -739,6 +744,32 @@ fn size(ui: &mut Ui, settings: &mut Settings, screen: &Screen) {
             None => {}
         }
         value(ui, &format!("{:.0}%", screen.scale * 100.0));
+    });
+}
+
+/// Its files are on the desktop.
+fn desktop_folder(ui: &mut Ui, shared: &mut Shared) {
+    let Some(linux) = Linux::new() else { return };
+    let chosen = shared.settings.desktop.as_ref();
+    let chosen = chosen.map(|it| linux.home.join(it));
+    widgets::row(ui, "Desktop folder", |ui| {
+        let name = chosen.as_ref().map_or("None".into(), |it| files::name(it));
+        let mark = |chosen, symbol| Some(if chosen { "check" } else { symbol });
+        Popup::menu(&ui.button(name)).show(|ui| {
+            if menu_line(ui, mark(chosen.is_none(), ""), "None", "") {
+                shared.actions.push(files::choose(&linux, None));
+            }
+            for (symbol, folder) in files::offers(&linux, chosen.as_deref()) {
+                let symbol = mark(chosen.as_ref() == Some(&folder), symbol);
+                if menu_line(ui, symbol, &files::name(&folder), "") {
+                    let choose = files::choose(&linux, Some(&folder));
+                    shared.actions.push(choose);
+                }
+            }
+        });
+        if chosen.is_some_and(|it| !linux.is_closed(&it) && !linux.content(&it).is_dir()) {
+            value(ui, "Not found");
+        }
     });
 }
 

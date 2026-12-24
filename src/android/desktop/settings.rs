@@ -1,12 +1,16 @@
 //! What the user chose on the desktop's settings page.
 
-use std::{collections::BTreeMap, fs, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 use egui::Color32;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::{
-    apps::files::View,
+    apps::files::{Sort, View},
     session,
     shell::{
         frame::CONTROLS,
@@ -65,6 +69,9 @@ pub struct Settings {
     /// Windows have their buttons where the Mac has them, and not where Windows does.
     pub mac_buttons: bool,
     pub files: View,
+    /// The folder whose files are on the desktop, by its path from the user's home.
+    pub desktop: Option<String>,
+    pub desktop_sort: Sort,
     /// Linux could show notifications on the phone, and the user knows.
     pub knows_notify: bool,
 }
@@ -107,6 +114,8 @@ impl Default for Settings {
             hide_dock: false,
             mac_buttons: false,
             files: View::default(),
+            desktop: None,
+            desktop_sort: Sort::default(),
             knows_notify: false,
         }
     }
@@ -129,16 +138,18 @@ pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
 
 pub fn save(name: &str, what: &impl Serialize) {
     let Some(path) = path(name) else { return };
-    let write = || {
-        fs::create_dir_all(path.with_file_name(""))?;
-        // On a full disk the old ones stay.
-        let new = path.with_extension("new");
-        fs::write(&new, serde_json::to_vec_pretty(what)?)?;
-        fs::rename(new, &path)
-    };
+    let write = || replace(&path, serde_json::to_vec_pretty(what)?);
     if let Err(error) = write() {
         log::warn!("Failed to save {name}: {error}");
     }
+}
+
+/// Write a file. On a full disk the old one stays.
+pub fn replace(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
+    fs::create_dir_all(path.with_file_name(""))?;
+    let new = path.with_extension("new");
+    fs::write(&new, content)?;
+    fs::rename(new, path)
 }
 
 /// The buttons of windows that apps draw on their own, with symbols from the icon theme: the names

@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 use egui::Context;
@@ -37,6 +37,8 @@ const TOOLS: [&str; 7] = [
 pub struct Entry {
     /// The name of its `.desktop` file, which its windows mostly use as their app id.
     pub id: String,
+    /// Where we find that file.
+    pub file: PathBuf,
     pub name: String,
     /// The name or path of its picture.
     pub icon: String,
@@ -63,6 +65,7 @@ impl Entry {
     fn ours(id: &str, name: &str, keywords: &str, mime_type: &str) -> Self {
         Self {
             id: id.into(),
+            file: host_path(&format!("/usr/local/share/applications/{id}.desktop")),
             name: name.into(),
             icon: id.into(),
             keywords: list(keywords),
@@ -185,6 +188,7 @@ pub struct Entries {
     pub language: Language,
     /// Where they are from, and when that changed last.
     sources: Vec<(PathBuf, Option<SystemTime>)>,
+    pub loaded: Instant,
 }
 
 impl Entries {
@@ -217,6 +221,7 @@ impl Entries {
             android: android_apps::all(),
             language,
             sources,
+            loaded: Instant::now(),
         }
     }
 
@@ -244,6 +249,13 @@ impl Entries {
 
     pub fn get(&self, id: &str) -> Option<&Arc<Entry>> {
         self.all.iter().chain(&self.android).find(|it| it.id == id)
+    }
+
+    /// The installed app that a file in any folder stands for, such as `firefox.desktop`. What is
+    /// in it doesn't matter: it may be from anywhere.
+    pub fn of_file(&self, path: &Path) -> Option<&Arc<Entry>> {
+        let id = path.file_name()?.to_str()?.strip_suffix(".desktop")?;
+        self.all.iter().find(|it| it.id == id)
     }
 
     /// The app a window belongs to. Windows with the same id are of one app, even if there is no
@@ -305,11 +317,12 @@ fn read_folder(
             .filter(|it| !TOOLS.contains(it))
         {
             let id = format!("{prefix}{id}");
-            let text = host_path(&file.path().to_string_lossy());
-            let entry = fs::read(text).ok().and_then(|text| {
+            let host = host_path(&file.path().to_string_lossy());
+            let entry = fs::read(&host).ok().and_then(|text| {
                 let entry = read_entry(&String::from_utf8_lossy(&text), keys)?;
                 Some(Entry {
                     id: id.clone(),
+                    file: host,
                     ..entry
                 })
             });

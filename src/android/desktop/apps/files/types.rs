@@ -198,9 +198,7 @@ pub fn symbol(name: &str, mime: Option<&str>) -> &'static str {
         "text" => "code",
         _ if kind == "pdf" => "pdf",
         _ if CODE.iter().any(|it| kind.ends_with(it)) => "code",
-        _ if kind == "x-desktop" || kind.contains("executable") || kind.contains("appimage") => {
-            "play"
-        }
+        _ if kind.contains("executable") || kind.contains("appimage") => "play",
         _ if kind.contains("document") || kind.contains("word") || kind == "rtf" => "text",
         _ => "",
     }

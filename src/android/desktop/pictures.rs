@@ -142,6 +142,14 @@ fn tile(
     icons::tinted(ctx, name, draw, size)
 }
 
+/// The picture of an app, if there is one and it is loaded.
+pub fn get(ctx: &Context, name: &str, size: f32) -> Option<TextureHandle> {
+    match find(ctx, name, size) {
+        Picture::Ready(texture) => Some(texture),
+        _ => None,
+    }
+}
+
 /// Load a picture before it is needed.
 pub fn prepare(ctx: &Context, name: &str, size: f32) {
     find(ctx, name, size);

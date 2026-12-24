@@ -23,7 +23,7 @@ use super::{
 };
 use crate::android::{
     clipboard::MAX_TEXT,
-    desktop::windows::{Target, WindowId},
+    desktop::windows::{Target, WindowId, GROUND},
 };
 
 /// Files that aren't in Linux yet: their names and content, once whoever has them opened them.
@@ -182,6 +182,7 @@ impl Server {
         let (at, window) = match target {
             Target::Client(_, surface, place) => (Some((surface, place)), None),
             Target::Frame(window) => (None, Some(window)),
+            Target::Ground => (None, Some(GROUND)),
             Target::Nothing => (None, None),
         };
         let (pointer, time) = (self.seat.pointer, self.time());

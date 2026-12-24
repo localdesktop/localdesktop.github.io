@@ -25,10 +25,11 @@ use image::{
 
 use super::{phone::open, theme, Action, Shared, Shell};
 use crate::android::desktop::{
-    apps::files::{words::Date, Linux},
+    apps::files::{desktop_folder, words::Date, Linux},
     capture::View,
     render::Shot,
     server::{Content, CopiedPicture, Selection, Server},
+    settings::Settings,
     wake_for,
     windows::WindowId,
     Desktop,
@@ -314,13 +315,24 @@ fn save(ctx: &Context, image: &ColorImage) -> Result<Saved> {
     picture.write_with_encoder(encoder).map_err(Error::other)?;
 
     let linux = Linux::new().ok_or_else(|| Error::other("there is no user"))?;
-    let folder = linux.home.join("Pictures/Screenshots");
-    linux.create_folders(&linux.host(&folder))?;
     let time = Date::now().for_trash().replace('T', " ").replace(':', "-");
-    let path = linux.free(&folder.join(format!("Screenshot {time}.png")));
-    let host = linux.host(&path);
-    fs::write(&host, &png)?;
-    linux.own(&host, 0o644)?;
+    let write = |folder: PathBuf| -> Result<_> {
+        let path = linux.free(&folder.join(format!("Screenshot {time}.png")));
+        let host = linux.host(&path);
+        fs::write(&host, &png)?;
+        linux.own(&host, 0o644)?;
+        Ok(path)
+    };
+    // It must not get lost if that folder turns out to be closed or full.
+    let desktop = desktop_folder(&linux, &Settings::load()).and_then(|it| write(it).ok());
+    let path = match desktop {
+        Some(path) => path,
+        None => {
+            let folder = linux.home.join("Pictures/Screenshots");
+            linux.create_folders(&linux.host(&folder))?;
+            write(folder)?
+        }
+    };
 
     let part = PREVIEW * ctx.pixels_per_point() / width.max(height) as f32;
     let small = [width, height].map(|it| ((it as f32 * part.min(1.0)) as u32).max(1));
