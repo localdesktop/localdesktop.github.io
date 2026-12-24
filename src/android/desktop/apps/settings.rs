@@ -30,6 +30,7 @@ use crate::{
             },
             system,
         },
+        device_lock,
         proot::account,
         wireless_display,
     },
@@ -96,6 +97,8 @@ pub struct SettingsPage {
     taken: Option<String>,
     search: String,
     focus_search: bool,
+    /// As it is being changed.
+    name: Option<String>,
     new_password: String,
     show_password: bool,
     change: Option<Receiver<Result<(), &'static str>>>,
@@ -155,6 +158,7 @@ impl SettingsPage {
     fn open(&mut self, page: Page) {
         self.page = page;
         self.sidebar = false;
+        self.name = None;
         self.new_password.clear();
         self.changed = None;
         self.search.clear();
@@ -190,7 +194,7 @@ impl SettingsPage {
                     Page::General => general(ui, shared),
                     Page::Phone => phone(ui, shared),
                     Page::Displays => self.displays(ui, shared),
-                    Page::Account => self.account(ui),
+                    Page::Account => self.account(ui, shared),
                     Page::About => self.about(ui, shared),
                     Page::Mouse => mouse(ui, shared),
                     _ => self.keyboard(ui, shared),
@@ -490,13 +494,29 @@ impl SettingsPage {
         scrolled
     }
 
-    fn account(&mut self, ui: &mut Ui) {
+    fn account(&mut self, ui: &mut Ui, shared: &Shared) {
         let Some(account) = account::current() else {
             return;
         };
-        widgets::card(ui, |ui| {
-            widgets::row(ui, "Name", |ui| value(ui, &account.name));
+        let chosen = account::new_name().unwrap_or_else(|| account.name.clone());
+        let name = self.name.get_or_insert_with(|| chosen.clone());
+        let enter = widgets::card(ui, |ui| {
+            widgets::row(ui, "Name", |ui| field(ui, name, false))
         });
+        name.make_ascii_lowercase();
+        if *name == chosen && chosen != account.name {
+            let state = Some(Ok("Changes after a restart"));
+            if submit(ui, "Restart desktop", true, state) {
+                system::restart(&shared.android_app);
+            }
+        } else {
+            let problem = account::check_name(name).err();
+            let ready = problem.is_none() && *name != chosen;
+            if (submit(ui, "Change name", ready, problem.map(Err)) || enter) && ready {
+                // It was just checked.
+                let _ = account::choose_name(name);
+            }
+        }
         title(ui, "Password");
         if let Some(result) = receive(&mut self.change) {
             if result.is_ok() {
@@ -504,43 +524,33 @@ impl SettingsPage {
             }
             self.changed = Some(result);
         }
-        let ready =
-            self.change.is_none() && account::check(&account.name, &self.new_password).is_ok();
-        let mut submit = false;
-        widgets::card(ui, |ui| {
-            widgets::row(ui, "New password", |ui| {
-                let field = TextEdit::singleline(&mut self.new_password)
-                    .password(!self.show_password)
-                    .background_color(theme::palette(ui.visuals()).paper)
-                    .margin(Margin::symmetric(8, 6))
-                    .desired_width(200.0);
-                let field = ui.add(field);
-                submit = field.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter));
+        let enter = widgets::card(ui, |ui| {
+            let enter = widgets::row(ui, "New password", |ui| {
+                field(ui, &mut self.new_password, !self.show_password)
             });
             widgets::row(ui, "Show password", |ui| {
                 widgets::switch(ui, &mut self.show_password)
             });
+            enter
         });
-        let row = vec2(ui.available_width(), 28.0);
-        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-            let text = if self.change.is_some() {
-                "Changing"
-            } else {
-                "Change password"
-            };
-            let button = ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, text));
-            submit |= button.inner.clicked();
-            match self.changed {
-                Some(Ok(())) => ui.label("Password changed"),
-                Some(Err(problem)) => ui.colored_label(ui.visuals().error_fg_color, problem),
-                None => return,
-            };
-        });
-        if submit && ready {
+        let changes = self.change.is_some();
+        let ready = !changes && account::check_password(&self.new_password).is_ok();
+        let state = match changes {
+            true => Some(Ok(bridges::waiting())),
+            false => self.changed.map(|it| it.map(|()| "Password changed")),
+        };
+        if (submit(ui, "Change password", ready, state) || enter) && ready {
             self.changed = None;
-            let new = self.new_password.clone();
-            let change = move || account::change_password(&account, &new);
-            self.change = Some(on_thread(ui.ctx(), change));
+            let (app, new) = (shared.android_app.clone(), self.new_password.clone());
+            self.change = Some(on_thread(ui.ctx(), move || {
+                let (done, answer) = mpsc::channel();
+                let then = move |yes| _ = done.send(yes);
+                device_lock::ask(&app, "Change password", "", true, then);
+                match answer.recv() {
+                    Ok(true) => account::change_password(&account, &new),
+                    _ => Err("Not changed"),
+                }
+            }));
         }
     }
 
@@ -751,6 +761,31 @@ fn accents(ui: &mut Ui, settings: &mut Settings) {
             settings.accent = name.into();
         }
     }
+}
+
+/// Returns whether Enter was pressed in it.
+fn field(ui: &mut Ui, text: &mut String, hidden: bool) -> bool {
+    let field = TextEdit::singleline(text)
+        .password(hidden)
+        .background_color(theme::palette(ui.visuals()).paper)
+        .margin(Margin::symmetric(8, 6))
+        .desired_width(200.0);
+    ui.add(field).lost_focus() && ui.input(|it| it.key_pressed(Key::Enter))
+}
+
+/// A button below a card, and how things are. Returns whether it was clicked.
+fn submit(ui: &mut Ui, text: &str, ready: bool, state: Option<Result<&str, &str>>) -> bool {
+    let row = vec2(ui.available_width(), 28.0);
+    let row = ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        let button = ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, text));
+        match state {
+            Some(Ok(state)) => _ = ui.label(state),
+            Some(Err(problem)) => _ = ui.colored_label(ui.visuals().error_fg_color, problem),
+            None => {}
+        }
+        button.inner.clicked()
+    });
+    row.inner
 }
 
 /// Above a card.

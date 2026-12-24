@@ -577,14 +577,30 @@ fn setup_machine_id() {
     let _ = symlink("/etc/machine-id", fs_root.join("var/lib/dbus/machine-id"));
 }
 
-/// Let the user do things as root, with the password. By name too: a user made by hand in an older
-/// version may not be in the group.
+/// Let the user do things as root, with the phone's lock or the password. By name too: a user made
+/// by hand in an older version may not be in the group.
 fn setup_sudo(account: &Account) {
+    const SERVICE: &str = "localdesktop-sudo";
+    let service = format!("etc/pam.d/{SERVICE}");
+    // Not in `/etc/pam.d/sudo`, which belongs to the package and the user.
     write_file(
-        "etc/sudoers.d/localdesktop",
-        format!("%wheel, {} ALL=(ALL:ALL) ALL\n", account.name),
-        0o440,
+        &service,
+        format!(
+            "#%PAM-1.0
+auth sufficient pam_exec.so quiet stdout seteuid /run/localdesktop/ask-for-sudo
+auth include sudo
+account include sudo
+session include sudo
+"
+        ),
+        0o644,
     );
+    let mut rules = format!("%wheel, {} ALL=(ALL:ALL) ALL\n", account.name);
+    // Without that file nobody could use sudo.
+    if Path::new(arch_fs_root()).join(service).exists() {
+        rules += &format!("Defaults pam_service={SERVICE}, pam_login_service={SERVICE}\n");
+    }
+    write_file("etc/sudoers.d/localdesktop", rules, 0o440);
 }
 
 /// What every shell and app of the desktop's user needs to find the desktop.
@@ -787,6 +803,7 @@ pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
         steps.extend([Step::Download, Step::Unpack]);
     } else {
         fake_system_files();
+        account::rename();
     }
     let account = account::current();
     let has_home = account.as_ref().is_some_and(|it| it.home_dir().exists());

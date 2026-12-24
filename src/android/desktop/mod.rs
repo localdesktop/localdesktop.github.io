@@ -65,7 +65,7 @@ use crate::{
         app::event_loop::{
             Touch, WindowEvent, BTN_EXTRA, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
         },
-        clipboard,
+        clipboard, device_lock,
         external_display::{self, PointerEvent},
         printing,
         proot::{account, desktops},
@@ -159,6 +159,7 @@ impl Desktop {
         display.handle().set_default_max_buffer_size(EVENTS);
         let server = Server::new(display.handle(), seat, is_guest);
         printing::start(&android_app);
+        device_lock::serve_sudo(&android_app);
         Self {
             listener: ListeningSocket::bind_absolute(socket.into())
                 .expect("Failed to open the Wayland socket"),

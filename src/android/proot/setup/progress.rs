@@ -315,7 +315,9 @@ impl Reporter {
                     inner.retry();
                 }
                 Ok(Message::Account { username, password }) if inner.form.is_some() => {
-                    let problem = account::check(&username, &password).err();
+                    let problem = account::check_name(&username)
+                        .and_then(|_| account::check_password(&password))
+                        .err();
                     inner.form = problem.map(str::to_string);
                     if problem.is_none() {
                         inner.account = Some((username, password));
