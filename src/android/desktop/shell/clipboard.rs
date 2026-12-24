@@ -132,9 +132,9 @@ impl Shell {
         let theirs = theirs.filter(|it| matches!(it, Selection::Android(clip) if !clip.secret));
         if let Some(theirs) = theirs {
             // Android tells more only if it is pasted.
-            let words = match (theirs.has(URI_LIST), theirs.has("text/plain")) {
-                (true, true) => "Files from Android",
-                (true, false) => "Picture from Android",
+            let words = match (theirs.picture(), theirs.has(URI_LIST)) {
+                (Some(_), _) => "Picture from Android",
+                (None, true) => "Files from Android",
                 _ => "Text from Android",
             };
             let entry = Entry {

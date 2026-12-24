@@ -144,7 +144,7 @@ final class Bridges {
      */
     static synchronized boolean need(Activity activity, String bridge) {
         long now = SystemClock.uptimeMillis();
-        if (now - needed < 1000 || !activity.hasWindowFocus()) {
+        if (now - needed < 1000 || !ExternalDisplay.hasFocus(activity)) {
             return false;
         }
         needed = now;

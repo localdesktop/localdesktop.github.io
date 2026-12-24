@@ -102,7 +102,7 @@ public final class ClipboardProvider extends ContentProvider {
         ClipDescription clip = clipboard(activity).getPrimaryClipDescription();
         if (clip == null) {
             // Or it is hidden, because another app has the focus.
-            if (activity.hasWindowFocus()) {
+            if (ExternalDisplay.hasFocus(activity)) {
                 nativeOnLook(null, false);
             }
             return;

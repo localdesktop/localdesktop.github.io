@@ -70,6 +70,11 @@ impl Listener {
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         let mut news = self.news();
+        // Seen from other tabs too.
+        news.unseen &= !matches!(
+            event,
+            Event::Title(_) | Event::Bell | Event::ClipboardStore(..)
+        );
         match event {
             Event::Title(title) => match title.strip_prefix(&ending(&news.device)) {
                 Some(code) => {
@@ -311,7 +316,7 @@ fn run(
             );
         }
         drop(term);
-        if seen {
+        if seen || ended {
             ctx.request_repaint();
         }
         if ended {

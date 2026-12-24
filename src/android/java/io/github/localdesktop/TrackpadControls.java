@@ -240,12 +240,16 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     }
 
     private boolean onMouse(MotionEvent event) {
-        // A captured mouse reports how far it moved, batched since the last event.
-        float dx = event.getX();
-        float dy = event.getY();
+        // A captured mouse reports how far it moved, batched since the last event. A touchpad reports
+        // where the finger is, and that in other axes.
+        boolean pad = event.isFromSource(InputDevice.SOURCE_TOUCHPAD);
+        int x = pad ? MotionEvent.AXIS_RELATIVE_X : MotionEvent.AXIS_X;
+        int y = pad ? MotionEvent.AXIS_RELATIVE_Y : MotionEvent.AXIS_Y;
+        float dx = event.getAxisValue(x);
+        float dy = event.getAxisValue(y);
         for (int i = 0; i < event.getHistorySize(); i++) {
-            dx += event.getHistoricalX(i);
-            dy += event.getHistoricalY(i);
+            dx += event.getHistoricalAxisValue(x, i);
+            dy += event.getHistoricalAxisValue(y, i);
         }
         float scrollX = 0;
         float scrollY = 0;

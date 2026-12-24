@@ -7,7 +7,7 @@ slug: /privacy
 
 # Privacy Policy
 
-_Last updated: December 5, 2026_
+_Last updated: December 25, 2026_
 
 Thank you for using **Local Desktop** ("we", "our", "us"). This privacy policy explains how we handle information related to:
 
@@ -21,7 +21,7 @@ We are committed to being transparent about what we collect and why.
 
 ## 1. Local Desktop App
 
-The Local Desktop app **does not ask for or intentionally collect personal information** such as your name, email address, location, contacts, camera data, or the contents of your files. The password you choose for Linux stays on your device.
+The Local Desktop app **does not ask for or intentionally collect personal information** such as your name, email address, location, or contacts. If you allow it in Android, Linux apps on your device can use your camera, your microphone, and your files. We get none of that. The password you choose for Linux stays on your device.
 
 However, we use **Sentry** for crash reporting and diagnostics. When the app encounters an error, Sentry may collect technical information such as:
 

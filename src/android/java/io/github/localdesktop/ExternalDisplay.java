@@ -180,6 +180,12 @@ public final class ExternalDisplay {
         }
     }
 
+    /** With a mouse, the controls take it from the activity. */
+    static boolean hasFocus(Activity activity) {
+        return activity.hasWindowFocus()
+                || controls != null && controls.getWindow().getDecorView().hasWindowFocus();
+    }
+
     private static void showControls() {
         controls = new TrackpadControls(activity, isWireless());
         controls.show();

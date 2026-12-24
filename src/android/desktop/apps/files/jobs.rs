@@ -424,10 +424,11 @@ impl Worker {
         }
         result?;
         let made = folder.join(target.file_name().unwrap_or_default());
-        let origin = origin.unwrap_or_else(|| match replaced {
-            true => Origin::Replaced,
-            false => Origin::New(print(&target)),
-        });
+        let origin = match origin {
+            _ if replaced => Origin::Replaced,
+            Some(origin) => origin,
+            None => Origin::New(print(&target)),
+        };
         self.made.push((made, origin));
         Ok(true)
     }

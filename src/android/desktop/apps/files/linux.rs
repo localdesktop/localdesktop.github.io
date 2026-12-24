@@ -22,7 +22,14 @@ const WRITE: u32 = 0o2;
 const LIST: u32 = 0o5;
 
 /// What Linux sees of Android's system as it is there.
-const SAME: [&str; 5] = ["/dev", "/proc", "/sys", "/storage", "/mnt/media_rw"];
+const SAME: [&str; 6] = [
+    "/dev",
+    "/proc",
+    "/sys",
+    "/storage",
+    "/mnt/media_rw",
+    "/system/fonts",
+];
 
 /// On Android's storage, also on a card or a stick. There are no owners, modes and links there.
 pub fn is_android(host: &Path) -> bool {

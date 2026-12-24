@@ -187,7 +187,7 @@ impl Server {
 
     pub fn send_button(&mut self, button: u32, pressed: bool) {
         let (serial, time) = (self.serial(), self.time());
-        let Some((surface, _)) = &self.seat.hovered else {
+        let Some((surface, _)) = self.seat.hovered.clone() else {
             return;
         };
         let state = if pressed {
@@ -197,14 +197,15 @@ impl Server {
             ButtonState::Released
         };
         if self.pens.near.is_some() {
-            return self.press_pen(button, pressed);
-        }
-        for pointer in of(&self.seat.pointers, surface) {
-            pointer.button(serial, time, button, state);
-            frame(pointer);
+            self.press_pen(button, pressed);
+        } else {
+            for pointer in of(&self.seat.pointers, &surface) {
+                pointer.button(serial, time, button, state);
+                frame(pointer);
+            }
         }
         if pressed {
-            self.ping(&surface.clone());
+            self.ping(&surface);
         }
     }
 
