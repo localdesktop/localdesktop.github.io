@@ -195,6 +195,7 @@ global_asm!(
     "mov x3, #-1",
     "6: mov x0, x3",
     "ret",
+    ".globl copy",
     ".type copy, %function",
     "copy:",
     "7: cbz x2, 8f",
