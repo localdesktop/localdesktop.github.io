@@ -11,59 +11,40 @@ import android.provider.Settings;
 import android.view.InputDevice;
 
 public final class KeyboardShortcutsPrompt {
-    private static final String PREFS = "keyboard_shortcuts";
-    private static final String ANSWERED = "answered";
-    /** "Not now" for as long as the app runs. */
-    private static boolean notNow;
-
     private KeyboardShortcutsPrompt() {}
 
-    public static void showIfNeeded(final Activity activity) {
+    /** Asks only once, unless the user `wants` it: then it is about turning it off too. */
+    public static void show(final Activity activity, final boolean wants) {
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                show(activity);
+                SharedPreferences prefs =
+                    activity.getSharedPreferences("keyboard_shortcuts", Activity.MODE_PRIVATE);
+                boolean enabled = isServiceEnabled(activity);
+                if (wants && enabled) {
+                    activity.startActivity(accessibilitySettings(activity));
+                } else if (wants || !enabled && hasPhysicalKeyboard() && !prefs.getBoolean("answered", false)) {
+                    prefs.edit().putBoolean("answered", true).apply();
+                    ask(activity);
+                }
             }
         });
     }
 
-    private static void show(final Activity activity) {
-        final SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        if (prefs.getBoolean(ANSWERED, false)
-                || notNow
-                || !hasPhysicalKeyboard()
-                || isServiceEnabled(activity)) {
-            return;
-        }
-
+    private static void ask(final Activity activity) {
         CharSequence app = activity.getApplicationInfo().loadLabel(activity.getPackageManager());
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Use Alt+Tab on the desktop?")
-            .setMessage(
-                "Android keeps Alt+Tab and the Meta key for itself. " + app
-                    + " can pass them to the Linux desktop with Android's accessibility service.\n\n"
-                    + "When it is on, " + app + " receives the keys you press on a physical keyboard and uses them "
-                    + "only while the desktop is on screen. It does not read the screen or other apps, and it does "
-                    + "not store or send your keystrokes anywhere. You can turn it off at any time in Android's "
-                    + "accessibility settings.\n\n"
-                    + "In the settings that open:\n"
-                    + "1. Tap Downloaded apps (or Installed apps)\n"
-                    + "2. Tap " + app + " and switch it on\n"
-                    + "3. Tap Allow")
+            .setMessage("Turn on " + app + " in Android's accessibility settings: it then gets all keys you "
+                + "press, uses them only on the desktop, and never stores or sends them.")
             .setCancelable(false)
             .setPositiveButton("Turn on", new DialogInterface.OnClickListener() {
                 @Override
                 public void onClick(DialogInterface dialog, int which) {
-                    prefs.edit().putBoolean(ANSWERED, true).apply();
                     activity.startActivity(accessibilitySettings(activity));
                 }
             })
-            .setNegativeButton("Not now", new DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(DialogInterface dialog, int which) {
-                    notNow = true;
-                }
-            })
+            .setNegativeButton("Not now", null)
             .show();
     }
 

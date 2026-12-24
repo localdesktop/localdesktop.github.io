@@ -3,20 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>Local Desktop — Wireless Display</title>
+  <title>Local Desktop wireless display</title>
   <style>
     :root {
-      --bg: #0c0e12;
-      --surface: #161a22;
-      --surface-2: #1f2530;
-      --border: #2c3444;
-      --text: #eef2f8;
-      --muted: #9aa6bc;
-      --accent: #4c8dff;
-      --accent-hover: #679eff;
-      --danger: #e55353;
-      --ok: #38c976;
-      --warn: #f0b429;
+      --bg: #0f1315;
+      --surface: #1b2125;
+      --surface-2: #252c31;
+      --border: #374046;
+      --text: #e8edf0;
+      --muted: #9da9b0;
+      --accent: #55e06c;
+      --on-accent: #0f1315;
+      --danger: #c22f2f;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -40,7 +38,6 @@
       align-items: center;
       justify-content: center;
       padding: 20px;
-      background: radial-gradient(circle at 50% 0%, #182236 0%, var(--bg) 65%);
       overflow-y: auto;
     }
     .card {
@@ -48,28 +45,13 @@
       max-width: 440px;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 8px;
       padding: 28px;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 8px;
-    }
-    .brand-dot {
-      width: 12px;
-      height: 12px;
-      border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 12px var(--accent);
     }
     h1 {
-      margin: 0;
+      margin: 0 0 8px;
       font-size: 22px;
-      font-weight: 650;
-      letter-spacing: -0.01em;
+      font-weight: 600;
     }
     .subtitle {
       margin: 0 0 22px 0;
@@ -89,7 +71,7 @@
       letter-spacing: 0.35em;
       text-align: center;
       padding: 14px 12px;
-      border-radius: 12px;
+      border-radius: 5px;
       border: 1px solid var(--border);
       background: var(--bg);
       color: var(--text);
@@ -99,73 +81,39 @@
     }
     .pin-input:focus {
       border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(76, 141, 255, 0.25);
-    }
-    .row {
-      display: flex;
-      gap: 12px;
-      align-items: center;
-      margin-bottom: 14px;
     }
     select, button {
       font: inherit;
       color: var(--text);
-      border-radius: 10px;
+      border-radius: 5px;
       border: 1px solid var(--border);
       background: var(--surface-2);
       padding: 10px 14px;
       cursor: pointer;
     }
-    select {
-      width: 100%;
-    }
     select:focus, button:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
-    .check-row {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      margin: 14px 0 20px;
-      font-size: 14px;
-      color: var(--text);
-      cursor: pointer;
-    }
-    .check-row input {
-      width: 18px;
-      height: 18px;
-      accent-color: var(--accent);
-    }
     .btn-primary {
-      width: 100%;
-      padding: 13px 16px;
-      font-size: 16px;
       font-weight: 600;
       background: var(--accent);
       border-color: transparent;
-      color: #fff;
-      transition: background 0.15s;
+      color: var(--on-accent);
     }
-    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
-    .btn-primary:disabled { opacity: 0.6; cursor: default; }
+    #connect-btn {
+      width: 100%;
+      padding: 13px 16px;
+      font-size: 16px;
+    }
+    button:disabled { opacity: 0.6; cursor: default; }
     .error-box {
       margin-top: 14px;
       padding: 10px 12px;
-      border-radius: 10px;
-      background: rgba(229, 83, 83, 0.14);
-      border: 1px solid rgba(229, 83, 83, 0.4);
-      color: #ff9c9c;
+      border-radius: 5px;
+      background: var(--danger);
       font-size: 13px;
       display: none;
-    }
-    .info-foot {
-      margin-top: 18px;
-      font-size: 12px;
-      color: var(--muted);
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
     }
 
     /* Live desktop stage */
@@ -198,13 +146,12 @@
       align-items: center;
       gap: 8px;
       padding: 6px 10px;
-      background: rgba(18, 22, 30, 0.88);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      border-radius: 20px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
       transition: opacity 0.22s ease, transform 0.22s ease;
+      width: max-content;
       max-width: calc(100vw - 24px);
       flex-wrap: wrap;
       justify-content: center;
@@ -227,36 +174,23 @@
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--warn);
+      background: var(--muted);
     }
-    .status-dot.live { background: var(--ok); }
+    .status-dot.live { background: var(--accent); }
     .status-dot.err { background: var(--danger); }
-    .hud-btn {
+    #hud select, #hud button {
       padding: 5px 10px;
       font-size: 12px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: var(--text);
       white-space: nowrap;
     }
-    .hud-btn:hover { background: rgba(255, 255, 255, 0.16); }
-    .hud-btn.active {
-      background: rgba(76, 141, 255, 0.32);
-      border-color: rgba(76, 141, 255, 0.7);
+    #hud button.active {
+      background: var(--accent);
+      border-color: transparent;
+      color: var(--on-accent);
     }
-    .hud-btn.danger {
-      background: rgba(229, 83, 83, 0.24);
-      border-color: rgba(229, 83, 83, 0.5);
-      color: #ffb8b8;
-    }
-    .hud-select {
-      width: auto;
-      padding: 4px 8px;
-      font-size: 12px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+    #hud button.danger {
+      background: var(--danger);
+      border-color: transparent;
     }
 
     /* Subtle hover/tap reveal tab when HUD is hidden */
@@ -290,15 +224,7 @@
       transform: translateX(-50%);
       z-index: 25;
       display: none;
-      padding: 10px 18px;
-      border-radius: 999px;
-      background: rgba(76, 141, 255, 0.94);
-      color: #fff;
       font-size: 14px;
-      font-weight: 600;
-      border: none;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      cursor: pointer;
     }
 
     /* Overlay message (connecting / reconnecting) */
@@ -309,13 +235,13 @@
       display: none;
       align-items: center;
       justify-content: center;
-      background: rgba(8, 10, 14, 0.78);
+      background: rgba(15, 19, 21, 0.78);
     }
     #stage-overlay.visible { display: flex; }
     .overlay-box {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: 8px;
       padding: 22px 26px;
       text-align: center;
       max-width: 360px;
@@ -335,16 +261,11 @@
 <body>
   <main id="pair-view">
     <section class="card">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <h1>Local Desktop</h1>
-      </div>
-      <p class="subtitle">
-        Enter the 6-digit pairing PIN shown on your phone to display the Linux desktop in this browser.
-      </p>
+      <h1>Local Desktop</h1>
+      <p class="subtitle">Enter the PIN shown on your phone to see its desktop here.</p>
 
       <form id="pair-form" autocomplete="off">
-        <label for="pin-input">Pairing PIN</label>
+        <label for="pin-input">PIN</label>
         <input
           id="pin-input"
           class="pin-input"
@@ -355,29 +276,10 @@
           autofocus
         />
 
-        <label for="res-preset">Desktop resolution</label>
-        <select id="res-preset">
-          <option value="auto" selected>Auto (match browser window)</option>
-          <option value="1280x720">1280 × 720 (HD)</option>
-          <option value="1920x1080">1920 × 1080 (Full HD)</option>
-          <option value="2560x1440">2560 × 1440 (QHD)</option>
-          <option value="3840x2160">3840 × 2160 (4K)</option>
-        </select>
-
-        <label class="check-row" id="audio-opt-row">
-          <input id="audio-opt" type="checkbox" checked />
-          <span>Stream desktop audio</span>
-        </label>
-
         <button id="connect-btn" class="btn-primary" type="submit">Connect</button>
       </form>
 
       <div id="pair-error" class="error-box" role="alert"></div>
-
-      <div class="info-foot">
-        <span id="server-version">Local network WebRTC</span>
-        <span>Encrypted (DTLS-SRTP)</span>
-      </div>
     </section>
   </main>
 
@@ -390,27 +292,27 @@
         <span id="status-dot" class="status-dot"></span>
         <span id="status-text">Connecting…</span>
       </span>
-      <select id="hud-res" class="hud-select" title="Resolution">
+      <select id="hud-res" title="Resolution">
         <option value="auto">Auto</option>
         <option value="1280x720">720p</option>
         <option value="1920x1080">1080p</option>
         <option value="2560x1440">1440p</option>
         <option value="3840x2160">4K</option>
       </select>
-      <button id="btn-audio" class="hud-btn" type="button">Sound: On</button>
-      <button id="btn-lock" class="hud-btn" type="button" title="Capture mouse cursor for relative movement">Lock Mouse</button>
-      <button id="btn-fullscreen" class="hud-btn" type="button">Fullscreen</button>
-      <button id="btn-disconnect" class="hud-btn danger" type="button">Disconnect</button>
+      <button id="btn-audio" type="button">Sound: on</button>
+      <button id="btn-lock" type="button" title="Keep the mouse in the desktop, for games">Lock mouse</button>
+      <button id="btn-fullscreen" type="button">Fullscreen</button>
+      <button id="btn-disconnect" class="danger" type="button">Disconnect</button>
     </div>
 
-    <button id="unmute-banner" type="button">Click or press any key to enable sound</button>
+    <button id="unmute-banner" class="btn-primary" type="button">Click or press any key for sound</button>
 
     <div id="stage-overlay">
       <div class="overlay-box">
         <p id="overlay-msg">Connection lost.</p>
         <div class="overlay-actions">
-          <button id="btn-reconnect" class="btn-primary" type="button" style="width:auto;padding:10px 18px;font-size:14px;">Reconnect</button>
-          <button id="btn-back-pair" type="button">Pairing</button>
+          <button id="btn-reconnect" class="btn-primary" type="button">Reconnect</button>
+          <button id="btn-back-pair" type="button">Enter a PIN</button>
         </div>
       </div>
     </div>
@@ -422,12 +324,8 @@
       const pairView = $("pair-view");
       const pairForm = $("pair-form");
       const pinInput = $("pin-input");
-      const resPreset = $("res-preset");
-      const audioOpt = $("audio-opt");
-      const audioOptRow = $("audio-opt-row");
       const connectBtn = $("connect-btn");
       const pairError = $("pair-error");
-      const serverVersion = $("server-version");
 
       const stageView = $("stage-view");
       const video = $("screen");
@@ -450,21 +348,14 @@
       let serverAudioAvailable = true;
       let pc = null;
       let dc = null;
-      let streamWidth = 1920;
-      let streamHeight = 1080;
-      let lastRttMs = null;
-      let pingTimer = null;
+      let requested = null;
       let hudHideTimer = null;
       let resizeTimer = null;
       let isConnected = false;
-      let wantAudio = true;
       let currentButtons = 0;
 
-      // Touch gesture tracking for tablets/touchscreen browsers
-      let activeTouches = new Map();
-      let twoFingerStartY = 0;
-      let twoFingerStartX = 0;
-      let twoFingerMoved = false;
+      // Where two fingers on a touch screen are, and whether they moved
+      let twoFingers = null;
 
       function showError(msg) {
         pairError.textContent = msg;
@@ -478,29 +369,18 @@
 
       function updateStatusLine() {
         if (!isConnected) return;
-        const w = video.videoWidth || streamWidth;
-        const h = video.videoHeight || streamHeight;
-        const rtt = lastRttMs != null ? ` • ${Math.round(lastRttMs)} ms` : "";
-        setStatus("live", `${w}×${h}${rtt}`);
+        setStatus("live", video.videoWidth ? `${video.videoWidth}×${video.videoHeight}` : "Connected");
       }
 
-      function align8(n) {
-        return Math.max(240, Math.floor(n / 8) * 8);
-      }
-
-      function align16(n) {
-        return Math.max(320, Math.floor(n / 16) * 16);
-      }
-
-      function computeDesiredResolution(mode) {
-        const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
-        if (mode && mode !== "auto") {
-          const [w, h] = mode.split("x").map(Number);
-          return { width: align16(w), height: align8(h), dpr: w >= 2560 ? 2.0 : 1.0 };
+      function computeDesiredResolution() {
+        if (hudRes.value !== "auto") {
+          const [width, height] = hudRes.value.split("x").map(Number);
+          return { width, height, dpr: width >= 2560 ? 2 : 1 };
         }
         // Auto: match physical viewport pixels, capped to 2560x1440 for crisp low-latency encoding
-        let rawW = Math.round(window.innerWidth * Math.min(dpr, 2));
-        let rawH = Math.round(window.innerHeight * Math.min(dpr, 2));
+        const dpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
+        let rawW = Math.round(window.innerWidth * dpr);
+        let rawH = Math.round(window.innerHeight * dpr);
         const maxW = 2560;
         const maxH = 1440;
         if (rawW > maxW || rawH > maxH) {
@@ -508,11 +388,7 @@
           rawW = Math.round(rawW * scale);
           rawH = Math.round(rawH * scale);
         }
-        return {
-          width: align16(Math.max(rawW, 640)),
-          height: align8(Math.max(rawH, 360)),
-          dpr: Math.min(dpr, 2)
-        };
+        return { width: Math.max(rawW, 640), height: Math.max(rawH, 360), dpr };
       }
 
       function showHudTemporarily() {
@@ -538,30 +414,22 @@
       }
 
       function updateAudioButton() {
-        if (!wantAudio || !serverAudioAvailable) {
-          btnAudio.textContent = "Sound: Off";
-          btnAudio.classList.remove("active");
-          return;
-        }
-        if (video.muted) {
-          btnAudio.textContent = "Sound: Muted";
-          btnAudio.classList.remove("active");
-        } else {
-          btnAudio.textContent = "Sound: On";
-          btnAudio.classList.add("active");
-        }
+        const on = serverAudioAvailable && !video.muted;
+        btnAudio.disabled = !serverAudioAvailable;
+        btnAudio.textContent = on ? "Sound: on" : "Sound: off";
+        btnAudio.classList.toggle("active", on);
       }
 
       async function tryStartPlayback() {
-        video.muted = !wantAudio;
         try {
           await video.play();
-          unmuteBanner.style.display = "none";
-        } catch (_) {
-          // Autoplay with sound blocked before a user gesture; start muted and offer unmute pill.
+        } catch (err) {
+          // A reconnect interrupted it, and starts the new picture itself.
+          if (err.name === "AbortError") return;
+          // Autoplay with sound blocked before a user gesture; start muted and offer to unmute.
           video.muted = true;
           try { await video.play(); } catch (_) {}
-          if (wantAudio && serverAudioAvailable) {
+          if (serverAudioAvailable) {
             unmuteBanner.style.display = "block";
           }
         }
@@ -569,7 +437,7 @@
       }
 
       function unlockAudioFromGesture() {
-        if (wantAudio && serverAudioAvailable && video.muted && unmuteBanner.style.display === "block") {
+        if (unmuteBanner.style.display === "block") {
           video.muted = false;
           video.play().catch(() => {});
           unmuteBanner.style.display = "none";
@@ -612,8 +480,6 @@
       }
 
       function cleanupPeer() {
-        clearInterval(pingTimer);
-        pingTimer = null;
         isConnected = false;
         currentButtons = 0;
         if (document.pointerLockElement === stageView && document.exitPointerLock) {
@@ -639,10 +505,7 @@
         showHudTemporarily();
         setStatus("connecting", "Connecting…");
 
-        const preset = hudRes.value || resPreset.value || "auto";
-        const desired = computeDesiredResolution(preset);
-        streamWidth = desired.width;
-        streamHeight = desired.height;
+        requested = computeDesiredResolution();
 
         try {
           pc = new RTCPeerConnection({ iceServers: [] });
@@ -651,10 +514,7 @@
 
           const videoTransceiver = pc.addTransceiver("video", { direction: "recvonly" });
           preferH264(videoTransceiver);
-
-          if (wantAudio && serverAudioAvailable) {
-            pc.addTransceiver("audio", { direction: "recvonly" });
-          }
+          pc.addTransceiver("audio", { direction: "recvonly" });
 
           pc.ontrack = (ev) => {
             if (!remoteStream.getTrackById(ev.track.id)) {
@@ -679,34 +539,14 @@
               isConnected = false;
               stageView.classList.remove("hide-cursor");
               setStatus("err", "Disconnected");
-              overlayMsg.textContent = "Wireless display disconnected.";
+              overlayMsg.textContent = "Disconnected.";
               stageOverlay.classList.add("visible");
               hud.classList.remove("hidden");
             }
           };
 
           dc = pc.createDataChannel("input", { ordered: true });
-          dc.onopen = () => {
-            isConnected = true;
-            sendMsg({ t: "kf" });
-            clearInterval(pingTimer);
-            pingTimer = setInterval(() => {
-              sendMsg({ t: "ping", ts: performance.now() });
-            }, 3000);
-          };
-          dc.onmessage = (ev) => {
-            try {
-              const msg = JSON.parse(ev.data);
-              if (msg.t === "pong" && typeof msg.ts === "number") {
-                lastRttMs = Math.max(0, performance.now() - msg.ts);
-                updateStatusLine();
-              } else if (msg.t === "res" && msg.w && msg.h) {
-                streamWidth = msg.w;
-                streamHeight = msg.h;
-                updateStatusLine();
-              }
-            } catch (_) {}
-          };
+          dc.onopen = () => { isConnected = true; };
 
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
@@ -720,10 +560,7 @@
             },
             body: JSON.stringify({
               sdp: pc.localDescription.sdp,
-              width: desired.width,
-              height: desired.height,
-              dpr: desired.dpr,
-              audio: wantAudio && serverAudioAvailable
+              ...requested
             })
           });
 
@@ -733,20 +570,15 @@
             cleanupPeer();
             stageView.classList.remove("active");
             pairView.style.display = "flex";
-            showError("Session expired. Please enter the pairing PIN shown on your phone.");
+            showError("The session is over. Enter the PIN shown on your phone.");
             return;
           }
 
-          if (!res.ok) {
-            const txt = await res.text();
-            throw new Error(txt || ("Server returned " + res.status));
-          }
-
           const answer = await res.json();
-          if (answer.width && answer.height) {
-            streamWidth = answer.width;
-            streamHeight = answer.height;
+          if (!res.ok) {
+            throw new Error(answer.error);
           }
+          serverAudioAvailable = answer.audio;
           await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
           stageView.focus();
         } catch (err) {
@@ -757,7 +589,7 @@
         }
       }
 
-      async function pairAndConnect(payload) {
+      async function pairAndConnect(pin) {
         showError("");
         connectBtn.disabled = true;
         connectBtn.textContent = "Connecting…";
@@ -765,19 +597,14 @@
           const res = await fetch("/api/pair", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
+            body: JSON.stringify({ pin })
           });
-          const data = await res.json().catch(() => ({}));
+          const data = await res.json();
           if (!res.ok) {
-            throw new Error(data.error || ("Pairing failed (" + res.status + ")"));
+            throw new Error(data.error);
           }
           sessionToken = data.session;
           sessionStorage.setItem("ld_wireless_session", sessionToken);
-          if (typeof data.audio === "boolean") {
-            serverAudioAvailable = data.audio;
-          }
-          wantAudio = audioOpt.checked && serverAudioAvailable;
-          hudRes.value = resPreset.value;
           await startWebRtc();
         } catch (err) {
           showError(err && err.message ? err.message : String(err));
@@ -790,10 +617,8 @@
       // Compute letterboxed video rectangle for pixel-accurate mouse coordinates
       function videoPoint(clientX, clientY) {
         const rect = video.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return null;
-        const vw = video.videoWidth || streamWidth;
-        const vh = video.videoHeight || streamHeight;
-        const videoRatio = vw / vh;
+        if (rect.width <= 0 || rect.height <= 0 || !video.videoWidth) return null;
+        const videoRatio = video.videoWidth / video.videoHeight;
         const rectRatio = rect.width / rect.height;
         let rw, rh, ox, oy;
         if (rectRatio > videoRatio) {
@@ -818,12 +643,7 @@
       }
 
       // Pointer / Mouse events
-      stageView.addEventListener("mousemove", (ev) => {
-        if (!isConnected) return;
-        if (ev.clientY <= 14 && document.pointerLockElement !== stageView) {
-          showHudTemporarily();
-        }
-        if (isHudEvent(ev)) return;
+      function sendPointer(ev) {
         currentButtons = ev.buttons & 7;
         if (document.pointerLockElement === stageView) {
           sendMsg({ t: "mr", dx: ev.movementX, dy: ev.movementY, b: currentButtons });
@@ -831,6 +651,14 @@
           const pt = videoPoint(ev.clientX, ev.clientY);
           if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: currentButtons });
         }
+      }
+
+      stageView.addEventListener("mousemove", (ev) => {
+        if (!isConnected) return;
+        if (ev.clientY <= 14 && document.pointerLockElement !== stageView) {
+          showHudTemporarily();
+        }
+        if (!isHudEvent(ev)) sendPointer(ev);
       });
 
       stageView.addEventListener("mousedown", (ev) => {
@@ -838,25 +666,13 @@
         unlockAudioFromGesture();
         ev.preventDefault();
         stageView.focus();
-        currentButtons = ev.buttons & 7;
-        if (document.pointerLockElement === stageView) {
-          sendMsg({ t: "mr", dx: 0, dy: 0, b: currentButtons });
-        } else {
-          const pt = videoPoint(ev.clientX, ev.clientY);
-          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: currentButtons });
-        }
+        sendPointer(ev);
       });
 
       stageView.addEventListener("mouseup", (ev) => {
         if (!isConnected || isHudEvent(ev)) return;
         ev.preventDefault();
-        currentButtons = ev.buttons & 7;
-        if (document.pointerLockElement === stageView) {
-          sendMsg({ t: "mr", dx: 0, dy: 0, b: currentButtons });
-        } else {
-          const pt = videoPoint(ev.clientX, ev.clientY);
-          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: currentButtons });
-        }
+        sendPointer(ev);
       });
 
       stageView.addEventListener("contextmenu", (ev) => {
@@ -871,54 +687,48 @@
         else if (ev.deltaMode === 2) scale = 3;
         const sx = ev.deltaX * scale;
         const sy = -ev.deltaY * scale;
-        sendMsg({ t: "w", dx: sx, dy: sy });
+        sendMsg({ t: "w", dx: sx, dy: sy, b: currentButtons });
       }, { passive: false });
 
-      // Touch support on tablets / touchscreens
+      // Touch screens: one finger is the mouse with its left button held. Two fingers scroll, or
+      // click with the right button if they lift without moving.
+      function sendTouch(touch, buttons) {
+        currentButtons = buttons;
+        const pt = videoPoint(touch.clientX, touch.clientY);
+        if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: buttons });
+      }
+
+      function middle([a, b]) {
+        return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+      }
+
       stageView.addEventListener("touchstart", (ev) => {
         if (!isConnected || isHudEvent(ev)) return;
         unlockAudioFromGesture();
         ev.preventDefault();
-        for (const t of ev.changedTouches) {
-          activeTouches.set(t.identifier, { x: t.clientX, y: t.clientY });
-        }
-        if (activeTouches.size === 1) {
-          const t = ev.touches[0];
-          const pt = videoPoint(t.clientX, t.clientY);
-          if (pt) {
-            currentButtons = 1;
-            sendMsg({ t: "m", x: pt.x, y: pt.y, b: 1 });
-          }
-        } else if (activeTouches.size === 2) {
-          if (currentButtons !== 0) {
-            currentButtons = 0;
-            const t0 = ev.touches[0];
-            const pt = videoPoint(t0.clientX, t0.clientY);
-            if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: 0 });
-          }
-          twoFingerStartX = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
-          twoFingerStartY = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
-          twoFingerMoved = false;
+        const fingers = ev.targetTouches;
+        if (fingers.length === 1) {
+          twoFingers = null;
+          sendTouch(fingers[0], 1);
+        } else if (fingers.length === 2) {
+          twoFingers = { ...middle(fingers), moved: false };
+          sendTouch(fingers[0], 0);
         }
       }, { passive: false });
 
       stageView.addEventListener("touchmove", (ev) => {
         if (!isConnected || isHudEvent(ev)) return;
         ev.preventDefault();
-        if (ev.touches.length === 1) {
-          const t = ev.touches[0];
-          const pt = videoPoint(t.clientX, t.clientY);
-          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: 1 });
-        } else if (ev.touches.length === 2) {
-          const cx = (ev.touches[0].clientX + ev.touches[1].clientX) / 2;
-          const cy = (ev.touches[0].clientY + ev.touches[1].clientY) / 2;
-          const dx = cx - twoFingerStartX;
-          const dy = cy - twoFingerStartY;
+        const fingers = ev.targetTouches;
+        if (!twoFingers) {
+          sendTouch(fingers[0], 1);
+        } else if (fingers.length === 2) {
+          const { x, y } = middle(fingers);
+          const dx = x - twoFingers.x;
+          const dy = y - twoFingers.y;
           if (Math.hypot(dx, dy) > 6) {
-            twoFingerMoved = true;
-            sendMsg({ t: "w", dx: -dx / 40, dy: dy / 40 });
-            twoFingerStartX = cx;
-            twoFingerStartY = cy;
+            twoFingers = { x, y, moved: true };
+            sendMsg({ t: "w", dx: -dx / 40, dy: dy / 40, b: 0 });
           }
         }
       }, { passive: false });
@@ -926,24 +736,13 @@
       stageView.addEventListener("touchend", (ev) => {
         if (!isConnected || isHudEvent(ev)) return;
         ev.preventDefault();
-        const prevCount = activeTouches.size;
-        for (const t of ev.changedTouches) {
-          activeTouches.delete(t.identifier);
-        }
-        if (prevCount === 2 && !twoFingerMoved && activeTouches.size === 0) {
-          const t = ev.changedTouches[0];
-          const pt = videoPoint(t.clientX, t.clientY);
-          if (pt) {
-            sendMsg({ t: "m", x: pt.x, y: pt.y, b: 2 });
-            sendMsg({ t: "m", x: pt.x, y: pt.y, b: 0 });
-          }
-        } else if (activeTouches.size === 0 && currentButtons !== 0) {
-          const t = ev.changedTouches[0];
-          const pt = videoPoint(t.clientX, t.clientY);
-          currentButtons = 0;
-          if (pt) sendMsg({ t: "m", x: pt.x, y: pt.y, b: 0 });
-        }
+        if (ev.targetTouches.length > 0) return;
+        const finger = ev.changedTouches[0];
+        if (twoFingers && !twoFingers.moved) sendTouch(finger, 2);
+        sendTouch(finger, 0);
       }, { passive: false });
+
+      stageView.addEventListener("touchcancel", releaseAll);
 
       // Keyboard forwarding
       window.addEventListener("keydown", (ev) => {
@@ -968,30 +767,26 @@
         }
         ev.preventDefault();
         sendMsg({ t: "k", c: ev.code, d: false });
+        // Browsers on a Mac don't tell when a key pressed together with Cmd is let go.
+        if (ev.key === "Meta") releaseAll();
       });
 
-      window.addEventListener("blur", () => {
-        if (!isConnected) return;
+      function releaseAll() {
         currentButtons = 0;
         sendMsg({ t: "blur" });
-      });
+      }
 
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && isConnected) {
-          sendMsg({ t: "kf" });
-        }
-      });
+      window.addEventListener("blur", releaseAll);
 
       // Dynamic resolution negotiation
       function scheduleResize() {
         if (!isConnected) return;
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
-          const desired = computeDesiredResolution(hudRes.value);
-          if (desired.width !== streamWidth || desired.height !== streamHeight) {
-            streamWidth = desired.width;
-            streamHeight = desired.height;
-            sendMsg({ t: "r", w: desired.width, h: desired.height, dpr: desired.dpr });
+          const { width: w, height: h, dpr } = computeDesiredResolution();
+          if (w !== requested.width || h !== requested.height) {
+            requested = { width: w, height: h, dpr };
+            sendMsg({ t: "r", w, h, dpr });
           }
         }, 400);
       }
@@ -1010,18 +805,11 @@
       hud.addEventListener("mouseleave", showHudTemporarily);
 
       hudRes.addEventListener("change", () => {
-        resPreset.value = hudRes.value;
         scheduleResize();
         stageView.focus();
       });
 
       btnAudio.addEventListener("click", () => {
-        if (!serverAudioAvailable) return;
-        if (!wantAudio) {
-          wantAudio = true;
-          startWebRtc();
-          return;
-        }
         video.muted = !video.muted;
         unmuteBanner.style.display = "none";
         updateAudioButton();
@@ -1044,7 +832,7 @@
       document.addEventListener("pointerlockchange", () => {
         const locked = document.pointerLockElement === stageView;
         btnLock.classList.toggle("active", locked);
-        btnLock.textContent = locked ? "Unlock Mouse" : "Lock Mouse";
+        btnLock.textContent = locked ? "Unlock mouse" : "Lock mouse";
       });
 
       btnFullscreen.addEventListener("click", () => {
@@ -1056,7 +844,7 @@
       });
 
       document.addEventListener("fullscreenchange", () => {
-        btnFullscreen.textContent = document.fullscreenElement ? "Exit Fullscreen" : "Fullscreen";
+        btnFullscreen.textContent = document.fullscreenElement ? "Exit fullscreen" : "Fullscreen";
         if (hudRes.value === "auto") scheduleResize();
       });
 
@@ -1079,58 +867,34 @@
       btnBackPair.addEventListener("click", disconnectNow);
 
       // PIN formatting & submit
-      pinInput.addEventListener("input", () => {
-        const digits = pinInput.value.replace(/\D/g, "").slice(0, 6);
+      function showPin(text) {
+        const digits = text.replace(/\D/g, "").slice(0, 6);
         pinInput.value = digits.length > 3 ? digits.slice(0, 3) + " " + digits.slice(3) : digits;
-      });
+      }
+
+      pinInput.addEventListener("input", () => showPin(pinInput.value));
 
       pairForm.addEventListener("submit", (ev) => {
         ev.preventDefault();
         const digits = pinInput.value.replace(/\D/g, "");
         if (digits.length !== 6) {
-          showError("Please enter all 6 digits of the pairing PIN.");
+          showError("The PIN has 6 digits.");
           return;
         }
-        pairAndConnect({ pin: digits });
+        pairAndConnect(digits);
       });
 
-      // Boot: fetch server capabilities and handle QR ?token=... auto-pairing
-      async function boot() {
-        try {
-          const res = await fetch("/api/info");
-          if (res.ok) {
-            const info = await res.json();
-            if (info.version) {
-              serverVersion.textContent = `Local Desktop v${info.version}`;
-            }
-            serverAudioAvailable = !!info.audio;
-            if (!serverAudioAvailable) {
-              audioOpt.checked = false;
-              audioOpt.disabled = true;
-              audioOptRow.style.opacity = "0.55";
-            }
-          }
-        } catch (_) {}
-
-        const params = new URLSearchParams(window.location.search);
-        const qrToken = params.get("token");
-        if (qrToken) {
-          // Strip token from URL bar so it isn't left in browser history
-          try {
-            window.history.replaceState({}, document.title, window.location.pathname);
-          } catch (_) {}
-          pairAndConnect({ token: qrToken });
-          return;
-        }
-
-        if (sessionToken) {
-          wantAudio = audioOpt.checked && serverAudioAvailable;
-          hudRes.value = resPreset.value;
-          startWebRtc();
-        }
+      // The QR code's link holds the PIN. Don't leave it in the browser's history.
+      const linkedPin = new URLSearchParams(location.hash.slice(1)).get("pin");
+      if (linkedPin) {
+        history.replaceState(null, "", location.pathname);
+        showPin(linkedPin);
+        pairAndConnect(linkedPin);
+      } else if (sessionToken) {
+        startWebRtc();
       }
-
-      boot();
+      // The link opened in a tab that already shows this page.
+      window.addEventListener("hashchange", () => location.reload());
     })();
   </script>
 </body>

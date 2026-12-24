@@ -1,8 +1,11 @@
-//! The guest's sound. PulseAudio runs in the guest, next to whatever desktop is configured, and
-//! writes its mix to a FIFO in the shared `/tmp`, which `Speaker.java` plays.
+//! The guest's sound. PulseAudio runs in the guest and writes its mix to a FIFO in the shared
+//! `/tmp`, which `Speaker.java` plays.
 
 use crate::{
-    android::{proot::process::ArchProcess, utils::ndk::call_java},
+    android::{
+        proot::process::{arch, run_logged},
+        utils::ndk::call_java,
+    },
     core::config,
 };
 use android_activity::AndroidApp;
@@ -14,20 +17,12 @@ use rustix::{
 };
 use std::{
     os::fd::OwnedFd,
-    sync::{Arc, Mutex},
+    sync::Mutex,
     thread::{self, JoinHandle},
 };
 
-/// The server is installed here and not with the desktop, so that every desktop has it, and a
-/// missing network costs the sound only. It can't be next to `pipewire-pulse`, which
-/// `pulse-native-provider` pins. Newer package lists only if needed: they don't match the rest of
-/// the system. `--overwrite` is for the files of an install that was cut short.
-const SERVER: &str = "pacman -Q pulseaudio pulseaudio-alsa >/dev/null || {
-    for old in pulse-native-provider pipewire-pulse; do pacman -Rdd --noconfirm $old; done
-    install() { pacman $1 --noconfirm --noprogressbar --overwrite '*' pulseaudio pulseaudio-alsa; }
-    install -S || install -Sy
-} 2>&1
-PULSE_RUNTIME_PATH=/tmp/pulse exec pulseaudio -n --daemonize=no --exit-idle-time=-1 \\
+const SERVER: &str =
+    "PULSE_RUNTIME_PATH=/tmp/pulse exec pulseaudio -n --daemonize=no --exit-idle-time=-1 \\
     --use-pid-file=no --disable-shm=yes --disallow-module-loading=yes \\
     -L module-device-restore -L module-stream-restore \\
     -L 'module-native-protocol-unix auth-anonymous=1' \\
@@ -40,7 +35,7 @@ pub fn play(app: &AndroidApp) {
     static SERVER_RUN: Mutex<Option<(OwnedFd, JoinHandle<()>)>> = Mutex::new(None);
     let path = format!("{}/{FIFO}", config::arch_fs_root());
     let mut run = SERVER_RUN.lock().unwrap();
-    // Again if it ended, for example because there was no network to install it.
+    // Again if it ended.
     if run
         .as_ref()
         .map_or(true, |(_, thread)| thread.is_finished())
@@ -53,12 +48,8 @@ pub fn play(app: &AndroidApp) {
             }
         };
         let thread = thread::spawn(|| {
-            ArchProcess {
-                command: SERVER.to_string(),
-                user: None,
-                log: Some(Arc::new(|line| log::info!("{line}"))),
-            }
-            .run();
+            let ended = run_logged(arch(SERVER, None), |line| log::info!("{line}"));
+            log::info!("PulseAudio ended: {ended:?}");
         });
         *run = Some((fifo, thread));
     }

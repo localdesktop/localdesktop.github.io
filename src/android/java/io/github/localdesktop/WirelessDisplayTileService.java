@@ -20,36 +20,29 @@ public final class WirelessDisplayTileService extends TileService {
     @Override
     public void onClick() {
         super.onClick();
-        if (WirelessDisplay.isRunning()) {
-            WirelessDisplay.stopFromUi(this);
-            syncTile();
-            return;
-        }
-
-        if (WirelessDisplay.hasActiveActivity()) {
-            WirelessDisplay.startFromTile(this);
-            syncTile();
-            return;
-        }
-
-        // Desktop isn't open yet: enable wireless display preference and launch Local Desktop.
-        getSharedPreferences(SettingsActivity.PREFERENCES, MODE_PRIVATE)
-                .edit()
-                .putBoolean("wireless_display", true)
-                .apply();
-        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (Build.VERSION.SDK_INT >= 34) {
-                PendingIntent pi = PendingIntent.getActivity(
-                        this, 0, launch,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                startActivityAndCollapse(pi);
-            } else {
-                startActivityAndCollapse(launch);
-            }
+        if (WirelessDisplay.running) {
+            WirelessDisplay.nativeStop();
+        } else if (WirelessDisplay.activity != null) {
+            WirelessDisplay.open(WirelessDisplay.activity);
+        } else {
+            startWithDesktop();
         }
         syncTile();
+    }
+
+    /** The desktop isn't open yet. */
+    private void startWithDesktop() {
+        WirelessDisplay.opensWithDesktop = true;
+        Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Build.VERSION.SDK_INT >= 34) {
+            PendingIntent pi = PendingIntent.getActivity(
+                    this, 0, launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            startActivityAndCollapse(pi);
+        } else {
+            startActivityAndCollapse(launch);
+        }
     }
 
     private void syncTile() {
@@ -57,10 +50,11 @@ public final class WirelessDisplayTileService extends TileService {
         if (tile == null) {
             return;
         }
-        boolean active = WirelessDisplay.isRunning();
-        tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        tile.setState(WirelessDisplay.running ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.setSubtitle(WirelessDisplay.tileSubtitle());
+            tile.setSubtitle(!WirelessDisplay.running ? "Off"
+                    : WirelessDisplay.clientConnected ? WirelessDisplay.streamSize()
+                    : "PIN " + WirelessDisplay.pairingPin);
         }
         tile.updateTile();
     }

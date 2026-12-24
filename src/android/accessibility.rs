@@ -1,20 +1,22 @@
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Once,
+use std::{
+    collections::VecDeque,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, PoisonError,
+    },
 };
 
 use jni::{
     objects::JObject,
-    sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
+    sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE},
     JNIEnv,
 };
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
     external_display::with_surface,
-    utils::ndk::call_java,
 };
-use android_activity::AndroidApp;
+use android_activity::input::Keycode;
 
 /// Whether the desktop is there to type into.
 static RUNTIME_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -23,23 +25,6 @@ static FOCUSED: AtomicBool = AtomicBool::new(false);
 
 const ACTION_DOWN: jint = 0;
 const ACTION_UP: jint = 1;
-
-const KEYCODE_VOLUME_UP: jint = 24;
-const KEYCODE_VOLUME_DOWN: jint = 25;
-const KEYCODE_POWER: jint = 26;
-
-/// Asks once, with a physical keyboard attached, whether to turn on the keyboard service.
-pub fn show_keyboard_shortcuts_prompt(android_app: &AndroidApp) {
-    static PROMPT: Once = Once::new();
-    PROMPT.call_once(|| {
-        call_java(
-            android_app,
-            "KeyboardShortcutsPrompt",
-            "showIfNeeded",
-            |_| Ok(vec![]),
-        );
-    });
-}
 
 pub fn set_runtime_active(active: bool) {
     RUNTIME_ACTIVE.store(active, Ordering::Relaxed);
@@ -55,32 +40,23 @@ fn takes_keys() -> bool {
         && (FOCUSED.load(Ordering::Relaxed) || with_surface(|surface| surface.is_some()))
 }
 
-fn should_ignore_keycode(key_code: jint) -> bool {
-    matches!(
-        key_code,
-        KEYCODE_VOLUME_UP | KEYCODE_VOLUME_DOWN | KEYCODE_POWER
-    )
-}
-
-fn enqueue_key_event(action: jint, key_code: jint, scan_code: jint) -> bool {
-    if should_ignore_keycode(key_code) {
+/// Android gives a key to the app's window too when the keyboard service takes half a second to
+/// answer, so only the first of the two counts. `time` is that of the event, in milliseconds.
+pub fn is_new_key(scan_code: i32, pressed: bool, time: i64) -> bool {
+    static SEEN: Mutex<VecDeque<(i32, bool, i64)>> = Mutex::new(VecDeque::new());
+    // Not from a keyboard, so not from the service either.
+    if scan_code <= 0 {
+        return true;
+    }
+    let key = (scan_code, pressed, time);
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen.contains(&key) {
         return false;
     }
-
-    let pressed = match action {
-        ACTION_DOWN => true,
-        ACTION_UP => false,
-        _ => return false,
-    };
-
-    if scan_code <= 0 || !takes_keys() {
-        return false;
+    seen.push_back(key);
+    if seen.len() > 200 {
+        seen.pop_front();
     }
-
-    send_event(AppUserEvent::Key {
-        scancode: scan_code as u32,
-        pressed,
-    });
     true
 }
 
@@ -91,10 +67,30 @@ pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_
     action: jint,
     key_code: jint,
     scan_code: jint,
+    time: jlong,
 ) -> jboolean {
-    if enqueue_key_event(action, key_code, scan_code) {
-        JNI_TRUE
-    } else {
-        JNI_FALSE
+    let is_for_android = matches!(
+        Keycode::from(key_code as u32),
+        Keycode::VolumeUp
+            | Keycode::VolumeDown
+            | Keycode::VolumeMute
+            | Keycode::BrightnessUp
+            | Keycode::BrightnessDown
+            | Keycode::Power
+    );
+    if is_for_android
+        || !matches!(action, ACTION_DOWN | ACTION_UP)
+        || scan_code <= 0
+        || !takes_keys()
+    {
+        return JNI_FALSE;
     }
+    let pressed = action == ACTION_DOWN;
+    if is_new_key(scan_code, pressed, time) {
+        send_event(AppUserEvent::Key {
+            scancode: scan_code as u32,
+            pressed,
+        });
+    }
+    JNI_TRUE
 }

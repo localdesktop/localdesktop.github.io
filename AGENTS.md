@@ -1,12 +1,12 @@
 # Notes for coding agents
 
-Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in proot and shows its desktop through a small Wayland compositor of its own. The developer manual lives in `gh-pages/docs/developer/`.
+Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in PRoot and shows its apps on a desktop of its own: Wayland compositor, shell and a few apps, all in the app's process. The developer manual lives in `gh-pages/docs/developer/`.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/android/` | The app: `main.rs` (`android_main`), compositor backend, proot, sound, accessibility keyboard (Java under `src/android/java/`) |
+| `src/android/` | The app: `main.rs` (`android_main`), `app/` (main loop), `desktop/` (compositor, shell, our own apps), `proot/` (installing and starting Linux), sound, external and wireless display (Java under `java/`) |
 | `src/android/AndroidManifest.xml`, `src/android/res/` | The Android manifest and resources. **The package name comes from the manifest's `package` attribute**; don't hard-code it |
 | `src/bin/` | `build_docs` (PDF manuals) |
 | `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, proot) is `[package.metadata.android]` in `Cargo.toml` |
@@ -38,9 +38,9 @@ The repository ships an MCP server with tools for the connected Android device. 
 | `audio_status`, `audio_record` | Is the sound server running, and is the app playing? Record N seconds (needs scrcpy) and get levels, silence, dropouts, clipping and the dominant frequency |
 | `screen_record`, `shell`, `pull_file` | MP4 capture, `adb shell` (optionally `runAs` the app to read `files/arch/...`), copy files off the device |
 
-Typical loop: `screenshot` → decide → `tap` / `type_text` / `press_key` → `screenshot` to confirm. For bugs: `app_start` (or `install_apk` first) → reproduce → `logcat since=launch level=W` → `crash_report`.
+Typical loop: `screenshot` → decide → `tap` / `type_text` / `press_key` → `screenshot` to confirm. For bugs: `app_start` (or `install_apk` first) → reproduce → `logcat since=launch` → `crash_report`.
 
-Log tags: `RustStdoutStderr` (stdout/stderr, panics, guest output), `localdesktop::…` (Rust `log` crate, module path truncated to 23 characters), `LocalDesktopA11y` (keyboard service). Debug builds log at Trace.
+Log tags: `RustStdoutStderr` (panics and stderr of Linux programs, all at level Info, so `level=W` hides them), `localdesktop::…` (Rust `log` crate, module path truncated to 23 characters; also the setup and PulseAudio, and stdout of Linux apps in debug builds). Debug builds log at Trace.
 
 The device is chosen in this order: the tool's `serial`, then `$ANDROID_SERIAL`, then the device selected in the editor (`.localdesktop/state.json`), then the only connected device. Everything under `.localdesktop/` is local scratch and gitignored.
 

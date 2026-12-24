@@ -81,18 +81,41 @@ public final class ExternalDisplay {
     }
 
     /**
-     * A text field on the desktop took focus: type into it with the Android keyboard, over the
-     * trackpad or on the phone's own screen.
+     * Type into the desktop with the Android keyboard, over the trackpad or on the phone's own
+     * screen.
      */
     public static void showKeyboard(final Activity activity) {
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
                 if (controls != null) {
-                    controls.showKeyboard();
+                    controls.setKeyboardShown(true);
                 } else {
                     PhoneKeyboard.show(activity);
                 }
+            }
+        });
+    }
+
+    public static void hideKeyboard(Activity activity) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (controls != null) {
+                    controls.setKeyboardShown(false);
+                } else {
+                    PhoneKeyboard.hide();
+                }
+            }
+        });
+    }
+
+    /** The Android keyboard now types into a text field for this: see {@link android.text.InputType}. */
+    public static void setInputType(Activity activity, final int inputType) {
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                PhoneKeyboard.setInputType(inputType);
             }
         });
     }

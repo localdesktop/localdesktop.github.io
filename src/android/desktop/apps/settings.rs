@@ -1,0 +1,474 @@
+//! What can be changed about the desktop.
+
+use std::{
+    fs,
+    path::Path,
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
+};
+
+use egui::{
+    vec2, Align, Context, Frame, Id, Image, Key, Label, Layout, Margin, RichText, ScrollArea,
+    Sense, Stroke, TextEdit, Ui, UiBuilder, Vec2,
+};
+
+use super::App;
+use crate::{
+    android::{
+        desktop::{
+            shell::{
+                icons,
+                layout::Chrome,
+                shortcuts::SHORTCUTS,
+                theme,
+                widgets::{self, icon_button},
+                Action, Shared,
+            },
+            system,
+        },
+        proot::account,
+        utils::ndk::call_java,
+        wireless_display,
+    },
+    core::config::{arch_fs_root, VERSION},
+};
+
+/// Of the groups on a page, which are in the middle of wider windows.
+const WIDTH: f32 = 640.0;
+/// In pixels per point.
+const SIZE_STEP: f32 = 0.25;
+/// The screen stays at least this many points wide and high.
+const SMALLEST: f32 = 320.0;
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Page {
+    #[default]
+    General,
+    Keyboard,
+    Layouts,
+    Account,
+    About,
+}
+
+const PAGES: [(Page, &str); 4] = [
+    (Page::General, "settings"),
+    (Page::Keyboard, "keyboard"),
+    (Page::Account, "user"),
+    (Page::About, "info"),
+];
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Keyboard => "Keyboard",
+            Self::Layouts => "Layout",
+            Self::Account => "Account",
+            Self::About => "About",
+        }
+    }
+}
+
+/// How `Settings::layout` calls it, and its name.
+type KeyLayout = (String, String);
+
+#[derive(Default)]
+pub struct SettingsPage {
+    page: Page,
+    sidebar: bool,
+    layouts: Vec<KeyLayout>,
+    search: String,
+    focus_search: bool,
+    new_password: String,
+    show_password: bool,
+    change: Option<Receiver<Result<(), &'static str>>>,
+    /// How the last change of the password went.
+    changed: Option<Result<(), &'static str>>,
+    about: Vec<(&'static str, String)>,
+    asked: Option<Receiver<Vec<(&'static str, String)>>>,
+}
+
+impl App for SettingsPage {
+    fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, chrome: Chrome) {
+        let content = UiBuilder::new().max_rect(Chrome::content(ui));
+        let scrolled = self.page(&mut ui.new_child(content), shared);
+        let mut toolbar = chrome.toolbar(ui, scrolled, &mut self.sidebar);
+        let title = self.page.title();
+        if self.page == Page::Layouts {
+            if icon_button(&mut toolbar, "back", "Back").clicked() {
+                self.open(Page::Keyboard);
+            }
+        } else if !Chrome::is_narrow(ui) {
+            toolbar.add_space(8.0);
+        }
+        toolbar.add_space(4.0);
+        toolbar.heading(title);
+        if let Some(mut sidebar) = chrome.sidebar(ui, &mut self.sidebar) {
+            ScrollArea::vertical().show(&mut sidebar, |ui| self.pages(ui));
+        }
+    }
+
+    fn title(&self) -> String {
+        "Settings".into()
+    }
+
+    fn size(&self) -> Vec2 {
+        vec2(760.0, 560.0)
+    }
+}
+
+impl SettingsPage {
+    fn pages(&mut self, ui: &mut Ui) {
+        let shown = match self.page {
+            Page::Layouts => Page::Keyboard,
+            page => page,
+        };
+        for (page, symbol) in PAGES {
+            if widgets::sidebar_item(ui, symbol, page.title(), page == shown).clicked() {
+                self.open(page);
+            }
+        }
+    }
+
+    fn open(&mut self, page: Page) {
+        self.page = page;
+        self.sidebar = false;
+        self.new_password.clear();
+        self.changed = None;
+        self.search.clear();
+        self.focus_search = page == Page::Layouts;
+    }
+
+    /// Returns whether it is scrolled.
+    fn page(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+        let page = self.page;
+        let gap = ((ui.available_width() - WIDTH) / 2.0).max(20.0);
+        let column = |ui: &Ui| {
+            let room = ui.available_rect_before_wrap();
+            UiBuilder::new().max_rect(room.shrink2(vec2(gap, 0.0)))
+        };
+        if page == Page::Layouts {
+            let column = column(ui);
+            return self.layouts(&mut ui.new_child(column), shared);
+        }
+        let area = ScrollArea::vertical().id_salt(page.title());
+        let shown = area.auto_shrink(false).show(ui, |ui| {
+            let column = column(ui);
+            ui.scope_builder(column, |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                match page {
+                    Page::General => general(ui, shared),
+                    Page::Account => self.account(ui),
+                    Page::About => self.about(ui, shared),
+                    Page::Keyboard | Page::Layouts => self.keyboard(ui, shared),
+                }
+                ui.add_space(8.0);
+            });
+        });
+        shown.state.clamped_offset().y > 0.0
+    }
+
+    fn keyboard(&mut self, ui: &mut Ui, shared: &Shared) {
+        if self.layouts.is_empty() {
+            self.layouts = layouts();
+        }
+        let layout = &shared.settings.layout;
+        let name = self.layouts.iter().find(|(id, _)| id == layout);
+        let name = name.map_or(layout, |(_, name)| name).clone();
+        widgets::card(ui, |ui| {
+            widgets::row(ui, "Layout", |ui| {
+                if ui.button("Change").clicked() {
+                    self.open(Page::Layouts);
+                }
+                value(ui, &name);
+            });
+            widgets::row(ui, "Alt+Tab and Super key", |ui| {
+                if ui.button("Set up").clicked() {
+                    let class = "KeyboardShortcutsPrompt";
+                    call_java(&shared.android_app, class, "show", |_| {
+                        Ok(vec![true.into()])
+                    });
+                }
+            });
+        });
+        title(ui, "Shortcuts");
+        widgets::card(ui, |ui| {
+            for (keys, what) in SHORTCUTS {
+                widgets::row(ui, what, |ui| value(ui, keys));
+            }
+        });
+    }
+
+    fn layouts(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+        let id = Id::unique("search layouts");
+        let search = widgets::search_field(ui, id, &mut self.search, ui.available_width());
+        if std::mem::take(&mut self.focus_search) {
+            search.request_focus();
+        }
+        ui.add_space(6.0);
+        let words = self.search.to_lowercase();
+        let found = |(id, name): &&KeyLayout| {
+            let name = name.to_lowercase();
+            words.split_whitespace().all(|it| name.contains(it)) || *id == words
+        };
+        let found: Vec<_> = self.layouts.iter().filter(found).collect();
+        if found.is_empty() {
+            ui.weak("Nothing found");
+        }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let area = ScrollArea::vertical().auto_shrink(false);
+        let shown = area.show_rows(ui, 32.0, found.len(), |ui, rows| {
+            for (id, name) in &found[rows] {
+                let chosen = shared.settings.layout == *id;
+                let symbol = if chosen { "check" } else { "" };
+                if widgets::sidebar_item(ui, symbol, name, chosen).clicked() {
+                    shared.settings.layout = id.clone();
+                    // To try it out.
+                    self.focus_search = true;
+                }
+            }
+        });
+        shown.state.clamped_offset().y > 0.0
+    }
+
+    fn account(&mut self, ui: &mut Ui) {
+        let Some(account) = account::current() else {
+            return;
+        };
+        widgets::card(ui, |ui| {
+            widgets::row(ui, "Name", |ui| value(ui, &account.name));
+        });
+        title(ui, "Password");
+        if let Some(result) = receive(&mut self.change) {
+            if result.is_ok() {
+                self.new_password.clear();
+            }
+            self.changed = Some(result);
+        }
+        let ready =
+            self.change.is_none() && account::check(&account.name, &self.new_password).is_ok();
+        let mut submit = false;
+        widgets::card(ui, |ui| {
+            widgets::row(ui, "New password", |ui| {
+                let field = TextEdit::singleline(&mut self.new_password)
+                    .password(!self.show_password)
+                    .background_color(theme::palette(ui.visuals()).paper)
+                    .margin(Margin::symmetric(8, 6))
+                    .desired_width(200.0);
+                let field = ui.add(field);
+                submit = field.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter));
+            });
+            widgets::row(ui, "Show password", |ui| {
+                widgets::switch(ui, &mut self.show_password)
+            });
+        });
+        let row = vec2(ui.available_width(), 28.0);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            let text = if self.change.is_some() {
+                "Changing"
+            } else {
+                "Change password"
+            };
+            let button = ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, text));
+            submit |= button.inner.clicked();
+            match self.changed {
+                Some(Ok(())) => ui.label("Password changed"),
+                Some(Err(problem)) => ui.colored_label(ui.visuals().error_fg_color, problem),
+                None => return,
+            };
+        });
+        if submit && ready {
+            self.changed = None;
+            let new = self.new_password.clone();
+            let change = move || account::change_password(&account, &new);
+            self.change = Some(on_thread(ui.ctx(), change));
+        }
+    }
+
+    fn about(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        if self.about.is_empty() && self.asked.is_none() {
+            let app = shared.android_app.clone();
+            self.asked = Some(on_thread(ui.ctx(), move || about(&app)));
+        }
+        if let Some(about) = receive(&mut self.asked) {
+            self.about = about;
+        }
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let bear = icons::bear(ui.ctx(), 72.0);
+            let color = theme::palette(ui.visuals()).text;
+            let size = Vec2::splat(72.0);
+            ui.add(Image::new(&bear).tint(color).fit_to_exact_size(size));
+            ui.heading("Local Desktop");
+            ui.weak(format!("Version {VERSION}"));
+        });
+        widgets::card(ui, |ui| {
+            for (name, text) in &self.about {
+                widgets::row(ui, name, |ui| value(ui, text));
+            }
+            widgets::row(ui, "Website", |ui| {
+                if ui.link("localdesktop.github.io").clicked() {
+                    let open = "xdg-open https://localdesktop.github.io";
+                    shared.actions.push(Action::Run(open.into()));
+                }
+            });
+        });
+    }
+}
+
+fn general(ui: &mut Ui, shared: &mut Shared) {
+    let settings = &mut shared.settings;
+    widgets::card(ui, |ui| {
+        widgets::row(ui, "Dark mode", |ui| {
+            if widgets::switch(ui, &mut settings.is_dark()).changed() {
+                settings.toggle_dark();
+            }
+        });
+        widgets::row(ui, "Accent color", |ui| accents(ui, &mut settings.accent));
+        widgets::row(ui, "Hide the dock when a window needs its place", |ui| {
+            widgets::switch(ui, &mut settings.hide_dock);
+        });
+        widgets::row(ui, "Window buttons", |ui| {
+            let all = [("", "Windows", true), ("", "Mac", true)];
+            let chosen = usize::from(settings.mac_buttons);
+            if let Some(chosen) = widgets::segments(ui, &all, Some(chosen)) {
+                settings.mac_buttons = chosen == 1;
+            }
+        });
+        widgets::row(ui, "Size", |ui| {
+            let scale = ui.pixels_per_point();
+            let screen = ui.ctx().viewport_rect().size().min_elem();
+            let larger = screen * scale / (scale + SIZE_STEP) >= SMALLEST;
+            let steps = [
+                ("minus", "Smaller", scale > 0.75),
+                ("plus", "Larger", larger),
+            ];
+            match widgets::segments(ui, &steps, None) {
+                Some(0) => settings.extra_scale -= SIZE_STEP,
+                Some(_) => settings.extra_scale += SIZE_STEP,
+                None => {}
+            }
+            value(ui, &format!("{:.0}%", scale * 100.0));
+        });
+    });
+    widgets::card(ui, |ui| {
+        widgets::row(ui, "Volume", |ui| {
+            let size = vec2(ui.available_width().min(260.0), 36.0);
+            let left_to_right = Layout::left_to_right(Align::Center);
+            ui.allocate_ui_with_layout(size, left_to_right, widgets::volume);
+        });
+        widgets::row(ui, "Wireless display", |ui| {
+            if ui.button("Connect").clicked() {
+                wireless_display::open(&shared.android_app);
+            }
+        });
+    });
+    widgets::card(ui, |ui| {
+        widgets::row(ui, "More in Android settings", |ui| {
+            if ui.button("Open").clicked() {
+                system::open_android_settings(&shared.android_app);
+            }
+        });
+    });
+}
+
+/// A dot for each, with a white one in what is chosen.
+fn accents(ui: &mut Ui, chosen: &mut String) {
+    ui.spacing_mut().item_spacing.x = 0.0;
+    // The row starts at the right, where the last one ends with it.
+    for (index, (name, color)) in theme::ACCENTS.into_iter().rev().enumerate() {
+        let width = if index == 0 { 23.0 } else { 28.0 };
+        let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+        let (center, painter) = (rect.left_center() + vec2(14.0, 0.0), ui.painter());
+        painter.circle_filled(center, 9.0, color);
+        if chosen == name {
+            painter.circle_filled(center, 3.5, theme::LIGHT);
+        } else if response.hovered() {
+            let line = Stroke::new(2.0, color.gamma_multiply(0.5));
+            painter.circle_stroke(center, 11.5, line);
+        }
+        let name = name[..1].to_uppercase() + &name[1..];
+        if response.on_hover_text(&name).clicked() {
+            *chosen = name.to_lowercase();
+        }
+    }
+}
+
+/// Above a card.
+fn title(ui: &mut Ui, text: &str) {
+    let margin = Margin {
+        left: 12,
+        top: 6,
+        ..Margin::ZERO
+    };
+    let text = RichText::new(text).font(theme::bold_font());
+    Frame::new()
+        .inner_margin(margin)
+        .show(ui, |ui| ui.label(text));
+}
+
+fn value(ui: &mut Ui, text: &str) {
+    let muted = theme::palette(ui.visuals()).muted;
+    ui.add(Label::new(RichText::new(text).color(muted)).truncate());
+}
+
+/// `None` as long as it isn't done.
+fn receive<T>(from: &mut Option<Receiver<T>>) -> Option<T> {
+    let result = from.as_ref()?.try_recv();
+    if !matches!(result, Err(TryRecvError::Empty)) {
+        *from = None;
+    }
+    result.ok()
+}
+
+fn on_thread<T: Send + 'static>(
+    ctx: &Context,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Receiver<T> {
+    let (done, result) = mpsc::channel();
+    let ctx = ctx.clone();
+    thread::spawn(move || {
+        let _ = done.send(work());
+        ctx.request_repaint();
+    });
+    result
+}
+
+fn about(android_app: &android_activity::AndroidApp) -> Vec<(&'static str, String)> {
+    let mut about = vec![("Linux", "Arch Linux ARM".into())];
+    if let Some((model, version)) = system::device(android_app) {
+        about.extend([("Android", version), ("Device", model)]);
+    }
+    if let Some((used, free)) = system::storage(android_app) {
+        let gigabytes = |bytes| format!("{:.1} GB", bytes as f64 / 1e9);
+        about.extend([
+            ("Used by Linux", gigabytes(used)),
+            ("Free space", gigabytes(free)),
+        ]);
+    }
+    about
+}
+
+/// All that Linux has, by name.
+fn layouts() -> Vec<KeyLayout> {
+    let list = Path::new(arch_fs_root()).join("usr/share/xkeyboard-config-2/rules/evdev.lst");
+    let list = fs::read_to_string(list).unwrap_or_default();
+    let mut section = "";
+    let mut layouts = Vec::new();
+    for line in list.lines() {
+        if let Some(name) = line.strip_prefix("! ") {
+            section = name;
+        } else if let Some((id, name)) = line.trim().split_once(' ') {
+            let name = name.trim_start();
+            match (section, name.split_once(": ")) {
+                ("layout", _) if id != "custom" => layouts.push((id.into(), name.into())),
+                ("variant", Some((layout, name))) => {
+                    layouts.push((format!("{layout}:{id}"), name.into()));
+                }
+                _ => {}
+            }
+        }
+    }
+    layouts.sort_by(|a: &KeyLayout, b| a.1.cmp(&b.1));
+    layouts
+}

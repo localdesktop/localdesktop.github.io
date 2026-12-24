@@ -1,0 +1,436 @@
+//! Everything on the desktop that we draw: windows, the bar, the dock, menus and our own apps.
+
+mod bar;
+mod dock;
+mod drag;
+pub mod file_icons;
+pub mod frame;
+mod ground;
+pub mod icons;
+mod launcher;
+pub mod layout;
+mod notices;
+pub mod pan;
+pub mod shortcuts;
+mod status;
+mod switcher;
+pub mod theme;
+pub mod widgets;
+
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+
+use android_activity::AndroidApp;
+use egui::{
+    epaint::MarginF32, vec2, Align2, Area, ClippedPrimitive, Color32, Context, CursorIcon, Event,
+    IMEPurpose, Id, LayerId, Order, PlatformOutput, Pos2, RawInput, SafeAreaInsets, Sense,
+    TextureHandle, Theme, Vec2, ViewportId, ViewportInfo,
+};
+
+use self::{
+    bar::Bar, dock::Dock, drag::Arrival, frame::Looks, launcher::Launcher, notices::Notices,
+    pan::Pan, shortcuts::Shortcuts, switcher::Switcher,
+};
+use super::{
+    apps::OurApp,
+    entries::Entries,
+    render::Renderer,
+    server::{Dragged, Icon, Server},
+    session,
+    settings::Settings,
+    system,
+    windows::{Content, Grab, Placement, WindowId},
+};
+use crate::android::external_display;
+
+/// What the parts of the shell and our apps ask for. It happens once everything is drawn.
+pub enum Action {
+    Raise(WindowId),
+    Close(WindowId),
+    Minimize(WindowId),
+    /// Or back, if it is there already.
+    Place(WindowId, Placement),
+    Move(WindowId),
+    Resize(WindowId, super::windows::Edges),
+    /// The pointer holds files that look like this.
+    Drag(Vec<PathBuf>, TextureHandle),
+    /// Start one of our apps.
+    Open(OurApp),
+    /// Run a command in Linux.
+    Run(String),
+    /// The same for an app, which the dock shows until it has a window.
+    Start {
+        app: String,
+        command: String,
+    },
+    /// Press keys such as "Ctrl+C" in the window with the focus.
+    Press(String),
+}
+
+/// What the parts of the shell and our apps have in common.
+pub struct Shared {
+    pub android_app: AndroidApp,
+    pub entries: Entries,
+    /// Saved when they change.
+    pub settings: Settings,
+    pub actions: Vec<Action>,
+    /// What an app can take if it is over its window: see `Chrome`.
+    pub drag: Option<Dragged>,
+}
+
+pub struct Shell {
+    pub ctx: Context,
+    pub shared: Shared,
+    /// The window that had the keys in the last pass.
+    focus: Option<WindowId>,
+    /// What Linux apps were told last.
+    look: Option<(bool, (&'static str, Color32), bool)>,
+    looks: Looks,
+    bar: Bar,
+    dock: Dock,
+    launcher: Launcher,
+    switcher: Switcher,
+    notices: Notices,
+    shortcuts: Shortcuts,
+    arrivals: Vec<Arrival>,
+    /// For the next pass.
+    pub events: Vec<Event>,
+    /// See `Action::Press`.
+    pub presses: Vec<String>,
+    /// What was drawn last.
+    pub shapes: Vec<ClippedPrimitive>,
+    pub output: PlatformOutput,
+    /// How many points of the screen's bottom Android's keyboard covers right now.
+    pub keyboard: f32,
+    pan: Pan,
+    /// The pointer follows a mouse, not a finger, so it can be seen.
+    has_mouse: bool,
+    repaint_at: Option<Instant>,
+    /// Another thread has something new to show.
+    asked: Arc<AtomicBool>,
+    start: Instant,
+}
+
+impl Shell {
+    /// `wake` ends the sleep of the main loop.
+    pub fn new(
+        android_app: AndroidApp,
+        settings: Settings,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        system::start(android_app.clone(), ctx.clone());
+        let asked = Arc::new(AtomicBool::new(false));
+        let ask = asked.clone();
+        ctx.set_request_repaint_callback(move |request| {
+            if request.delay.is_zero() {
+                ask.store(true, Ordering::Relaxed);
+                wake();
+            }
+        });
+        let notices = Notices::new(&ctx);
+        Self {
+            ctx,
+            shared: Shared {
+                android_app,
+                entries: Entries::load(),
+                settings,
+                actions: Vec::new(),
+                drag: None,
+            },
+            focus: None,
+            look: None,
+            looks: Looks::default(),
+            bar: Bar::default(),
+            dock: Dock::default(),
+            launcher: Launcher::default(),
+            switcher: Switcher::default(),
+            notices,
+            shortcuts: Shortcuts::default(),
+            arrivals: Vec::new(),
+            events: Vec::new(),
+            presses: Vec::new(),
+            shapes: Vec::new(),
+            output: PlatformOutput::default(),
+            keyboard: 0.0,
+            pan: Pan::default(),
+            has_mouse: false,
+            repaint_at: Some(Instant::now()),
+            asked,
+            start: Instant::now(),
+        }
+    }
+
+    /// When it wants to be drawn again, if nothing else happens.
+    pub fn repaint_at(&self) -> Option<Instant> {
+        if self.events.is_empty() && !self.asked.load(Ordering::Relaxed) {
+            self.repaint_at
+        } else {
+            Some(Instant::now())
+        }
+    }
+
+    /// Our app that has the keys is a terminal, where Ctrl+C and such mean something else.
+    pub fn in_terminal(&self) -> bool {
+        let ime = self.output.ime;
+        ime.is_some_and(|it| it.purpose == IMEPurpose::Terminal)
+    }
+
+    pub fn repaint(&mut self) {
+        self.repaint_at = Some(Instant::now());
+    }
+
+    /// Menus, the dock and such are above the windows, and get what the pointer does there.
+    pub fn covers(&self, at: Pos2) -> bool {
+        let layer = self.ctx.layer_id_at(at);
+        layer.is_some_and(|layer| layer.order > Order::Middle)
+    }
+
+    /// Windows that are otherwise covered or minimized are on the screen.
+    pub fn shows_all_windows(&self) -> bool {
+        self.switcher.part > 0.0
+    }
+
+    /// The keys are for us, not for a Linux app.
+    pub fn takes_keys(&self, server: &Server) -> bool {
+        let window = server.focused_window();
+        let ours = window.is_none_or(|it| matches!(it.content, Content::App(_)));
+        ours || self.is_open()
+    }
+
+    /// Something of the shell that needs the keys, or a menu.
+    pub fn is_open(&self) -> bool {
+        self.covers_windows() || egui::Popup::is_any_open(&self.ctx)
+    }
+
+    /// Something that is above the windows, and needs the keys itself.
+    fn covers_windows(&self) -> bool {
+        self.launcher.open || self.switcher.takes_keys()
+    }
+
+    pub fn draw(&mut self, server: &mut Server, renderer: &mut Renderer) {
+        let screen = server.screen;
+        let look = (
+            self.shared.settings.is_dark(),
+            self.shared.settings.accent(),
+            self.shared.settings.mac_buttons,
+        );
+        if self.look.replace(look) != Some(look) {
+            self.ctx.set_theme(Theme::from_dark_mode(look.0));
+            theme::set_accent(&self.ctx, look.1 .1);
+            if !server.is_guest {
+                let palette = theme::palette(&self.ctx.global_style().visuals);
+                self.shared.settings.apply_theme(palette);
+            }
+        }
+        if std::mem::replace(&mut self.focus, server.focus) != server.focus {
+            // Or a text field or terminal in the window before would keep the keys.
+            self.ctx.memory_mut(|it| it.stop_text_input());
+        }
+        let before = self.shared.settings.clone();
+        server.covered = self.covered();
+        let covered = MarginF32 {
+            bottom: server.covered,
+            ..MarginF32::ZERO
+        };
+        let input = RawInput {
+            screen_rect: Some(screen.rect()),
+            // Menus keep out of it.
+            safe_area_insets: Some(SafeAreaInsets(covered)),
+            max_texture_side: Some(renderer.max_texture()),
+            time: Some(self.start.elapsed().as_secs_f64()),
+            focused: self.takes_keys(server),
+            events: std::mem::take(&mut self.events),
+            viewports: [(
+                ViewportId::ROOT,
+                ViewportInfo {
+                    native_pixels_per_point: Some(screen.scale),
+                    ..Default::default()
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        server.stale_layout = false;
+        self.asked.store(false, Ordering::Relaxed);
+        let ctx = self.ctx.clone();
+        let mut output = ctx.run_pass(input, |ctx| self.pass(ctx, server));
+        self.shapes = ctx.tessellate(output.shapes, output.pixels_per_point);
+        renderer.update_textures(&mut output.textures_delta);
+        renderer.free_textures(output.textures_delta.free.drain());
+        // Those that still fade out need theirs.
+        if server.closed.is_empty() {
+            renderer.free_textures(server.dropped_pictures.drain(..));
+        }
+        let ime = std::mem::replace(&mut self.output, output.platform_output).ime;
+        let viewport = &output.viewport_output[&ViewportId::ROOT];
+        let delay = viewport.repaint_delay;
+        self.repaint_at = (delay < Duration::from_secs(3600)).then(|| Instant::now() + delay);
+        if server.covered > 0.0 && self.output.ime != ime {
+            // The windows may have to move for it.
+            self.repaint();
+        }
+        if self.shared.settings != before {
+            let settings = &self.shared.settings;
+            settings.save();
+            if settings.layout != before.layout {
+                server.change_layout(&settings.layout);
+            }
+            self.repaint();
+        }
+    }
+
+    fn pass(&mut self, ctx: &Context, server: &mut Server) {
+        self.pan(ctx, server);
+        if server.is_guest {
+            ground::show(ctx, server);
+            self.windows(ctx, server);
+            self.drag(ctx, server);
+            if server.focus.is_some() && !self.has_mouse && server.covered == 0.0 {
+                self.keyboard_button(ctx, server);
+            }
+            return self.order(ctx, server);
+        }
+        if self.measure(server) {
+            server.arrange(false);
+        }
+        ground::show(ctx, server);
+        self.switcher.arrange(ctx, server);
+        self.shared.drag = server.dragged(ctx);
+        self.windows(ctx, server);
+        self.switcher.show(ctx, server, &mut self.shared);
+        self.dock(ctx, server);
+        self.bar(ctx, server);
+        let shared = &mut self.shared;
+        self.switcher.open &= !self.launcher.open;
+        self.launcher.show(ctx, server, shared);
+        self.notices.show(ctx, server, shared);
+        self.drag(ctx, server);
+        self.order(ctx, server);
+        for window in &server.windows {
+            if matches!(&window.content, Content::App(app) if app.borrow().is_done()) {
+                self.shared.actions.push(Action::Close(window.id));
+            }
+        }
+        for action in std::mem::take(&mut self.shared.actions) {
+            self.act(action, server);
+        }
+        if let Some(grab) = &server.grab {
+            ctx.set_cursor_icon(match grab {
+                Grab::Move { .. } => CursorIcon::Grabbing,
+                Grab::Resize { edges, .. } => frame::cursor(*edges),
+            });
+        }
+    }
+
+    /// Returns whether the bar and the dock now leave more or less room for the windows.
+    pub fn measure(&self, server: &mut Server) -> bool {
+        if server.is_guest {
+            return false;
+        }
+        let sizes = (bar::height(server), dock::height(server, &self.shared));
+        let before = (server.panel, server.dock);
+        (server.panel, server.dock) = sizes;
+        sizes != before
+    }
+
+    pub fn has_mouse(&self) -> bool {
+        self.has_mouse
+    }
+
+    pub fn set_has_mouse(&mut self, has_mouse: bool) {
+        if std::mem::replace(&mut self.has_mouse, has_mouse) != has_mouse {
+            self.repaint();
+        }
+    }
+
+    /// Another desktop doesn't tell when a finger is on a text field. The button can be dragged,
+    /// and has a place for each way to hold the screen.
+    fn keyboard_button(&self, ctx: &Context, server: &Server) {
+        let at = server.screen.rect().right_center() - vec2(theme::GAP, 0.0);
+        let id = Id::unique(format!("keyboard {}", server.screen.rect()));
+        let area = Area::new(id).order(Order::Foreground);
+        area.pivot(Align2::RIGHT_CENTER)
+            .default_pos(at)
+            .show(ctx, |ui| {
+                let palette = theme::palette(ui.visuals());
+                let (rect, button) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::CLICK);
+                ui.painter()
+                    .circle_filled(rect.center(), 22.0, palette.chosen);
+                icons::paint(ui, "keyboard", rect.center(), 22.0, palette.on_chosen);
+                if button.clicked() {
+                    external_display::show_keyboard(&self.shared.android_app);
+                }
+            });
+    }
+
+    fn act(&mut self, action: Action, server: &mut Server) {
+        match action {
+            // The dock leads out of the overview.
+            Action::Raise(id) | Action::Minimize(id) if std::mem::take(&mut self.switcher.open) => {
+                server.raise(id)
+            }
+            Action::Raise(id) => server.raise(id),
+            Action::Close(id) => server.close(id),
+            Action::Minimize(id) => server.minimize(id),
+            Action::Place(id, placement) => server.toggle(id, placement),
+            Action::Move(id) => server.start_move(id),
+            Action::Resize(id, edges) => server.start_resize(id, edges),
+            Action::Drag(files, picture) => {
+                let icon = Icon::Files(picture, files.len());
+                server.start_drag(Some(files[..].into()), None, Some(icon));
+            }
+            Action::Open(app) => {
+                let id = app.id();
+                let same = server.windows.iter().find(|it| it.app_id == id);
+                match same.map(|it| it.id) {
+                    Some(window) if matches!(app, OurApp::Settings) => server.raise(window),
+                    _ => {
+                        if let Some(app) = app.start(&self.ctx) {
+                            server.open_app(id, app);
+                        }
+                    }
+                }
+            }
+            Action::Run(command) => session::run(&command),
+            Action::Start { app, command } => {
+                let now = self.ctx.input(|it| it.time);
+                self.dock.starts(app, now, server.last_window);
+                session::run(&command);
+            }
+            Action::Press(keys) => self.presses.push(keys),
+        }
+        server.stale_layout = true;
+    }
+
+    /// Keep the layers in the order of the windows. Only one can be raised per pass.
+    fn order(&self, ctx: &Context, server: &Server) {
+        let wanted: Vec<_> = server.shown_windows().map(|it| layer(it.id)).collect();
+        let layers: Vec<_> = ctx.memory(|memory| {
+            let ours = memory.layer_ids().filter(|it| wanted.contains(it));
+            ours.collect()
+        });
+        // Those that already follow each other stay. The first one that doesn't goes to the top,
+        // and the next pass raises the one after it.
+        let mut wanted = wanted.into_iter().peekable();
+        for layer in layers {
+            wanted.next_if_eq(&layer);
+        }
+        if let Some(next) = wanted.next() {
+            ctx.move_to_top(next);
+            ctx.request_repaint();
+        }
+    }
+}
+
+fn layer(window: WindowId) -> LayerId {
+    LayerId::new(Order::Middle, Id::unique(("window", window)))
+}

@@ -1,6 +1,8 @@
 //! Credentials that cross sockets: `SO_PEERCRED` shows a guest peer's fake ids,
 //! `SCM_CREDENTIALS` the guest sends carry the real ones (the kernel refuses others), and the
-//! audit socket root programs open reports "not supported" instead of a permission error.
+//! audit socket root programs open reports "not supported" instead of a permission error. The one
+//! for changes of the hardware, which Android forbids and KWin can't do without, is a Unix socket
+//! that nobody writes to.
 
 use super::PerSyscall;
 use crate::ctx::Ctx;
@@ -10,6 +12,8 @@ use crate::syscall::Syscall;
 use crate::tracee::Tracee;
 
 const NETLINK_AUDIT: u64 = 9;
+const NETLINK_KOBJECT_UEVENT: u64 = 15;
+const SOCK_TYPE_MASK: u64 = 0xf;
 const SCM_CREDENTIALS: i32 = 2;
 /// `sizeof(struct msghdr)` and the offset of `msg_control` in it.
 const MSGHDR_SIZE: usize = 56;
@@ -22,13 +26,27 @@ const MAX_CONTROLLEN: u64 = 1024;
 pub fn enter(sc: &mut Syscall) {
     let a = sc.args;
     let state = if sc.nr == crate::arch::nr::SOCKET {
-        (a[0] == libc::AF_NETLINK as u64 && a[2] == NETLINK_AUDIT).then_some(PerSyscall::Audit)
+        let netlink = (a[0] == libc::AF_NETLINK as u64).then_some(a[2]);
+        if netlink == Some(NETLINK_KOBJECT_UEVENT) {
+            sc.set_arg(0, libc::AF_UNIX as u64);
+            sc.set_arg(1, a[1] & !SOCK_TYPE_MASK | libc::SOCK_DGRAM as u64);
+            sc.set_arg(2, 0);
+        }
+        (netlink == Some(NETLINK_AUDIT)).then_some(PerSyscall::Audit)
     } else {
         (a[1] == libc::SOL_SOCKET as u64 && a[2] == libc::SO_PEERCRED as u64)
             .then_some(PerSyscall::PeerCred)
     };
     if let Some(s) = state {
         sc.ext.fake_id0 = s;
+        sc.need_exit = true;
+    }
+}
+
+/// `bind` to a netlink address, which a Unix socket always finds invalid.
+pub fn enter_bind(t: &Tracee, sc: &mut Syscall) {
+    if mem::read_pod::<u16>(t.pid, sc.args[1]) == Ok(libc::AF_NETLINK as u16) {
+        sc.ext.fake_id0 = PerSyscall::Uevent;
         sc.need_exit = true;
     }
 }

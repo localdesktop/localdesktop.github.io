@@ -1,60 +1,32 @@
 //! Android bridge for the universal browser-based Wireless Display mode.
 //!
 //! Connects the platform-independent `core::wireless::WirelessServer` (HTTP + PIN/QR + WebRTC)
-//! with `WirelessDisplay.java` (`MediaCodec` H.264 surface encoder, pairing UI, foreground
-//! service, NsdManager mDNS), `external_display`, `accessibility`, and `Speaker.java`,
-//! which hands what it plays to `WirelessAudioEncoder.java`.
+//! with `WirelessDisplay.java` (settings, `MediaCodec` H.264 surface encoder, pairing UI,
+//! foreground service), `external_display`, and `Speaker.java`, which hands what it plays to
+//! `WirelessAudioEncoder.java`.
 
-use std::collections::HashSet;
-use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use android_activity::AndroidApp;
-use jni::objects::{JByteArray, JClass, JObject, JString};
-use jni::sys::{jboolean, jbyteArray, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
+use egui::{vec2, Vec2};
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jboolean, jbyteArray, jint, jlong, JNI_TRUE};
 use jni::JNIEnv;
 
 use crate::android::app::event_loop::{send_event, AppUserEvent};
-use crate::android::external_display::PointerEvent;
-use crate::android::utils::application_context::get_application_context;
-use crate::android::utils::ndk::{call_java, java_class, run_in_jvm};
-use crate::core::config;
+use crate::android::external_display::{with_surface, PointerEvent};
+use crate::android::utils::ndk::call_java;
 use crate::core::wireless::{
-    generate_qr_matrix, ClientResolution, RemoteInputEvent, WirelessCallbacks, WirelessConfig,
-    WirelessServer, WirelessStatus,
+    generate_qr_matrix, ClientResolution, RemoteInputEvent, WirelessCallbacks, WirelessServer,
+    WirelessStatus,
 };
 
-struct BridgeState {
-    android_app: Option<AndroidApp>,
-    server: Option<Arc<WirelessServer>>,
-    width: u32,
-    height: u32,
-    last_buttons: i32,
-    pressed_keys: HashSet<u32>,
-}
+static ANDROID_APP: OnceLock<AndroidApp> = OnceLock::new();
+static SERVER: Mutex<Option<Arc<WirelessServer>>> = Mutex::new(None);
 
-impl Default for BridgeState {
-    fn default() -> Self {
-        Self {
-            android_app: None,
-            server: None,
-            width: 1920,
-            height: 1080,
-            last_buttons: 0,
-            pressed_keys: HashSet::new(),
-        }
-    }
-}
-
-static BRIDGE: OnceLock<Mutex<BridgeState>> = OnceLock::new();
-
-fn bridge() -> &'static Mutex<BridgeState> {
-    BRIDGE.get_or_init(|| Mutex::new(BridgeState::default()))
-}
-
-/// Doesn't keep the bridge locked: the server calls back into it, also from its own threads.
+/// Doesn't keep `SERVER` locked: the server calls back into it, also from its own threads.
 fn server() -> Option<Arc<WirelessServer>> {
-    bridge().lock().unwrap().server.clone()
+    SERVER.lock().unwrap().clone()
 }
 
 /// True while the wireless display HTTP/WebRTC server is running.
@@ -63,76 +35,16 @@ pub fn is_running() -> bool {
 }
 
 /// Called from `PolarBearApp::resumed` once the compositor is active.
-pub fn on_resumed(android_app: AndroidApp) {
-    {
-        let mut b = bridge().lock().unwrap();
-        b.android_app = Some(android_app.clone());
-    }
-    call_java(&android_app, "WirelessDisplay", "bindActivity", |_| {
+pub fn on_resumed(android_app: &AndroidApp) {
+    ANDROID_APP.get_or_init(|| android_app.clone());
+    call_java(android_app, "WirelessDisplay", "bindActivity", |_| {
         Ok(vec![])
     });
-
-    let cfg = get_application_context().local_config.wireless.clone();
-    if cfg.enabled && !is_running() {
-        start_server(cfg.port, cfg.audio);
-    } else if let Some(server) = server() {
-        push_status_to_java(&android_app, server.status());
-    }
 }
 
-fn start_server(port: u16, audio_pref: bool) {
-    let android_app = {
-        let b = bridge().lock().unwrap();
-        if b.server.is_some() {
-            return;
-        }
-        b.android_app.clone()
-    };
-    let Some(android_app) = android_app else {
-        log::warn!("[WirelessDisplay] cannot start before Activity is bound");
-        return;
-    };
-
-    let audio_enabled = audio_pref && AndroidApp::sdk_version() >= 29;
-    let start = |port| {
-        let callbacks = Arc::new(AndroidWirelessCallbacks {
-            android_app: android_app.clone(),
-        });
-        let config = WirelessConfig {
-            port,
-            audio_enabled,
-            version: config::VERSION.to_string(),
-        };
-        WirelessServer::start(config, callbacks)
-    };
-    // Any free port if another app has the configured one.
-    let started = start(port).or_else(|error| {
-        log::warn!("[WirelessDisplay] failed to start server on port {port}: {error}");
-        start(0)
-    });
-    match started {
-        Ok(started) => {
-            log::info!(
-                "[WirelessDisplay] server started on port {} (audio={audio_enabled})",
-                started.port()
-            );
-            bridge().lock().unwrap().server = Some(started);
-        }
-        Err(error) => log::error!("[WirelessDisplay] failed to start server: {error}"),
-    }
-}
-
-fn stop_server() {
-    let (server, android_app) = {
-        let mut b = bridge().lock().unwrap();
-        (b.server.take(), b.android_app.clone())
-    };
-    if let Some(server) = server {
-        server.stop();
-    }
-    if let Some(app) = android_app {
-        stop_encoders(&app);
-    }
+/// Turn it on if it isn't, and show how to connect.
+pub fn open(android_app: &AndroidApp) {
+    call_java(android_app, "WirelessDisplay", "open", |_| Ok(vec![]));
 }
 
 struct AndroidWirelessCallbacks {
@@ -140,10 +52,6 @@ struct AndroidWirelessCallbacks {
 }
 
 impl WirelessCallbacks for AndroidWirelessCallbacks {
-    fn local_ips(&self) -> Vec<Ipv4Addr> {
-        query_local_ips_from_java(&self.android_app)
-    }
-
     fn on_client_connected(&self, res: ClientResolution, audio: bool) {
         self.on_client_resized(res);
         if audio {
@@ -154,11 +62,6 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
     }
 
     fn on_client_resized(&self, res: ClientResolution) {
-        {
-            let mut b = bridge().lock().unwrap();
-            b.width = res.width;
-            b.height = res.height;
-        }
         let fps = if res.width > 1920 { 30 } else { 60 };
         call_java(&self.android_app, "WirelessDisplay", "startEncoder", |_| {
             Ok(vec![
@@ -171,7 +74,12 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
     }
 
     fn on_client_disconnected(&self) {
-        stop_encoders(&self.android_app);
+        call_java(&self.android_app, "WirelessAudioEncoder", "stop", |_| {
+            Ok(vec![])
+        });
+        call_java(&self.android_app, "WirelessDisplay", "stopEncoder", |_| {
+            Ok(vec![])
+        });
     }
 
     fn on_request_keyframe(&self) {
@@ -185,140 +93,58 @@ impl WirelessCallbacks for AndroidWirelessCallbacks {
     }
 
     fn on_input(&self, event: RemoteInputEvent) {
+        let pointer = |at, relative, buttons, scroll| {
+            send_event(AppUserEvent::ExternalPointer(PointerEvent {
+                at,
+                relative,
+                buttons,
+                scroll,
+            }));
+        };
         match event {
             RemoteInputEvent::PointerMoveAbs {
                 x_norm,
                 y_norm,
                 buttons,
             } => {
-                let (w, h) = {
-                    let mut b = bridge().lock().unwrap();
-                    b.last_buttons = buttons;
-                    (b.width as f64, b.height as f64)
-                };
-                send_event(AppUserEvent::ExternalPointer(PointerEvent {
-                    x: (x_norm * (w - 1.0).max(0.0)).clamp(0.0, (w - 1.0).max(0.0)),
-                    y: (y_norm * (h - 1.0).max(0.0)).clamp(0.0, (h - 1.0).max(0.0)),
-                    relative: false,
-                    buttons,
-                    scroll_x: 0.0,
-                    scroll_y: 0.0,
-                }));
+                if let Some((width, height)) = with_surface(|surface| surface.map(|it| it.size)) {
+                    let at = vec2(x_norm * width as f32, y_norm * height as f32);
+                    pointer(at, false, buttons, Vec2::ZERO);
+                }
             }
             RemoteInputEvent::PointerMoveRel { dx, dy, buttons } => {
-                bridge().lock().unwrap().last_buttons = buttons;
-                send_event(AppUserEvent::ExternalPointer(PointerEvent {
-                    x: dx,
-                    y: dy,
-                    relative: true,
-                    buttons,
-                    scroll_x: 0.0,
-                    scroll_y: 0.0,
-                }));
+                pointer(vec2(dx, dy), true, buttons, Vec2::ZERO);
             }
-            RemoteInputEvent::PointerWheel { scroll_x, scroll_y } => {
-                let buttons = bridge().lock().unwrap().last_buttons;
-                send_event(AppUserEvent::ExternalPointer(PointerEvent {
-                    x: 0.0,
-                    y: 0.0,
-                    relative: true,
-                    buttons,
-                    scroll_x,
-                    scroll_y,
-                }));
-            }
+            RemoteInputEvent::PointerWheel {
+                scroll_x,
+                scroll_y,
+                buttons,
+            } => pointer(Vec2::ZERO, true, buttons, vec2(scroll_x, scroll_y)),
             RemoteInputEvent::Key { scancode, pressed } => {
-                {
-                    let mut b = bridge().lock().unwrap();
-                    if pressed {
-                        b.pressed_keys.insert(scancode);
-                    } else {
-                        b.pressed_keys.remove(&scancode);
-                    }
-                }
                 send_event(AppUserEvent::Key { scancode, pressed });
             }
-            RemoteInputEvent::ReleaseAll => {
-                let (keys, had_buttons) = {
-                    let mut b = bridge().lock().unwrap();
-                    let keys: Vec<u32> = b.pressed_keys.drain().collect();
-                    let had_buttons = b.last_buttons != 0;
-                    b.last_buttons = 0;
-                    (keys, had_buttons)
-                };
-                for scancode in keys {
-                    send_event(AppUserEvent::Key {
-                        scancode,
-                        pressed: false,
-                    });
-                }
-                if had_buttons {
-                    send_event(AppUserEvent::ExternalPointer(PointerEvent {
-                        x: 0.0,
-                        y: 0.0,
-                        relative: true,
-                        buttons: 0,
-                        scroll_x: 0.0,
-                        scroll_y: 0.0,
-                    }));
-                }
-            }
+            RemoteInputEvent::ReleaseAll => send_event(AppUserEvent::ReleaseInput),
         }
     }
 
     fn on_status_changed(&self, status: WirelessStatus) {
-        push_status_to_java(&self.android_app, status);
+        call_java(
+            &self.android_app,
+            "WirelessDisplay",
+            "onStatusChanged",
+            |env| {
+                Ok(vec![
+                    status.running.into(),
+                    (status.port as i32).into(),
+                    env.new_string(&status.pin)?.into(),
+                    status.connected.into(),
+                    (status.width as i32).into(),
+                    (status.height as i32).into(),
+                    status.audio_active.into(),
+                ])
+            },
+        );
     }
-}
-
-// ----------------------------------------------------------------------------
-// Rust -> Java JNI helpers
-// ----------------------------------------------------------------------------
-
-fn stop_encoders(android_app: &AndroidApp) {
-    call_java(android_app, "WirelessAudioEncoder", "stop", |_| Ok(vec![]));
-    call_java(android_app, "WirelessDisplay", "stopEncoder", |_| {
-        Ok(vec![])
-    });
-}
-
-fn push_status_to_java(android_app: &AndroidApp, status: WirelessStatus) {
-    call_java(android_app, "WirelessDisplay", "onStatusChanged", |env| {
-        Ok(vec![
-            status.running.into(),
-            (status.port as i32).into(),
-            env.new_string(&status.pin)?.into(),
-            env.new_string(&status.qr_token)?.into(),
-            status.connected.into(),
-            (status.width as i32).into(),
-            (status.height as i32).into(),
-            status.audio_active.into(),
-        ])
-    });
-}
-
-fn query_local_ips_from_java(android_app: &AndroidApp) -> Vec<Ipv4Addr> {
-    run_in_jvm(
-        |env, app| {
-            let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jobject) };
-            let csv = (|| -> jni::errors::Result<String> {
-                let class = java_class(env, &activity, "WirelessDisplay")?;
-                let csv = env
-                    .call_static_method(class, "getLocalIpv4Csv", "()Ljava/lang/String;", &[])?
-                    .l()?;
-                Ok(env.get_string(&JString::from(csv))?.into())
-            })();
-            csv.unwrap_or_else(|error| {
-                log::warn!("[WirelessDisplay] getLocalIpv4Csv failed: {error}");
-                let _ = env.exception_clear();
-                String::new()
-            })
-        },
-        android_app.clone(),
-    )
-    .split(',')
-    .filter_map(|ip| ip.trim().parse().ok())
-    .collect()
 }
 
 // ----------------------------------------------------------------------------
@@ -326,34 +152,42 @@ fn query_local_ips_from_java(android_app: &AndroidApp) -> Vec<Ipv4Addr> {
 // ----------------------------------------------------------------------------
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeSetEnabled(
+pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeStart(
     _env: JNIEnv,
     _class: JClass,
-    enabled: jboolean,
     port: jint,
     audio: jboolean,
 ) {
-    if enabled == JNI_TRUE {
-        let p = if (1024..=65535).contains(&port) {
-            port as u16
-        } else {
-            get_application_context().local_config.wireless.port
-        };
-        start_server(p, audio == JNI_TRUE);
-    } else {
-        stop_server();
+    let mut server = SERVER.lock().unwrap();
+    let (None, Some(android_app)) = (&*server, ANDROID_APP.get()) else {
+        return;
+    };
+    let audio = audio == JNI_TRUE && AndroidApp::sdk_version() >= 29;
+    let start = |port| {
+        let callbacks = Arc::new(AndroidWirelessCallbacks {
+            android_app: android_app.clone(),
+        });
+        WirelessServer::start(port, audio, callbacks)
+    };
+    // Any free port if another app has the configured one.
+    let started = start(port as u16).or_else(|error| {
+        log::warn!("[WirelessDisplay] failed to start server on port {port}: {error}");
+        start(0)
+    });
+    match started {
+        Ok(started) => *server = Some(Arc::new(started)),
+        Err(error) => log::error!("[WirelessDisplay] failed to start server: {error}"),
     }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeIsRunning(
+pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeStop(
     _env: JNIEnv,
     _class: JClass,
-) -> jboolean {
-    if is_running() {
-        JNI_TRUE
-    } else {
-        JNI_FALSE
+) {
+    let server = SERVER.lock().unwrap().take();
+    if let Some(server) = server {
+        server.stop();
     }
 }
 
@@ -406,14 +240,8 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeOnResol
     width: jint,
     height: jint,
 ) {
-    let (width, height) = (width.max(1) as u32, height.max(1) as u32);
-    let server = {
-        let mut b = bridge().lock().unwrap();
-        (b.width, b.height) = (width, height);
-        b.server.clone()
-    };
-    if let Some(server) = server {
-        server.notify_actual_resolution(width, height);
+    if let Some(server) = server() {
+        server.notify_actual_resolution(width as u32, height as u32);
     }
 }
 
@@ -425,10 +253,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessDisplay_nativeOnEncod
     pts_us: jlong,
     keyframe: jboolean,
 ) {
-    let Ok(bytes) = env.convert_byte_array(data) else {
-        return;
-    };
-    if let Some(server) = server() {
+    if let (Some(server), Ok(bytes)) = (server(), env.convert_byte_array(data)) {
         server.push_video_frame(bytes, pts_us.max(0) as u64, keyframe == JNI_TRUE);
     }
 }
@@ -440,10 +265,7 @@ pub extern "system" fn Java_io_github_localdesktop_WirelessAudioEncoder_nativeOn
     data: JByteArray,
     pts_us: jlong,
 ) {
-    let Ok(bytes) = env.convert_byte_array(data) else {
-        return;
-    };
-    if let Some(server) = server() {
+    if let (Some(server), Ok(bytes)) = (server(), env.convert_byte_array(data)) {
         server.push_audio_packet(bytes, pts_us.max(0) as u64);
     }
 }

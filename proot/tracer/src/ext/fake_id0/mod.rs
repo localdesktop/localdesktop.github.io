@@ -95,6 +95,8 @@ pub enum PerSyscall {
     PermErr { always: bool },
     /// `socket(AF_NETLINK, .., NETLINK_AUDIT)`.
     Audit,
+    /// `bind` to a netlink address.
+    Uevent,
     /// `getsockopt(SO_PEERCRED)`.
     PeerCred,
 }
@@ -195,6 +197,7 @@ pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()>
         nr::SENDMSG => net::enter_sendmsg(ctx, t, sc),
         nr::BIND => {
             files::fresh(ctx, sc, 1);
+            net::enter_bind(t, sc);
             Ok(())
         }
         _ => Ok(()),
@@ -226,6 +229,11 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
         PerSyscall::Audit => {
             if is_perm_err(ret) && t.ext.fake_id0.cred.is_root() {
                 sc.result = Some(-(libc::EPROTONOSUPPORT as i64));
+            }
+        }
+        PerSyscall::Uevent => {
+            if ret == -(libc::EINVAL as i64) {
+                sc.result = Some(0);
             }
         }
         PerSyscall::PeerCred => net::exit_peercred(ctx, t, sc, ret),

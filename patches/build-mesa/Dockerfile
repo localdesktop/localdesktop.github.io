@@ -20,7 +20,7 @@ COPY *.patch /patches/
 # A distinct version keeps libgallium's soname apart from the distro's, should both end up in
 # one process. softpipe is only there so a Zink failure degrades to slow software rendering
 # rather than no OpenGL at all; llvmpipe would tie the build to the guest's LLVM version.
-RUN for patch in /patches/*.patch; do patch -p1 < "$patch"; done && \
+RUN for patch in /patches/*.patch; do patch -p1 < "$patch" || exit 1; done && \
     echo "${MESA_VERSION}-localdesktop" > VERSION
 
 RUN meson setup out \

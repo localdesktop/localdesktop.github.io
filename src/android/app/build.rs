@@ -1,9 +1,6 @@
 use android_activity::AndroidApp;
 
-use crate::android::{
-    backend::{wayland::WaylandBackend, webview::WebviewBackend},
-    proot::setup::setup,
-};
+use crate::android::{desktop::Desktop, proot::setup::setup};
 
 pub struct PolarBearApp {
     pub android_app: AndroidApp,
@@ -11,12 +8,10 @@ pub struct PolarBearApp {
 }
 
 pub enum PolarBearBackend {
-    /// Use a webview to report setup progress to the user
-    /// The setup progress should only be done once, when the user first installed the app
-    WebView(WebviewBackend),
+    /// A page of ours: the setup screen, or why there is none.
+    WebView(String),
 
-    /// Use a wayland compositor to render Linux GUI applications back to the Android Native Activity
-    Wayland(WaylandBackend),
+    Desktop(Desktop),
 }
 
 impl PolarBearApp {

@@ -6,90 +6,85 @@
     <title>Device unsupported</title>
     <link rel="stylesheet" href="ui/theme.css" />
     <style>
-      .tries {
-        margin-bottom: 26px;
-      }
-      .tries li {
-        list-style: none;
-      }
-      .ask {
+      body {
         display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 14px 20px;
-        padding: 18px;
+        flex-direction: column;
+        min-height: 100vh;
+        min-height: 100dvh;
       }
-      .ask p {
-        flex: 1 1 260px;
+      .sheet {
+        flex: 1;
+        padding: 32px clamp(18px, 4vw, 44px) 60px;
+        background: var(--paper);
+      }
+      h1 {
+        margin: 0 0 14px;
+        font: var(--display);
+        font-size: clamp(24px, 5vw, 38px);
+        line-height: 1.25;
+        letter-spacing: -0.03em;
+      }
+      p {
+        max-width: 64ch;
+        margin: 0;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+        gap: 0 40px;
+        max-width: 960px;
+        margin: 26px 0 30px;
+      }
+      dl div {
+        padding: 16px 0;
+        border-top: 2px solid #c3c7d4;
+      }
+      dt {
+        font-size: 19px;
+        font-weight: 600;
+      }
+      dd {
         margin: 0;
         color: var(--muted);
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
       }
     </style>
   </head>
 
   <body>
-    <header class="bar">
-      <img src="ui/logo.png" alt="" />
-      <b>Local Desktop</b>
-      <span class="tag"><span class="dot is-error"></span>Unsupported</span>
-    </header>
+    <header class="top"><img src="ui/bear.svg" alt="" />Local Desktop</header>
+    <div class="lid">Device unsupported</div>
+    <main class="sheet">
+      <h1>This device can't run Linux.</h1>
+      <p>The check before the install failed. Root, a custom ROM or an SD card install is usually in the way.</p>
 
-    <main class="page">
-      <h1 class="headline">This device<br />can't run <span class="accent">Linux.</span></h1>
-      <p class="lead">The check before the install failed. Root, a custom ROM or an SD card install is usually in the way.</p>
+      <dl>
+        <div>
+          <dt>Move the app</dt>
+          <dd>Install it on the internal storage, not an SD card.</dd>
+        </div>
+        <div>
+          <dt>Turn off changes</dt>
+          <dd>On a rooted device, turn off modules that change how apps run.</dd>
+        </div>
+        <div>
+          <dt>Try Termux</dt>
+          <dd>Termux with proot-distro may still work here.</dd>
+        </div>
+        <div>
+          <dt>Tell us</dt>
+          <dd>Send the phone model and Android version.</dd>
+        </div>
+      </dl>
 
-      <ul class="cards tries">
-        <li class="panel card">
-          <span class="tile tile--green" data-icon="phone"></span>
-          <div>
-            <h3 class="text--green">Move the app</h3>
-            <p>Install it on the internal storage, not an SD card.</p>
-          </div>
-        </li>
-        <li class="panel card">
-          <span class="tile tile--yellow" data-icon="alert"></span>
-          <div>
-            <h3 class="text--yellow">Turn off changes</h3>
-            <p>On a rooted device, turn off modules that change how apps run.</p>
-          </div>
-        </li>
-        <li class="panel card">
-          <span class="tile tile--blue" data-icon="arrow"></span>
-          <div>
-            <h3 class="text--blue">Try Termux</h3>
-            <p>Termux with proot-distro may still work here.</p>
-          </div>
-        </li>
-        <li class="panel card">
-          <span class="tile tile--purple" data-icon="book"></span>
-          <div>
-            <h3 class="text--purple">Tell us</h3>
-            <p>Send the phone model and Android version.</p>
-            <a class="text--purple" href="https://github.com/localdesktop/localdesktop.github.io/issues">Open an issue &rarr;</a>
-          </div>
-        </li>
-      </ul>
-
-      <section class="panel ask">
-        <p>A star on GitHub helps bring Local Desktop to more devices.</p>
-        <a class="button" href="https://github.com/localdesktop/localdesktop.github.io">Star on GitHub</a>
-      </section>
+      <div class="links">
+        <a class="button" href="https://github.com/localdesktop/localdesktop.github.io/issues">Open an issue</a>
+        <a class="button button--dark" href="https://github.com/localdesktop/localdesktop.github.io">Star us on GitHub</a>
+      </div>
     </main>
-
-    <script>
-      const ICONS = {
-        arrow: ["##....", "####..", "######", "######", "####..", "##...."],
-        phone: ["#######", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#######", "###.###", "#######"],
-        alert: ["..##..", "..##..", "..##..", "..##..", "..##..", "......", "..##..", "..##.."],
-        book: ["###.###", "#..#..#", "#..#..#", "#..#..#", "#..#..#", "###.###"],
-      };
-      document.querySelectorAll("[data-icon]").forEach((el) => {
-        const rows = ICONS[el.dataset.icon];
-        const w = Math.max(...rows.map((r) => r.length));
-        let d = "";
-        rows.forEach((row, y) => [...row].forEach((c, x) => c === "#" && (d += `M${x} ${y}h1v1h-1z`)));
-        el.innerHTML = `<svg class="icon" width="${w * 4}" height="${rows.length * 4}" viewBox="0 0 ${w} ${rows.length}" aria-hidden="true"><path fill="#08080a" d="${d}"/></svg>`;
-      });
-    </script>
   </body>
 </html>

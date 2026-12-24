@@ -17,18 +17,15 @@ pub mod android {
         pub mod event_loop;
         pub mod run;
     }
-    pub mod backend {
-        pub mod wayland;
-        pub mod webview;
-    }
+    pub mod desktop;
     pub mod proot {
-        pub mod launch;
+        pub mod account;
+        pub mod desktops;
         pub mod process;
         pub mod setup;
     }
     pub mod utils {
         pub mod application_context;
-        pub mod fullscreen_immersive;
         pub mod ndk;
         pub mod settings;
     }

@@ -1,0 +1,249 @@
+//! What the user chose on the desktop's settings page.
+
+use std::{fs, io, path::PathBuf};
+
+use egui::Color32;
+use serde::{Deserialize, Serialize};
+
+use super::{
+    apps::files::View,
+    session,
+    shell::{
+        frame::CONTROLS,
+        icons,
+        theme::{self, Palette},
+    },
+};
+use crate::{
+    android::{
+        proot::{account, setup::write_file},
+        utils::ndk::SystemFont,
+    },
+    core::config::arch_fs_root,
+};
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Like Android unless it is set.
+    dark: Option<bool>,
+    #[serde(skip)]
+    pub android_is_dark: bool,
+    /// One of `theme::ACCENTS`.
+    pub accent: String,
+    /// How much larger everything is than what fits the screen, in pixels per point.
+    pub extra_scale: f32,
+    /// Of the keyboard: see `Keyboard::new`.
+    pub layout: String,
+    /// The names of the apps that are always in the dock.
+    pub pinned: Vec<String>,
+    /// The dock leaves its place to windows.
+    pub hide_dock: bool,
+    /// Windows have their buttons where the Mac has them, and not where Windows does.
+    pub mac_buttons: bool,
+    pub files: View,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            dark: None,
+            android_is_dark: false,
+            accent: theme::ACCENTS[0].0.into(),
+            extra_scale: 0.0,
+            layout: "us".into(),
+            pinned: ["files", "firefox", "terminal", "settings"]
+                .map(Into::into)
+                .into(),
+            hide_dock: false,
+            mac_buttons: false,
+            files: View::default(),
+        }
+    }
+}
+
+/// In the user's home, so it moves along with it.
+fn path() -> Option<PathBuf> {
+    let home = account::current()?.home;
+    Some(PathBuf::from(format!(
+        "{}{home}/.config/localdesktop.json",
+        arch_fs_root()
+    )))
+}
+
+/// The buttons of windows that apps draw on their own, with symbols from the icon theme: the names
+/// there and here, and the shapes in a square of 16 units. They have no lines, which GTK can't tint.
+const WINDOW_BUTTONS: [(&str, &str, &str); 4] = [
+    (
+        "close",
+        "close",
+        "M4 5l3 3-3 3 1 1 3-3 3 3 1-1-3-3 3-3-1-1-3 3-3-3z",
+    ),
+    ("minimize", "minus", "M4 7.3h8v1.4H4z"),
+    (
+        "maximize",
+        "maximize",
+        "M3.2 3.2h9.6v9.6H3.2zM4.6 4.6v6.8h6.8V4.6z",
+    ),
+    (
+        "restore",
+        "restore",
+        "M2.6 5.6h7.8v7.8H2.6zM4 7v5h5V7zM5.6 5.6v-3h7.8v7.8h-3V9H12V4H7v1.6z",
+    ),
+];
+
+/// GTK 3 has no accents, only themes. The apps of GTK 4 know the name of ours, but not its shade.
+fn write_gtk_themes(accent: Color32, gtk3: &str, variant: &str, mac: bool) -> io::Result<()> {
+    let Some(settings) = path() else {
+        return Ok(());
+    };
+    let config = settings.with_file_name("");
+    let hex = |color: Color32| color.to_hex()[..7].to_string();
+    let (text, edge) = (
+        hex(theme::text_on(accent)),
+        hex(accent.lerp_to_gamma(Color32::BLACK, 0.2)),
+    );
+    let accent = hex(accent);
+    let theme = config.join(format!("../.local/share/themes/{gtk3}/gtk-3.0"));
+    fs::create_dir_all(&theme)?;
+    fs::write(
+        theme.join("gtk.css"),
+        include_str!("../../../assets/ui/gtk3.css")
+            .replace("VARIANT", variant)
+            .replace("ACCENT", &accent)
+            .replace("TEXT", &text)
+            .replace("EDGE", &edge),
+    )?;
+    let folder = config.join("../.local/share/icons/Adwaita/symbolic/ui");
+    fs::create_dir_all(&folder)?;
+    let root = format!("--accent-bg-color: {accent}; --accent-fg-color: {text};");
+    let mut style = format!(":root {{ {root} }}\n");
+    for (index, (name, symbol, shape)) in WINDOW_BUTTONS.into_iter().enumerate() {
+        let mut picture = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'>\
+             <path d='{shape}'/></svg>"
+        );
+        if mac {
+            let colors = CONTROLS[index.min(2)];
+            picture = icons::mac_button(symbol, colors);
+            // GTK 4 only shows its shape.
+            let button = format!("windowcontrols button.{name}:not(:backdrop)");
+            style += &format!("{button} {{ color: {}; }}\n", hex(colors.0));
+        }
+        fs::write(folder.join(format!("window-{name}-symbolic.svg")), picture)?;
+    }
+    let gtk4 = config.join("gtk-4.0/gtk.css");
+    const OURS: &str = "/* Written by Local Desktop. Remove this line to keep your changes. */";
+    let old = fs::read_to_string(&gtk4);
+    if old.is_ok_and(|it| !it.starts_with(OURS)) {
+        return Ok(());
+    }
+    fs::create_dir_all(gtk4.with_file_name(""))?;
+    fs::write(gtk4, format!("{OURS}\n{style}"))
+}
+
+/// The apps of KDE only read this when they start.
+fn write_kde_theme(palette: Palette) {
+    let rgb = |color: Color32| format!("{},{},{}", color.r(), color.g(), color.b());
+    let (paper, soft) = (rgb(palette.paper), rgb(palette.soft));
+    let (text, muted, link) = (rgb(palette.text), rgb(palette.muted), rgb(palette.link));
+    let (accent, on_accent) = (rgb(palette.chosen), rgb(palette.on_chosen));
+    let mut scheme = "[General]\nName=Local Desktop\n".to_string();
+    let around = [&soft, &paper, &text, &muted, &link];
+    let chosen = [&accent, &accent, &on_accent, &on_accent, &on_accent];
+    for (part, [ground, other, text, muted, link]) in [
+        ("Window", around),
+        ("Button", around),
+        ("Header", around),
+        ("Tooltip", around),
+        ("View", [&paper, &soft, &text, &muted, &link]),
+        ("Selection", chosen),
+    ] {
+        scheme += &format!(
+            "[Colors:{part}]
+BackgroundNormal={ground}
+BackgroundAlternate={other}
+ForegroundNormal={text}
+ForegroundInactive={muted}
+ForegroundActive={link}
+ForegroundLink={link}
+DecorationFocus={accent}
+DecorationHover={accent}
+"
+        );
+    }
+    let path = "usr/local/share/color-schemes/LocalDesktop.colors";
+    write_file(path, &scheme, 0o644);
+    // Not all of them know schemes.
+    let choice = format!("[UiSettings]\nColorScheme=LocalDesktop\n{scheme}");
+    write_file("etc/xdg/localdesktop/kdeglobals", choice, 0o644);
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        let text = path().and_then(|path| fs::read(path).ok());
+        text.and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = path() else { return };
+        let write = || {
+            fs::create_dir_all(path.with_file_name(""))?;
+            // On a full disk the old ones stay.
+            let new = path.with_extension("new");
+            fs::write(&new, serde_json::to_vec_pretty(self)?)?;
+            fs::rename(new, &path)
+        };
+        if let Err(error) = write() {
+            log::warn!("Failed to save the settings: {error}");
+        }
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.dark.unwrap_or(self.android_is_dark)
+    }
+
+    pub fn toggle_dark(&mut self) {
+        self.dark = Some(!self.is_dark()).filter(|it| *it != self.android_is_dark);
+    }
+
+    pub fn accent(&self) -> (&'static str, Color32) {
+        let chosen = theme::ACCENTS.iter().find(|it| it.0 == self.accent);
+        *chosen.unwrap_or(&theme::ACCENTS[0])
+    }
+
+    /// Make Linux apps look like ours.
+    pub fn apply_theme(&self, palette: Palette) {
+        write_kde_theme(palette);
+        let (scheme, variant) = match self.is_dark() {
+            true => ("prefer-dark", "-dark"),
+            false => ("default", ""),
+        };
+        let accent = self.accent();
+        let gtk3 = format!("localdesktop-{}{variant}", accent.0);
+        let color = theme::chosen(accent.1);
+        if let Err(error) = write_gtk_themes(color, &gtk3, variant, self.mac_buttons) {
+            log::warn!("Failed to write the themes of GTK: {error}");
+        }
+        let font = SystemFont::find(c"sans-serif", 400, "").family();
+        let buttons = match self.mac_buttons {
+            true => "close,minimize,maximize:",
+            false => ":minimize,maximize,close",
+        };
+        // Without D-Bus the apps that are open wouldn't notice. Xfce leaves its icon theme behind.
+        session::run(&format!(
+            r#"until [ -S "$XDG_RUNTIME_DIR/bus" ]; do sleep 0.2; done
+            set_up() {{ gsettings set org.gnome.desktop.interface "$@"; }}
+            set_up color-scheme {scheme}
+            set_up gtk-theme {gtk3}
+            set_up accent-color {}
+            set_up gtk-enable-primary-paste true
+            set_up font-name '{font} 10.5'
+            [ "$(gsettings get org.gnome.desktop.interface icon-theme)" = "'elementary'" ] &&
+                gsettings reset org.gnome.desktop.interface icon-theme
+            gsettings set org.gnome.desktop.wm.preferences button-layout {buttons}"#,
+            accent.0
+        ));
+    }
+}

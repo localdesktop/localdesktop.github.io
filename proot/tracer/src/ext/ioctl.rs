@@ -1,10 +1,18 @@
-//! `ioctl` requests that need rewriting (terminal `TCSETS*`/`TCGETS2`, `FICLONE`). The seccomp filter traps only these request numbers, never GPU ioctls.
+//! `ioctl` requests that need rewriting (terminal `TCSETS*`/`TCGETS2`, `FICLONE`, buffers
+//! in shared memory). The seccomp filter traps only these request numbers, never GPU ioctls.
 //!
 //! Android's SELinux policy only lets apps use a short list of tty ioctls: `TCSETSF` and the
 //! `termios2` family are refused, so they become their plain `TCSETS*`/`TCGETS` equivalents
 //! (`TCGETS2` then gets its speed fields filled from `c_cflag`). `FICLONE` is refused with
 //! `EACCES`, which makes `cp --reflink=auto` fail instead of falling back to a copy; it becomes
 //! `EOPNOTSUPP`. Plain Linux allows all of them, so nothing is trapped there.
+//!
+//! `/dev/udmabuf` makes buffers that devices understand from shared memory, for drivers that draw
+//! with the CPU. No device sees these, so whoever binds any other file there gets the memory
+//! itself. That is also what tells when a picture in it is done: Mesa finishes it before it
+//! exports that.
+
+use std::os::unix::ffi::OsStrExt;
 
 use crate::ctx::Ctx;
 use crate::errno::Result;
@@ -24,7 +32,19 @@ const TCSETSW2: u32 = 0x402c_542c;
 const TCSETSF2: u32 = 0x402c_542d;
 const FICLONE: u32 = 0x4004_9409;
 
-const REQUESTS: &[u32] = &[TCSETSF, TCGETS2, TCSETS2, TCSETSW2, TCSETSF2, FICLONE];
+const UDMABUF_CREATE: u32 = 0x4018_7542;
+const DMA_BUF_IOCTL_EXPORT_SYNC_FILE: u32 = 0xc008_6202;
+
+const REQUESTS: &[u32] = &[
+    TCSETSF,
+    TCGETS2,
+    TCSETS2,
+    TCSETSW2,
+    TCSETSF2,
+    FICLONE,
+    UDMABUF_CREATE,
+    DMA_BUF_IOCTL_EXPORT_SYNC_FILE,
+];
 
 /// The `ioctl` request numbers the seccomp filter traps.
 pub fn trapped_requests() -> &'static [u32] {
@@ -36,11 +56,24 @@ pub fn trapped_requests() -> &'static [u32] {
 }
 
 pub fn enter(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
-    let _ = (ctx, t);
+    let _ = ctx;
     if sc.nr != crate::arch::nr::IOCTL || !trapped_requests().contains(&(sc.args[1] as u32)) {
         return Ok(());
     }
     let new = match sc.args[1] as u32 {
+        UDMABUF_CREATE => {
+            let memory = mem::read_pod::<u32>(t.pid, sc.args[2])?;
+            duplicate(sc, memory as u64);
+            return Ok(());
+        }
+        DMA_BUF_IOCTL_EXPORT_SYNC_FILE => {
+            let link = std::fs::read_link(format!("/proc/{}/fd/{}", t.pid, sc.args[0] as i32));
+            if link.is_ok_and(|it| it.as_os_str().as_bytes().starts_with(b"/memfd:")) {
+                duplicate(sc, sc.args[0]);
+                sc.need_exit = true;
+            }
+            return Ok(());
+        }
         TCSETSF | TCSETS2 | TCSETSF2 => TCSETS,
         TCSETSW2 => TCSETSW,
         TCGETS2 => TCGETS,
@@ -51,6 +84,11 @@ pub fn enter(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
     }
     sc.need_exit = matches!(sc.args[1] as u32, TCGETS2 | FICLONE);
     Ok(())
+}
+
+fn duplicate(sc: &mut Syscall, fd: u64) {
+    sc.new_nr = crate::arch::nr::FCNTL;
+    sc.new_args = [fd, libc::F_DUPFD_CLOEXEC as u64, 0, 0, 0, 0];
 }
 
 /// Offset of `c_cflag` and of `c_ispeed`/`c_ospeed` in `struct termios2`.
@@ -96,6 +134,13 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
                 code => baud(code),
             };
             let _ = mem::write_pod(t.pid, addr + ISPEED, &[ispeed, ospeed]);
+        }
+        // Its `struct dma_buf_export_sync_file` has the flags, then the file.
+        DMA_BUF_IOCTL_EXPORT_SYNC_FILE if ret >= 0 && sc.new_nr != sc.nr => {
+            sc.result = Some(match mem::write_pod(t.pid, sc.args[2] + 4, &(ret as i32)) {
+                Ok(()) => 0,
+                Err(error) => error.ret(),
+            });
         }
         _ => {}
     }

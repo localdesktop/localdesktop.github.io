@@ -1,19 +1,23 @@
 use crate::{
     android::{
         app::{build::PolarBearApp, event_loop::EventLoop},
-        utils::{
-            application_context::ApplicationContext,
-            fullscreen_immersive::{enable_fullscreen_immersive_mode, keep_screen_on},
-            ndk::run_in_jvm,
-        },
+        utils::{application_context::ApplicationContext, ndk::call_java},
     },
     core::config,
 };
 use android_activity::AndroidApp;
 use sentry::integrations::log::{LogFilter, SentryLogger};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 #[no_mangle]
 fn android_main(android_app: AndroidApp) {
+    // It only returns by a panic, which leaves things behind that can't be made twice, such as the
+    // event sender. Opening the app again takes a new process.
+    let _ = catch_unwind(AssertUnwindSafe(|| run(android_app)));
+    std::process::abort();
+}
+
+fn run(android_app: AndroidApp) {
     std::env::set_var("RUST_BACKTRACE", "full");
     let _guard = sentry::init((
         config::SENTRY_DSN,
@@ -27,8 +31,14 @@ fn android_main(android_app: AndroidApp) {
         },
     ));
 
+    // alacritty_terminal logs every line that a terminal prints
+    let quiet = android_logger::FilterBuilder::new()
+        .parse("trace,alacritty_terminal=off")
+        .build();
+    let config = android_logger::Config::default().with_filter(quiet);
+
     // Wrap the Android logger with Sentry's logger
-    let logger = SentryLogger::with_dest(android_logger::AndroidLogger::default()).filter(|md| {
+    let logger = SentryLogger::with_dest(android_logger::AndroidLogger::new(config)).filter(|md| {
         // How to use log::*() macros in this project:
         // - log::error!() for critical errors that maintainers should be NOTIFIED about via email
         // - log::trace!() for very detailed debugging information that need NOT to be captured with telemetry
@@ -50,14 +60,11 @@ fn android_main(android_app: AndroidApp) {
     let log_level = log::LevelFilter::Info;
     if log::set_boxed_logger(Box::new(logger)).is_ok() {
         log::set_max_level(log_level);
-    } else {
-        android_logger::init_once(android_logger::Config::default().with_max_level(log_level));
     }
 
     ApplicationContext::build(&android_app);
 
-    run_in_jvm(enable_fullscreen_immersive_mode, android_app.clone());
-    run_in_jvm(keep_screen_on, android_app.clone());
+    call_java(&android_app, "FullScreen", "enter", |_| Ok(vec![]));
 
     let event_loop = EventLoop::new(android_app.clone());
 

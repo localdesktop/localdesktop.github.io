@@ -5,7 +5,7 @@ render node checks and presents through kopper (Vulkan WSI). Wayland had no
 equivalent: without zwp_linux_dmabuf_v1 or wl_drm from the compositor, EGL fell
 back to llvmpipe even when a Vulkan GPU was available.
 
-Local Desktop runs labwc with the pixman renderer inside proot, where the GPU is
+Local Desktop's compositor offers no dma-buf, and in its proot the GPU is
 reachable only through KGSL (Turnip), so take the same kopper + wl_shm path
 there, and on the surfaceless platform. Forced Zink has no DRM node to
 describe, and advertising the software EGLDevice instead makes clients such as
