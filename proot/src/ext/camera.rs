@@ -29,8 +29,7 @@ use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
 
-/// The device number of all cameras.
-pub const MAJOR: u32 = 81;
+const MAJOR: u32 = 81;
 
 const QUERYCAP: u32 = 0x8068_5600;
 const ENUM_FMT: u32 = 0xc040_5602;
@@ -86,9 +85,10 @@ fn number(bind: &Bind) -> Option<u32> {
     name.strip_prefix("/dev/video")?.parse().ok()
 }
 
-/// The number of the camera at a host path.
-pub fn number_of(cfg: &Config, host: &Path) -> Option<u32> {
-    cfg.binds.iter().find(|it| it.host == host).and_then(number)
+/// The device number of the camera at a host path.
+pub fn number_of(cfg: &Config, host: &Path) -> Option<(u32, u32)> {
+    let bind = cfg.binds.iter().find(|it| it.host == host)?;
+    number(bind).map(|it| (MAJOR, it))
 }
 
 /// Whether the guest has any.

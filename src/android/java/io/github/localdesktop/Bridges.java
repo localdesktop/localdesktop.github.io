@@ -254,6 +254,7 @@ final class Bridges {
             return;
         }
         watches = true;
+        Controllers.watch(activity);
         IntentFilter volumes = new IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
         volumes.addAction(Intent.ACTION_MEDIA_EJECT);
         volumes.addAction(Intent.ACTION_MEDIA_UNMOUNTED);

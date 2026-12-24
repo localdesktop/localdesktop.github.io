@@ -14,6 +14,7 @@ use jni::{
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
+    controllers,
     desktop::dbus::players::takes_media_keys,
     external_display::with_surfaces,
 };
@@ -75,12 +76,14 @@ pub fn is_for_android(key: Keycode) -> bool {
 pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_nativeOnKeyEvent(
     _env: JNIEnv,
     _service: JObject,
+    device: jint,
     action: jint,
     key_code: jint,
     scan_code: jint,
     time: jlong,
 ) -> jboolean {
-    if is_for_android(Keycode::from(key_code as u32))
+    let key = Keycode::from(key_code as u32);
+    if is_for_android(key)
         || !matches!(action, ACTION_DOWN | ACTION_UP)
         || scan_code <= 0
         || !takes_keys()
@@ -88,6 +91,9 @@ pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_
         return JNI_FALSE;
     }
     let pressed = action == ACTION_DOWN;
+    if controllers::on_key(device, key, pressed) {
+        return JNI_TRUE;
+    }
     if is_new_key(scan_code, pressed, time) {
         send_event(AppUserEvent::Key {
             scancode: scan_code as u32,

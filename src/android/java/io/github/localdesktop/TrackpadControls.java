@@ -194,6 +194,11 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     }
 
     @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return Controllers.take(event) || super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
     public void onInputDeviceAdded(int deviceId) {
         updateMouse();
         // Not just when the app opens.
@@ -547,11 +552,11 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             return;
         }
         if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
-            nativeOnKey(event.getAction() == KeyEvent.ACTION_DOWN, event.getKeyCode(),
-                    event.getScanCode(), event.getEventTime());
+            nativeOnKey(event.getDeviceId(), event.getAction() == KeyEvent.ACTION_DOWN,
+                    event.getKeyCode(), event.getScanCode(), event.getEventTime());
         }
     }
 
     private static native void nativeOnKey(
-            boolean down, int keyCode, int scanCode, long time);
+            int device, boolean down, int keyCode, int scanCode, long time);
 }

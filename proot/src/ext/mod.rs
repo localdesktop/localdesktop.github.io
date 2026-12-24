@@ -3,6 +3,7 @@
 
 pub mod android;
 pub mod camera;
+pub mod controller;
 pub mod fake_id0;
 pub mod hidden_files;
 pub mod ioctl;
@@ -44,6 +45,7 @@ impl PerTracee {
 /// Data one hook carries from a syscall's enter to its exit.
 #[derive(Default, Clone, Debug)]
 pub struct PerSyscall {
+    pub controller: controller::PerSyscall,
     pub fake_id0: fake_id0::PerSyscall,
     pub sysvipc: sysvipc::PerSyscall,
 }
@@ -80,6 +82,10 @@ pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> 
     if sc.result.is_some() {
         return Ok(());
     }
+    controller::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
     hidden_files::enter(sc);
     fake_id0::enter_pre(ctx, t, sc)
 }
@@ -89,7 +95,8 @@ pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()>
     sysvipc::enter_post(ctx, t, sc)?;
     // Whether the caller may do it, before that is done.
     fake_id0::enter_post(ctx, t, sc)?;
-    link2symlink::enter(ctx, t, sc)
+    link2symlink::enter(ctx, t, sc)?;
+    controller::enter_post(ctx, t, sc)
 }
 
 /// After the kernel ran the syscall (not called for skipped ones). `t.regs.ret()` is the result;

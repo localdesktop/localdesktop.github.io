@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::{camera, link2symlink};
+use crate::ext::{camera, controller, link2symlink};
 use crate::path::{self, Follow};
 use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
@@ -403,6 +403,9 @@ fn translate_arg(
     let cfg = ctx.cfg_of(t);
     if sc.nr == nr::OPENAT && guest == Path::new("/dev") && camera::is_bound(cfg) {
         host = cfg.rootfs.join("dev");
+    }
+    if sc.nr == nr::OPENAT {
+        host = controller::listed(cfg, &guest).unwrap_or(host);
     }
     set_path(
         t,

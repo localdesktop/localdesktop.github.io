@@ -56,6 +56,7 @@ const O_TMPFILE: u64 = 0o20000000;
 const O_META: u64 = 0o2104400;
 
 const S_IFMT: u32 = 0o170000;
+const S_IFIFO: u32 = 0o010000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
@@ -433,6 +434,10 @@ impl Lookup<'_> {
         self.len = read_fd_path(fd, self.host)?;
         let host = &self.host[..self.len];
         let named = below(self.shared.rootfs.get(), host).is_some() && !host.ends_with(DELETED);
+        // It may stand for a camera or a controller.
+        if !named && host[0] == b'/' && fields.mode(to) & S_IFMT == S_IFIFO {
+            return Err(Slow);
+        }
         let links = if self.has_links() {
             Some(self.count()?)
         } else {

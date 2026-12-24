@@ -11,8 +11,8 @@ public class KeyboardAccessibilityService extends AccessibilityService {
 
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
-        return nativeOnKeyEvent(event.getAction(), event.getKeyCode(), event.getScanCode(),
-                event.getEventTime())
+        return nativeOnKeyEvent(event.getDeviceId(), event.getAction(), event.getKeyCode(),
+                event.getScanCode(), event.getEventTime())
             || super.onKeyEvent(event);
     }
 
@@ -23,5 +23,5 @@ public class KeyboardAccessibilityService extends AccessibilityService {
     public void onInterrupt() {}
 
     private static native boolean nativeOnKeyEvent(
-        int action, int keyCode, int scanCode, long time);
+        int device, int action, int keyCode, int scanCode, long time);
 }

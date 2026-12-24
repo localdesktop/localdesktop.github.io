@@ -1,6 +1,7 @@
 //! The app's main loop, on top of `android-activity`: hands window, input and [`AppUserEvent`]s to
 //! [`PolarBearApp`], and sleeps in between.
 
+use std::array;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -22,6 +23,7 @@ use crate::android::{
     accessibility::{is_for_android, is_new_key},
     bridges,
     clipboard::AndroidDrag,
+    controllers,
     desktop::{scancode, system, Content, Selection, PHONE},
     external_display::{Pen, PointerEvent},
     utils::ndk::call_java,
@@ -232,6 +234,9 @@ impl EventLoop {
                     return InputStatus::Unhandled;
                 }
                 let pressed = key.action() == KeyAction::Down;
+                if controllers::on_key(key.device_id(), code, pressed) {
+                    return InputStatus::Handled;
+                }
                 // Android would leave the desktop.
                 if code == Keycode::Back {
                     if !pressed {
@@ -253,6 +258,11 @@ impl EventLoop {
             InputEvent::MotionEvent(motion) => {
                 // Samsung DeX reports its trackpad as a finger, but its source as a mouse.
                 let pointer = motion.pointer_at_index(motion.pointer_index());
+                if motion.source() == Source::Joystick {
+                    let at = |axis| pointer.axis_value(Axis::from(axis as u32));
+                    controllers::on_motion(motion.device_id(), array::from_fn(at));
+                    return InputStatus::Handled;
+                }
                 let mouse = pointer.tool_type() != ToolType::Finger || is_mouse(motion);
                 self.notice_edge(mouse.then(|| pointer.y()));
                 if mouse {

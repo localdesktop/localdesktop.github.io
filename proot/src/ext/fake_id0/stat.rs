@@ -5,7 +5,7 @@ use super::{fd_host_path, in_rootfs, target, Meta, MetaPath, PerSyscall};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::{camera, link2symlink};
+use crate::ext::{camera, controller, link2symlink};
 use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
@@ -69,12 +69,13 @@ pub fn exit_stat(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall, ret: i64) {
     } else {
         target(t, sc, Some(1), 0)
     };
-    if let Some(number) = host.as_ref().and_then(|h| camera::number_of(&ctx.cfg, h)) {
+    let device = |h| camera::number_of(&ctx.cfg, h).or_else(|| controller::number_of(&ctx.cfg, h));
+    if let Some((major, minor)) = host.as_deref().and_then(device) {
         mode = libc::S_IFCHR | 0o660;
         let _ = if statx {
-            mem::write_pod(t.pid, addr + STATX_RDEV, &[camera::MAJOR, number])
+            mem::write_pod(t.pid, addr + STATX_RDEV, &[major, minor])
         } else {
-            let device = libc::makedev(camera::MAJOR, number);
+            let device = libc::makedev(major, minor);
             mem::write_pod(t.pid, addr + STAT_RDEV, &device)
         };
     }

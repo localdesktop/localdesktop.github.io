@@ -1,6 +1,6 @@
 use super::{account::Account, desktops};
 use crate::android::{
-    camera,
+    camera, controllers,
     desktop::{
         gpu::{chip_for_mesa, has_gpu, GPU},
         UDMABUF,
@@ -102,7 +102,7 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
     } else if desktops::chosen().command.is_some() {
         process.arg(format!("--bind={UDMABUF}:/dev/udmabuf"));
     }
-    process.args(camera::binds());
+    process.args(camera::binds()).args(controllers::binds());
     for (fake, real, _) in FAKE_FILES {
         process.arg(format!("--bind={root}/{fake}:{real}"));
     }
@@ -119,7 +119,9 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
         // Android SELinux blocks open("/proc/self/fd/N", O_RDONLY) on memfd, so Firefox's
         // parent falls back to /dev/shm while content processes skip that probe and check
         // memfd seals (F_GET_SEALS), crashing every tab since Mozilla Bug 2045119.
-        .arg("MOZ_SHM_NO_SEALS=1");
+        .arg("MOZ_SHM_NO_SEALS=1")
+        // libudev has to believe that our `/sys/class/input` is the kernel's.
+        .arg("SYSTEMD_DEVICE_VERIFY_SYSFS=0");
     if user.is_some() {
         process.args(["runuser", "-u", name, "--"]);
     }

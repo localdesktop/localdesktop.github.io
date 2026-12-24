@@ -79,6 +79,8 @@ fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
         values.iter().map(check).collect()
     };
     let mut ioctl = is(1, ext::ioctl::trapped_requests());
+    // See `ext::controller`.
+    ioctl.push((off_arg(1), 0xff00, u32::from(b'E') << 8));
     let mut mmap = Vec::new();
     if gpu {
         ioctl.push((off_arg(1), 0xff00, u32::from(b'd') << 8));

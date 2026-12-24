@@ -9,6 +9,7 @@ pub mod android {
     pub mod bridges;
     pub mod camera;
     pub mod clipboard;
+    pub mod controllers;
     pub mod device_lock;
     pub mod external_display;
     pub mod microphone;

@@ -71,7 +71,7 @@ use crate::{
         app::event_loop::{
             Touch, WindowEvent, BTN_EXTRA, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
         },
-        clipboard, device_lock,
+        clipboard, controllers, device_lock,
         external_display::{self, PointerEvent},
         printing,
         proot::{account, desktops},
@@ -867,6 +867,7 @@ impl Desktop {
     fn route_keys(&mut self) {
         let ours = self.shell.takes_keys(&self.server);
         if std::mem::replace(&mut self.takes_keys, ours) != ours {
+            controllers::set_heard(!ours);
             if ours {
                 let held: Vec<_> = self.server.seat.held().collect();
                 held.into_iter()
@@ -945,6 +946,7 @@ impl Desktop {
         for key in self.server.seat.keys.clone() {
             self.key(key, false);
         }
+        controllers::let_go();
     }
 
     /// All events are handled: answer clients, draw what they changed, and return when something

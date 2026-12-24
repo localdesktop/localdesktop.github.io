@@ -17,6 +17,7 @@ use ndk::native_window::NativeWindow;
 use crate::android::{
     accessibility::is_new_key,
     app::event_loop::{send_event, AppUserEvent},
+    controllers,
     desktop::scancode,
     utils::ndk::call_java,
 };
@@ -182,13 +183,17 @@ pub extern "system" fn Java_io_github_localdesktop_ExternalDisplay_nativeOnPoint
 pub extern "system" fn Java_io_github_localdesktop_TrackpadControls_nativeOnKey(
     _env: JNIEnv,
     _class: JClass,
+    device: jint,
     down: jboolean,
     key_code: jint,
     scan_code: jint,
     time: jlong,
 ) {
-    let pressed = down == JNI_TRUE;
-    if let Some(scancode) = scancode(Keycode::from(key_code as u32), scan_code) {
+    let (key, pressed) = (Keycode::from(key_code as u32), down == JNI_TRUE);
+    if controllers::on_key(device, key, pressed) {
+        return;
+    }
+    if let Some(scancode) = scancode(key, scan_code) {
         if is_new_key(scan_code, pressed, time) {
             send_event(AppUserEvent::Key { scancode, pressed });
         }

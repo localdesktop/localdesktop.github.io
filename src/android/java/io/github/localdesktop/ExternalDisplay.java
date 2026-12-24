@@ -267,6 +267,11 @@ public final class ExternalDisplay {
             return true;
         }
 
+        @Override
+        public boolean dispatchGenericMotionEvent(MotionEvent event) {
+            return Controllers.take(event) || super.dispatchGenericMotionEvent(event);
+        }
+
         /** `pressing`: a touch event, which Android only sends while something is pressed. */
         private boolean onPointer(MotionEvent event, boolean pressing) {
             int buttons = event.getButtonState();
