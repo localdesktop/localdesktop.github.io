@@ -158,7 +158,7 @@ fn package_name(record: &str) -> Option<&str> {
 const CUT_SHORT: &str = "0-0";
 
 /// The installed packages, from pacman's own records: asking pacman takes a start of PRoot.
-fn installed() -> HashSet<String> {
+pub fn installed() -> HashSet<String> {
     let records = fs::read_dir(package_records()).into_iter().flatten();
     records
         .flatten()

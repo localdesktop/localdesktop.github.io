@@ -2586,6 +2586,7 @@ dependencies = [
  "sentry",
  "serde",
  "serde_json",
+ "sha2",
  "skrifa 0.49.0",
  "str0m",
  "tar",

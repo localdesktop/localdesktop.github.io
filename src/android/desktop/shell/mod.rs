@@ -12,11 +12,13 @@ pub mod icons;
 pub mod in_use;
 pub mod launcher;
 pub mod layout;
+mod markdown;
 mod notices;
 pub mod pan;
-mod phone;
+pub mod phone;
 mod quit;
-mod screenshot;
+mod results;
+pub mod screenshot;
 pub mod shortcuts;
 mod spaces;
 mod split;
@@ -52,6 +54,7 @@ use super::{
     android_apps,
     apps::{
         files::{self, Browser},
+        settings::Page,
         OurApp,
     },
     entries::{self, Entries},
@@ -66,11 +69,12 @@ use super::{
     windows::{Content, Grab, Placement, WindowId},
 };
 use crate::android::{
-    bridges::{self, Bridge},
+    bridges::{self, Bridge, Door},
     external_display,
 };
 
 /// What the parts of the shell and our apps ask for. It happens once everything is drawn.
+#[derive(Clone)]
 pub enum Action {
     Raise(WindowId),
     Close(WindowId),
@@ -102,8 +106,16 @@ pub enum Action {
     StartInAndroid(String),
     /// Do this once Android lets us: see `bridges::connect`.
     Connect(Bridge, Option<Box<Action>>),
+    /// Show this page of Android's settings.
+    Door(&'static Door),
+    /// Show this page of our settings.
+    ShowSettings(Page),
+    /// Keep the app with this id in the dock, or not anymore.
+    Pin(String),
     /// Press keys such as "Ctrl+C" in the window with the focus.
     Press(String),
+    /// Put this on the clipboard, unless it is there already, and into the window with the focus.
+    Paste(Option<Selection>),
     /// Put this on the clipboard, or empty it.
     Copy(Option<Selection>),
     /// End everything, and start again with the same windows.
@@ -119,6 +131,7 @@ pub enum Action {
     ShowOnDesktop(Option<String>),
     /// Put the app with this id there, or take it away.
     ToggleIcon(String),
+    Do(fn(&mut Shell, &mut Server)),
 }
 
 /// What the parts of the shell and our apps have in common.
@@ -140,6 +153,8 @@ pub struct Shared {
     pub recorded: Option<String>,
     /// The windows of apps that don't answer.
     pub hanging: Vec<WindowId>,
+    /// What Settings has to show.
+    pub settings_page: Option<Page>,
 }
 
 /// Of the apps it opens again: Android ends us if we have more than 32 processes.
@@ -224,6 +239,7 @@ impl Shell {
                 records: false,
                 recorded: None,
                 hanging: Vec::new(),
+                settings_page: None,
             },
             menus_on: PHONE,
             resizes: false,
@@ -233,7 +249,7 @@ impl Shell {
             slides: Slides::default(),
             bar: Bar::default(),
             dock: Dock::default(),
-            launcher: Launcher::default(),
+            launcher: Launcher::new(),
             switcher: Switcher::default(),
             notices,
             shortcuts: Shortcuts::default(),
@@ -607,7 +623,33 @@ impl Shell {
             Action::Connect(bridge, then) => {
                 bridges::connect(&self.shared.android_app, bridge, then.map(|it| *it));
             }
+            Action::Door(door) => bridges::open(&self.shared.android_app, door),
+            Action::ShowSettings(page) => {
+                self.shared.settings_page = Some(page);
+                self.act(Action::Open(OurApp::Settings), server);
+            }
+            Action::Pin(id) => {
+                let pinned = &mut self.shared.settings.pinned;
+                match pinned.iter().position(|it| *it == id) {
+                    Some(at) => _ = pinned.remove(at),
+                    None => pinned.push(id),
+                }
+            }
             Action::Press(keys) => self.presses.push(keys),
+            Action::Paste(what) => {
+                if what.is_some() {
+                    server.select(what);
+                }
+                let in_terminal = server.focused_window().is_some_and(|it| {
+                    let entry = self.shared.entries.of_window(&it.app_id);
+                    it.app_id == "terminal" || entry.is_some_and(|it| it.is_terminal)
+                });
+                let keys = match in_terminal {
+                    true => "Ctrl+Shift+V",
+                    false => "Ctrl+V",
+                };
+                self.presses.push(keys.into());
+            }
             Action::Copy(what) => server.select(what),
             Action::Restart => {
                 self.keep_open(server, true);
@@ -633,6 +675,7 @@ impl Shell {
                     icons.toggle_app(app);
                 }
             }
+            Action::Do(what) => what(self, server),
         }
         server.stale_layout = true;
     }

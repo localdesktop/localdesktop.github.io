@@ -1,7 +1,8 @@
 //! The apps that come with the desktop. They run in this process, not in Linux.
 
+mod extensions;
 pub mod files;
-mod settings;
+pub mod settings;
 mod terminal;
 
 use std::{
@@ -59,6 +60,7 @@ pub trait App {
     }
 }
 
+#[derive(Clone)]
 pub enum OurApp {
     /// With a command to run instead of the shell. Its window stays open if that fails.
     Terminal(Option<String>),

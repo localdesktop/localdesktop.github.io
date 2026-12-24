@@ -272,7 +272,7 @@ impl Tab {
     /// Show what has these words in its name. Without any, everything is there again.
     pub fn search_for(&mut self, words: String, dotfiles: bool, tools: &Tools) {
         self.deeper = (!words.is_empty())
-            .then(|| Search::start(&self.place, words.to_lowercase(), dotfiles, tools));
+            .then(|| Search::start(&self.place, words.to_lowercase(), dotfiles, false, tools));
         self.search = Some(words);
         self.selected.clear();
         self.reveal = true;

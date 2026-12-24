@@ -134,7 +134,7 @@ impl Shell {
         }
     }
 
-    pub(super) fn open_list(&mut self, server: &Server) {
+    pub fn open_list(&mut self, server: &Server) {
         let list = Arc::new(Mutex::new(self.running(server, &[])));
         let weak = Arc::downgrade(&list);
         self.list = Some(list);

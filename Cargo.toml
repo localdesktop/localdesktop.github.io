@@ -61,17 +61,18 @@ reqwest = { version = "0.12.20", default-features = false, features = [
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 tar = "0.4.43"
 xz2 = { version = "0.1.7", features = ["static"] }
+sha2 = { version = "0.11", default-features = false }
 
 [target.'cfg(not(target_os = "android"))'.dependencies] # Deps of build_docs
 typst-as-lib = { version = "0.15", features = ["typst-kit-fonts", "typst-kit-embed-fonts"] }
 typst-pdf = "0.14"
-pulldown-cmark = { version = "0.12", default-features = false }
 regex = "1"
 anyhow = "1.0.68"
 
 [dependencies] # Deps used for both target
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 log = "0.4"
+pulldown-cmark = { version = "0.12", default-features = false }
 qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

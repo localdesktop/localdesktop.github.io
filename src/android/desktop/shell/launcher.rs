@@ -1,47 +1,79 @@
-//! All apps, to search and start.
+//! All apps, and a field to search everything: see `search`.
 
 use std::sync::Arc;
 
 use egui::{
-    emath::easing, pos2, vec2, Align2, Area, Color32, Context, Event, Frame, Id, Key, Modifiers,
-    Order, Popup, Rect, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2,
+    emath::easing, lerp, pos2, vec2, Align2, Area, Color32, Context, Event, EventFilter, Frame, Id,
+    Key, Modifiers, Order, Popup, Rect, ScrollArea, Sense, TextEdit, Ui, UiBuilder, Vec2,
 };
 
-use super::{icons, theme, widgets, Action, Shared};
+use super::{clipboard::Before, icons, results::Details, theme, widgets, Action, Shared};
 use crate::android::desktop::{
     apps::files,
     entries::{is_new_window, Entry},
     pictures,
+    search::Search,
     server::Server,
+    settings::Settings,
     windows::{Content, Window, WindowId},
 };
 
 /// Seconds to come and go.
 const ANIMATION: f32 = 0.14;
 const SIZE: Vec2 = vec2(600.0, 480.0);
-const MARGIN: f32 = 12.0;
+/// With what there is to read about the chosen one next to the list.
+const WIDE: f32 = 920.0;
+pub(super) const MARGIN: f32 = 12.0;
 const FIELD: f32 = 40.0;
 const TILE: Vec2 = vec2(100.0, 104.0);
 const PICTURE: f32 = 48.0;
 /// Above the apps of Android.
 const TITLE: f32 = 36.0;
 
-#[derive(Default)]
 pub struct Launcher {
     pub open: bool,
     was_open: bool,
     /// The id of the one it opened on.
     pub screen: i32,
-    query: String,
-    /// Chosen with the arrow keys, or the first one that was found.
+    pub(super) search: Search,
+    pub(super) query: String,
+    /// The app chosen with the arrow keys.
     selected: Option<usize>,
-    /// It has to come into view.
-    scrolls: bool,
+    /// The same of what was found, where one always is.
+    pub(super) row: usize,
+    /// Enter was pressed in the pass of the last letter, which wasn't looked for yet.
+    enters: bool,
+    /// All about one of them, instead of the others.
+    pub(super) details: Option<Details>,
+    /// What is chosen has to come into view.
+    pub(super) scrolls: bool,
+    before: Option<Before>,
     /// The scale the pictures were asked for at.
     prepared: f32,
 }
 
+pub(super) fn field() -> Id {
+    Id::unique("launcher search")
+}
+
 impl Launcher {
+    pub fn new() -> Self {
+        Self {
+            open: false,
+            was_open: false,
+            screen: 0,
+            search: Search::new(),
+            query: String::new(),
+            selected: None,
+            row: 0,
+            enters: false,
+            details: None,
+            scrolls: false,
+            before: None,
+            prepared: 0.0,
+        }
+    }
+
     pub fn show(&mut self, ctx: &Context, server: &Server, shared: &mut Shared) {
         let opened = self.open && !self.was_open;
         self.was_open = self.open;
@@ -50,8 +82,10 @@ impl Launcher {
             ctx.animate_bool_with_time_and_easing(id, self.open, ANIMATION, easing::cubic_out);
         if opened {
             self.screen = server.pointer_screen().id;
-            self.clear();
+            self.before = Some(Before::new(ctx));
             shared.entries.refresh(ctx);
+            self.search.open(ctx, shared);
+            self.clear();
         }
         let scale = ctx.pixels_per_point();
         if std::mem::replace(&mut self.prepared, scale) != scale {
@@ -61,13 +95,15 @@ impl Launcher {
             }
         }
         if shown == 0.0 {
-            return;
+            return self.search.rest(ctx);
         }
 
         let screen = server.screen(self.screen);
         let area = screen.work_area();
         let room = area.shrink(theme::GAP);
-        let size = room.size().min(SIZE);
+        let wide = room.width() >= WIDE && self.is_wide();
+        let wide = ctx.animate_bool_with_time(id.with("wide"), wide, ANIMATION);
+        let size = vec2(lerp(SIZE.x..=WIDE, wide), SIZE.y).min(room.size());
         let corner = pos2(room.center().x - size.x / 2.0, room.bottom() - size.y);
         let sheet = Rect::from_min_size(screen.snap(corner), size);
         let up = server.lift(screen, sheet.expand(theme::GAP), 0.0);
@@ -97,12 +133,24 @@ impl Launcher {
                 // A click on the dock may come from a finger, which has no keys to type with.
                 let by_key = opened && !ctx.input(|it| it.pointer.any_released());
                 let asked = shared.actions.len();
-                self.content(&mut ui, inner, shared, by_key);
-                self.open &= shared.actions.len() == asked;
+                self.content(&mut ui, inner, server, shared, by_key);
+                let stays = |it: &Action| matches!(it, Action::Pin(_));
+                self.open &= shared.actions[asked..].iter().all(stays);
             });
+        // Now, since something may be pasted next.
+        if let Some(before) = self.before.take_if(|_| !self.open) {
+            before.give_back(ctx, field());
+        }
     }
 
-    fn content(&mut self, ui: &mut Ui, rect: Rect, shared: &mut Shared, focus: bool) {
+    fn content(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        server: &Server,
+        shared: &mut Shared,
+        focus: bool,
+    ) {
         let (field, grid) = rect.split_top_bottom_at_y(rect.top() + FIELD);
         let grid = grid.with_min_y(grid.top() + 8.0);
         // Scrolls out of sight at the edge of the sheet, not above it.
@@ -111,15 +159,14 @@ impl Launcher {
         if self.open && !Popup::is_any_open(ui.ctx()) {
             self.keys(ui, shared, columns, focus);
         }
-        self.search(ui, field);
-        let (found, linux) = self.found(shared);
-        if found.is_empty() {
-            let color = theme::palette(ui.visuals()).muted;
-            let (at, align) = (grid.center(), Align2::CENTER_CENTER);
-            ui.painter()
-                .text(at, align, "No apps found", theme::font(), color);
-            return;
+        self.field(ui, field);
+        if self.searches() {
+            if self.search.update(ui.ctx(), &self.query, server, shared) {
+                (self.row, self.details, self.scrolls) = (0, None, true);
+            }
+            return self.results(ui, grid, shared);
         }
+        let (found, linux) = all(shared);
 
         let tile = vec2(grid.width() / columns as f32, TILE.y);
         let top = |row: usize| {
@@ -158,7 +205,6 @@ impl Launcher {
 
     /// The keys that don't type.
     fn keys(&mut self, ui: &mut Ui, shared: &mut Shared, columns: usize, focus: bool) {
-        let field = Id::unique("launcher search");
         let types = |it: &Event| {
             matches!(
                 it,
@@ -170,14 +216,22 @@ impl Launcher {
                     }
             )
         };
-        if focus || ui.input(|it| it.events.iter().any(types)) {
-            ui.memory_mut(|it| it.request_focus(field));
+        let typed = ui.input(|it| it.events.iter().any(types));
+        if focus || typed {
+            ui.memory_mut(|it| it.request_focus(field()));
         }
         let pressed = |ui: &Ui, key| ui.input_mut(|it| it.consume_key(Modifiers::NONE, key));
+        let now = pressed(ui, Key::Enter);
+        let enter = std::mem::replace(&mut self.enters, now && typed) || now && !typed;
+        if self.enters {
+            ui.request_repaint();
+        }
+        if self.searches() {
+            return self.result_keys(ui, shared, enter);
+        }
         if pressed(ui, Key::Escape) {
             self.open = false;
         }
-        let start = pressed(ui, Key::Enter);
         let (mut by, mut rows) = (0, 0);
         for (key, step, row) in [
             (Key::ArrowLeft, -1, 0),
@@ -189,10 +243,10 @@ impl Launcher {
                 (by, rows) = (by + step, rows + row);
             }
         }
-        if by == 0 && rows == 0 && !start {
+        if by == 0 && rows == 0 && !enter {
             return;
         }
-        let (found, linux) = self.found(shared);
+        let (found, linux) = all(shared);
         let last = found.len().saturating_sub(1);
         if by != 0 || rows != 0 {
             let next = self.selected.map_or(0, |it| {
@@ -207,32 +261,65 @@ impl Launcher {
             self.selected = Some(next);
             self.scrolls = true;
         }
-        if start {
+        if enter {
             if let Some(entry) = found.get(self.selected.unwrap_or(0)) {
                 shared.actions.push(entry.start(None));
             }
         }
     }
 
-    fn search(&mut self, ui: &mut Ui, rect: Rect) {
+    /// Something was typed, or only one source is asked.
+    fn searches(&self) -> bool {
+        !self.query.trim().is_empty() || self.search.only.is_some()
+    }
+
+    fn field(&mut self, ui: &mut Ui, rect: Rect) {
         let palette = theme::palette(ui.visuals());
         ui.painter()
             .rect_filled(rect, theme::SMALL_CORNER, palette.soft);
-        let symbol = pos2(rect.left() + 20.0, rect.center().y);
-        icons::paint(ui, "search", symbol, 18.0, palette.muted);
-        let text = rect
+        let mut text = rect
             .with_min_x(rect.left() + 38.0)
             .with_max_x(rect.right() - 44.0);
+        let symbol = pos2(rect.left() + 20.0, rect.center().y);
+        if let Some((_, source)) = &self.search.only {
+            let name = self.search.pages.last().map_or(source, |it| &it.0);
+            let (font, color) = (theme::small_font(), palette.on_chosen);
+            let name = widgets::line(ui, name.clone(), font, color, text.width() / 2.0);
+            let size = name.size() + vec2(16.0, 8.0);
+            let chip = Align2::LEFT_CENTER.align_size_within_rect(size, text);
+            ui.painter()
+                .rect_filled(chip, theme::SMALL_CORNER, palette.chosen);
+            ui.painter().galley(chip.min + vec2(8.0, 4.0), name, color);
+            text.min.x = chip.right() + 8.0;
+            let button = Rect::from_center_size(symbol, vec2(36.0, 36.0));
+            let back = |ui: &mut Ui| widgets::icon_button(ui, "back", "Back");
+            if ui.put(button, back).clicked() {
+                self.search.leave();
+            }
+        } else {
+            icons::paint(ui, "search", symbol, 18.0, palette.muted);
+        }
         let edit = TextEdit::singleline(&mut self.query)
-            .id(Id::unique("launcher search"))
+            .id(field())
             .hint_text("Search")
             .frame(Frame::NONE)
+            // These don't leave the field.
+            .event_filter(EventFilter {
+                tab: true,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            })
             .align(Align2::LEFT_CENTER);
         if ui.put(text, edit).changed() {
-            self.selected = (!self.query.is_empty()).then_some(0);
-            self.scrolls = true;
+            self.selected = None;
+            if let Some((word, rest)) = self.query.split_once(' ') {
+                if self.search.enter(word) {
+                    self.query = rest.into();
+                }
+            }
         }
-        if !self.query.is_empty() {
+        if !self.query.is_empty() || self.search.only.is_some() {
             let button =
                 Rect::from_center_size(rect.right_center() - vec2(22.0, 0.0), vec2(36.0, 36.0));
             if ui
@@ -248,26 +335,29 @@ impl Launcher {
 
     fn clear(&mut self) {
         self.query.clear();
+        self.search.close();
+        self.details = None;
         self.selected = None;
+        self.enters = false;
         self.scrolls = true;
-    }
-
-    /// The best ones first, and how many of them are for Linux. Those of Android follow.
-    fn found(&self, shared: &Shared) -> (Vec<Arc<Entry>>, usize) {
-        let query = self.query.trim().to_lowercase();
-        let mut found = best(shared.entries.all(), &query);
-        let linux = found.len();
-        found.extend(best(&shared.entries.android, &query));
-        (found, linux)
     }
 }
 
-/// Apps that fit, the best ones first.
-pub fn best(entries: &[Arc<Entry>], query: &str) -> Vec<Arc<Entry>> {
-    let fits = entries.iter();
-    let mut found: Vec<_> = fits.filter_map(|it| Some((it.rank(query)?, it))).collect();
-    found.sort_by_key(|(rank, _)| *rank);
-    found.into_iter().map(|(_, it)| it.clone()).collect()
+/// And how many of them are for Linux. Those of Android follow.
+fn all(shared: &Shared) -> (Vec<Arc<Entry>>, usize) {
+    let mut all = shared.entries.all().to_vec();
+    let linux = all.len();
+    all.extend_from_slice(&shared.entries.android);
+    (all, linux)
+}
+
+/// Keep it in the dock, or not anymore.
+pub fn pin(entry: &Entry, settings: &Settings) -> (&'static str, Action) {
+    let name = match settings.pinned.contains(&entry.id) {
+        true => "Remove from dock",
+        false => "Keep in dock",
+    };
+    (name, Action::Pin(entry.id.clone()))
 }
 
 /// The row and the column of an app. Those of Android start in a new row.
@@ -319,19 +409,9 @@ fn entry_menu(ui: &mut Ui, entry: &Entry, is_open: bool, shared: &mut Shared) {
             shared.actions.push(entry.run(command, None));
         }
     }
-    let pinned = &mut shared.settings.pinned;
-    let is_pinned = pinned.contains(&entry.id);
-    let text = if is_pinned {
-        "Remove from dock"
-    } else {
-        "Keep in dock"
-    };
+    let (text, action) = pin(entry, &shared.settings);
     if widgets::menu_item(ui, text) {
-        if is_pinned {
-            pinned.retain(|it| *it != entry.id);
-        } else {
-            pinned.push(entry.id.clone());
-        }
+        shared.actions.push(action);
     }
     if let Some(is_there) = files::has_icon(&shared.settings, &entry.id) {
         let text = match is_there {

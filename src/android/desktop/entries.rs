@@ -157,24 +157,6 @@ impl Entry {
         let words: Vec<_> = words.iter().map(quote).collect();
         words.join(" ")
     }
-
-    /// How well it fits what someone types, best first. `query` is in lowercase.
-    pub fn rank(&self, query: &str) -> Option<usize> {
-        let name = self.name.to_lowercase();
-        let starts = |text: &str| {
-            let mut words = text.split(|it: char| !it.is_alphanumeric());
-            words.any(|word| word.starts_with(query))
-        };
-        let more = |it: &String| starts(&it.to_lowercase()) || it.to_lowercase().starts_with(query);
-        [
-            name.starts_with(query),
-            starts(&name),
-            name.contains(query),
-            self.keywords.iter().any(more),
-        ]
-        .iter()
-        .position(|fits| *fits)
-    }
 }
 
 pub fn is_new_window(action: &str) -> bool {

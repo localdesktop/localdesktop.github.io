@@ -48,10 +48,30 @@ pub struct Panel {
     types: bool,
     /// The window in front.
     window: Option<WindowId>,
-    /// What had the keys in it, if it is ours, and gets them back with the text selected in there.
-    before: Option<(Id, Option<TextEditState>)>,
+    before: Before,
     /// Once they are drawn.
     pictures: HashMap<u64, Arc<OnceLock<Option<TextureHandle>>>>,
+}
+
+/// What had the keys, if it is ours, and gets them back with the text selected in there.
+pub struct Before(Option<(Id, Option<TextEditState>)>);
+
+impl Before {
+    pub fn new(ctx: &Context) -> Self {
+        let focused = ctx.memory(|it| it.focused());
+        Self(focused.map(|it| (it, TextEditState::load(ctx, it))))
+    }
+
+    /// Unless something other than `now` has them.
+    pub fn give_back(self, ctx: &Context, now: Id) {
+        let focused = ctx.memory(|it| it.focused());
+        if let Some((widget, text)) = self.0.filter(|_| focused.is_none_or(|it| it == now)) {
+            ctx.memory_mut(|it| it.request_focus(widget));
+            if let Some(text) = text {
+                text.store(ctx, widget);
+            }
+        }
+    }
 }
 
 enum Command {
@@ -98,7 +118,6 @@ impl Shell {
             parent: Align2::CENTER_CENTER,
             child: Align2::CENTER_CENTER,
         };
-        let focused = self.ctx.memory(|it| it.focused());
         self.clipboard = Some(Panel {
             anchor: match cursor.or(self.has_mouse.then_some(pointer)) {
                 Some(anchor) => (anchor, RectAlign::BOTTOM_START),
@@ -112,7 +131,7 @@ impl Shell {
             // A finger would bring up Android's keyboard with it.
             types: by_key || self.has_mouse,
             window: server.focus,
-            before: focused.map(|it| (it, TextEditState::load(&self.ctx, it))),
+            before: Before::new(&self.ctx),
             pictures: HashMap::new(),
         });
         server.close_popups(None);
@@ -163,19 +182,8 @@ impl Shell {
         match asked {
             Some(Command::Paste(entry)) => {
                 Popup::close_id(ctx, id());
-                if entry.id != 0 {
-                    let what = Some(Selection::Ours(entry.content));
-                    shared.actions.push(Action::Copy(what));
-                }
-                let in_terminal = server.focused_window().is_some_and(|it| {
-                    let entry = shared.entries.of_window(&it.app_id);
-                    it.app_id == "terminal" || entry.is_some_and(|it| it.is_terminal)
-                });
-                let keys = match in_terminal {
-                    true => "Ctrl+Shift+V",
-                    false => "Ctrl+V",
-                };
-                shared.actions.push(Action::Press(keys.into()));
+                let what = (entry.id != 0).then_some(Selection::Ours(entry.content));
+                shared.actions.push(Action::Paste(what));
             }
             Some(Command::Pin(id)) => {
                 shared.history.toggle_pin(id);
@@ -193,15 +201,10 @@ impl Shell {
             ctx.request_repaint();
         }
         if !is_open(ctx) {
-            let focused = ctx.memory(|it| it.focused());
-            let is_free = panel.window == server.focus && focused.is_none_or(|it| it == search());
-            if let Some((widget, text)) = panel.before.take().filter(|_| is_free) {
-                ctx.memory_mut(|it| it.request_focus(widget));
-                if let Some(text) = text {
-                    text.store(ctx, widget);
-                }
+            let panel = self.clipboard.take();
+            if let Some(panel) = panel.filter(|it| it.window == server.focus) {
+                panel.before.give_back(ctx, search());
             }
-            self.clipboard = None;
         }
     }
 }

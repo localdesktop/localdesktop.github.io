@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     fs, io,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -11,6 +12,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::{
     apps::files::{Sort, View},
+    search::extension::Changes,
     session,
     shell::{
         frame::CONTROLS,
@@ -74,6 +76,8 @@ pub struct Settings {
     pub desktop_sort: Sort,
     /// Linux could show notifications on the phone, and the user knows.
     pub knows_notify: bool,
+    /// Those of search, by their ids.
+    pub extensions: BTreeMap<String, Changes>,
 }
 
 /// The accent of the phone, or the layout of its keyboard.
@@ -117,6 +121,7 @@ impl Default for Settings {
             desktop: None,
             desktop_sort: Sort::default(),
             knows_notify: false,
+            extensions: BTreeMap::new(),
         }
     }
 }
@@ -138,7 +143,11 @@ pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
 
 pub fn save(name: &str, what: &impl Serialize) {
     let Some(path) = path(name) else { return };
-    let write = || replace(&path, serde_json::to_vec_pretty(what)?);
+    let write = || {
+        replace(&path, serde_json::to_vec_pretty(what)?)?;
+        // Extensions of search may need passwords.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+    };
     if let Err(error) = write() {
         log::warn!("Failed to save {name}: {error}");
     }

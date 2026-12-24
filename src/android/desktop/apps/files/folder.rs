@@ -6,7 +6,7 @@ use std::{
     os::fd::OwnedFd,
     path::{Path, PathBuf},
     sync::{
-        mpsc::{channel, Receiver, Sender},
+        mpsc::{channel, Receiver, Sender, TryRecvError},
         Arc,
     },
     thread,
@@ -299,17 +299,23 @@ fn wait_for_change(inotify: &OwnedFd) -> bool {
 /// Looks through all folders in a folder, until it is dropped.
 pub struct Search {
     pub found: Vec<File>,
+    pub done: bool,
     news: Receiver<Vec<File>>,
 }
 
 impl Search {
-    /// `words` in lower case. What is in the folder itself is known already.
-    pub fn start(folder: &Path, words: String, dotfiles: bool, tools: &Tools) -> Self {
+    /// `words` in lower case. `all`: also what is in the folder itself.
+    pub fn start(folder: &Path, words: String, dotfiles: bool, all: bool, tools: &Tools) -> Self {
         let (sender, news) = channel();
         let (folder, tools) = (folder.to_owned(), tools.clone());
-        thread::spawn(move || search(&folder, &words, dotfiles, &tools, &sender));
+        thread::spawn(move || {
+            search(&folder, &words, dotfiles, all, &tools, &sender);
+            drop(sender);
+            tools.ctx.request_repaint();
+        });
         Self {
             found: Vec::new(),
+            done: false,
             news,
         }
     }
@@ -317,14 +323,26 @@ impl Search {
     /// Returns whether there is more.
     pub fn update(&mut self) -> bool {
         let before = self.found.len();
-        self.found.extend(self.news.try_iter().flatten());
+        self.done = loop {
+            match self.news.try_recv() {
+                Ok(new) => self.found.extend(new),
+                Err(error) => break error == TryRecvError::Disconnected,
+            }
+        };
         self.found.len() != before
     }
 }
 
-fn search(folder: &Path, words: &str, dotfiles: bool, tools: &Tools, sender: &Sender<Vec<File>>) {
+fn search(
+    folder: &Path,
+    words: &str,
+    dotfiles: bool,
+    all: bool,
+    tools: &Tools,
+    sender: &Sender<Vec<File>>,
+) {
     let mut folders = vec![folder.to_owned()];
-    let mut next = Vec::new();
+    let (mut next, mut last) = (Vec::new(), Vec::new());
     let mut count = 0;
     while !folders.is_empty() && count < MAX_FOUND {
         for inner in folders.drain(..) {
@@ -333,7 +351,7 @@ fn search(folder: &Path, words: &str, dotfiles: bool, tools: &Tools, sender: &Se
                 if file.is_dotfile() && !dotfiles {
                     continue;
                 }
-                let fits = inner != folder && file.name.to_lowercase().contains(words);
+                let fits = (all || inner != folder) && file.name.to_lowercase().contains(words);
                 if fits && count < MAX_FOUND {
                     if let Some(mut it) = tools.describe(&file.path) {
                         let path = file.path.strip_prefix(folder).unwrap_or(&file.path);
@@ -347,7 +365,10 @@ fn search(folder: &Path, words: &str, dotfiles: bool, tools: &Tools, sender: &Se
                     .iter()
                     .any(|it| file.path.starts_with(it));
                 if file.is_folder && !file.is_link && !system {
-                    next.push(file.path);
+                    // Android takes longer to read its own.
+                    let is_shared = tools.linux.shared.contains(&file.path);
+                    let folders = if is_shared { &mut last } else { &mut next };
+                    folders.push(file.path);
                 }
             }
             let is_new = !found.is_empty();
@@ -361,5 +382,8 @@ fn search(folder: &Path, words: &str, dotfiles: bool, tools: &Tools, sender: &Se
         }
         // Those further down come later.
         folders.append(&mut next);
+        if folders.is_empty() {
+            folders.append(&mut last);
+        }
     }
 }

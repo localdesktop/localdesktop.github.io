@@ -35,12 +35,8 @@ const fn shortcut(name: &'static str, keys: &'static str, act: Act) -> Shortcut 
 pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(
         "Applications",
-        "Super",
-        Act::Do(|shell, _| {
-            egui::Popup::close_all(&shell.ctx);
-            shell.switcher.open = false;
-            shell.launcher.open = !shell.launcher.open;
-        }),
+        "Super Super+Space",
+        Act::Do(|shell, _| shell.toggle_launcher()),
     ),
     shortcut("All windows", "Super+Tab Super+W", Act::Do(Shell::overview)),
     shortcut("Switch windows", "Alt+Tab", Act::Switch { in_app: false }),
@@ -328,6 +324,12 @@ impl Shell {
 
     fn open(&mut self, app: OurApp) {
         self.shared.actions.push(Action::Open(app));
+    }
+
+    fn toggle_launcher(&mut self) {
+        egui::Popup::close_all(&self.ctx);
+        self.switcher.open = false;
+        self.launcher.open = !self.launcher.open;
     }
 
     /// Show all windows, or leave that.

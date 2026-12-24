@@ -17,6 +17,7 @@ mod pictures;
 mod places;
 mod processes;
 mod render;
+mod search;
 mod server;
 mod session;
 pub mod settings;

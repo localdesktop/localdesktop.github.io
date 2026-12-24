@@ -14,6 +14,7 @@ use egui::{
 };
 
 use super::{
+    extensions::ExtensionsPage,
     files::{self, Linux},
     App,
 };
@@ -49,7 +50,7 @@ const SIZE_STEP: f32 = 0.25;
 const SMALLEST: f32 = 320.0;
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Page {
+pub enum Page {
     #[default]
     General,
     Displays,
@@ -57,23 +58,53 @@ enum Page {
     Layouts,
     NewShortcut,
     Mouse,
+    Search,
     Phone,
     Account,
     About,
 }
 
-const PAGES: [(Page, &str); 7] = [
+pub const PAGES: [(Page, &str); 8] = [
     (Page::General, "settings"),
     (Page::Displays, "display"),
     (Page::Keyboard, "keyboard"),
     (Page::Mouse, "mouse"),
+    (Page::Search, "search"),
     (Page::Phone, "phone"),
     (Page::Account, "user"),
     (Page::About, "info"),
 ];
 
+/// Some rows that search finds: where they are, what they are, and more words.
+pub const ROWS: &[(Page, &str, &str)] = &[
+    (Page::General, "Accent color", "theme"),
+    (Page::General, "Hide the dock", "taskbar"),
+    (
+        Page::General,
+        "Window buttons",
+        "mac windows close minimize",
+    ),
+    (Page::General, "Desktop folder", "icons files wallpaper"),
+    (Page::General, "Linux apps in English", "language locale"),
+    (Page::General, "Size", "scale zoom larger smaller text"),
+    (Page::General, "Volume", "sound loud"),
+    (Page::Keyboard, "Keyboard layouts", "language input"),
+    (Page::Keyboard, "Key repeat", "delay speed"),
+    (Page::Keyboard, "Shortcuts", "keys"),
+    (Page::Mouse, "Pointer speed", "fast slow touchpad"),
+    (
+        Page::Mouse,
+        "Natural scrolling",
+        "direction reverse wheel touchpad",
+    ),
+    (Page::Account, "Change name", "user login"),
+    (Page::Account, "Change password", "user login sudo"),
+    (Page::About, "Version", "update"),
+    (Page::About, "Free space", "storage disk full"),
+];
+
 impl Page {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Displays => "Displays",
@@ -81,6 +112,7 @@ impl Page {
             Self::Layouts => "Add layout",
             Self::NewShortcut => "Add shortcut",
             Self::Mouse => "Mouse",
+            Self::Search => "Search",
             Self::Phone => "Phone",
             Self::Account => "Account",
             Self::About => "About",
@@ -108,12 +140,16 @@ pub struct SettingsPage {
     change: Option<Receiver<Result<(), &'static str>>>,
     /// How the last change of the password went.
     changed: Option<Result<(), &'static str>>,
+    extensions: ExtensionsPage,
     about: Vec<(&'static str, String)>,
     asked: Option<Receiver<Vec<(&'static str, String)>>>,
 }
 
 impl App for SettingsPage {
     fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, chrome: Chrome) {
+        if let Some(page) = shared.settings_page.take() {
+            self.open(page);
+        }
         let several = shared.screens.len() > 1;
         if self.page == Page::Displays && !several {
             self.open(Page::General);
@@ -197,6 +233,7 @@ impl SettingsPage {
                 match page {
                     Page::General => general(ui, shared),
                     Page::Phone => phone(ui, shared),
+                    Page::Search => self.extensions.show(ui, shared),
                     Page::Displays => self.displays(ui, shared),
                     Page::Account => self.account(ui, shared),
                     Page::About => self.about(ui, shared),
@@ -826,7 +863,7 @@ fn submit(ui: &mut Ui, text: &str, ready: bool, state: Option<Result<&str, &str>
 }
 
 /// Above a card.
-fn title(ui: &mut Ui, text: &str) {
+pub(super) fn title(ui: &mut Ui, text: &str) {
     let margin = Margin {
         left: 12,
         top: 6,
@@ -847,7 +884,7 @@ fn title_with(ui: &mut Ui, text: &str, buttons: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn value(ui: &mut Ui, text: &str) {
+pub(super) fn value(ui: &mut Ui, text: &str) {
     let muted = theme::palette(ui.visuals()).muted;
     ui.add(Label::new(RichText::new(text).color(muted)).truncate());
 }

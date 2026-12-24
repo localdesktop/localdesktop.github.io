@@ -30,13 +30,12 @@ use serde::{Deserialize, Serialize};
 pub use self::{
     desktop::{choose, desktop_folder, has_icon, offers, show_on_desktop},
     dialogs::{confirm, QUESTION},
-    folder::PLACES,
+    folder::{File, Search, Tools, PLACES},
     jobs::{name, Job, News},
     linux::Linux,
 };
 use self::{
     dialogs::Dialog,
-    folder::{File, Tools},
     jobs::{Answer, Change, Origin, Task},
     tab::{Gate, Renaming, Tab},
     thumbnails::Thumbnails,
