@@ -4,11 +4,13 @@
 
 use std::collections::BTreeMap;
 use std::ffi::CStr;
+use std::fs::read_link;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::os::unix::ffi::OsStrExt;
 use std::sync::OnceLock;
 
 use crate::arch::nr;
-use crate::errno::Result;
+use crate::errno::{Errno, Result};
 use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
@@ -69,12 +71,18 @@ pub fn enter(t: &Tracee, sc: &mut Syscall, offline: bool) -> Result<()> {
     if sc.args[at] == 0 || mem::read_pod::<u16>(t.pid, sc.args[at])? != libc::AF_NETLINK as u16 {
         return Ok(());
     }
-    let own = format!("{}-{}", t.tgid, sc.args[0]);
+    // The same for all copies of the socket, and for no other one.
+    let own = read_link(format!("/proc/{}/fd/{}", t.pid, sc.args[0] as i32)).unwrap_or_default();
     let family = (libc::AF_UNIX as u16).to_ne_bytes();
-    let address = [&family, NAME, own.as_bytes()].concat();
+    let address = [&family, NAME, own.as_os_str().as_bytes()].concat();
     let pushed = sc.push(t.pid, &address)?;
     sc.set_arg(at, pushed);
     sc.set_arg(at + 1, address.len() as u64);
+    // Nothing tells of changes, so programs that ask for them get Android's no, and do without.
+    // Groups 1 and 2 may be those of udev, whose socket looks the same here.
+    if sc.nr == nr::BIND && !offline && mem::read_pod::<u32>(t.pid, sc.args[1] + 8)? & !3 != 0 {
+        return Err(Errno::EACCES);
+    }
     if sc.nr == nr::SENDTO && sc.args[2] >= 16 {
         let request: [u32; 4] = mem::read_pod(t.pid, sc.args[1])?;
         // It may end after its header.
@@ -85,6 +93,13 @@ pub fn enter(t: &Tracee, sc: &mut Syscall, offline: bool) -> Result<()> {
         sc.set_arg(2, answer.len() as u64);
     }
     Ok(())
+}
+
+/// The program sent its request, however long the answer is.
+pub fn exit(t: &Tracee, sc: &mut Syscall) {
+    if sc.nr == nr::SENDTO && sc.arg(2) != sc.args[2] && t.regs.ret() >= 0 {
+        sc.result = Some(sc.args[2] as i64);
+    }
 }
 
 /// What a program sees of the address of such a socket.
@@ -136,11 +151,15 @@ fn answer([_, kind, ids @ ..]: [u32; 4], family: u8, offline: bool) -> Vec<u8> {
             };
             let mut body = vec![own, *prefix, 0, scope];
             body.extend(index.to_ne_bytes());
-            let attributes: &[(u16, &[u8])] = &[(1, &bytes), (2, &bytes), (3, &name)];
-            let attributes = if ip.is_ipv4() {
-                attributes
-            } else {
-                &attributes[..1]
+            let hosts = u32::MAX.checked_shr((*prefix).into()).unwrap_or(0);
+            let hosts = hosts.to_be_bytes();
+            let broadcast: Vec<u8> = bytes.iter().zip(hosts).map(|(a, b)| a | b).collect();
+            let attributes: &[(u16, &[u8])] =
+                &[(1, &bytes), (2, &bytes), (3, &name), (4, &broadcast)];
+            let attributes = match ip {
+                IpAddr::V6(_) => &attributes[..1],
+                _ if it.flags & libc::IFF_BROADCAST as u32 == 0 => &attributes[..3],
+                _ => attributes,
             };
             message(&mut out, NEW_ADDRESS, MULTI, ids, &body, attributes);
         }

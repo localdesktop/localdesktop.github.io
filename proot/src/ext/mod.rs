@@ -127,6 +127,7 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     fake_id0::exit(ctx, t, sc);
     hidden_files::exit(ctx, t, sc);
     namespaces::exit(ctx, t, sc);
+    netlink::exit(t, sc);
 }
 
 /// A tracee is gone (exited or killed): called by the supervisor before it drops `t`, which is

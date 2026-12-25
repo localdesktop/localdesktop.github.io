@@ -599,14 +599,13 @@ fi
     );
 }
 
-/// Let Linux use the fonts of Android, which has them for nearly every script.
+/// Let apps look like those of Android, whose fonts `process::arch` shows to them.
 fn setup_fonts() {
     let family = SystemFont::find(c"sans-serif", 400, "").family();
     write_file(
         "etc/fonts/conf.d/10-localdesktop.conf",
         format!(
             "<fontconfig>
-  <dir>/system/fonts</dir>
   <alias>
     <family>sans-serif</family>
     <prefer><family>{family}</family></prefer>

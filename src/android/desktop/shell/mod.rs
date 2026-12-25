@@ -175,8 +175,12 @@ pub struct Shared {
 
 /// Of the apps it opens again: Android ends us if we have more than 32 processes.
 const MOST: usize = 8;
-/// How to have more processes than Android allows at first.
-const HELP: &str = "https://localdesktop.github.io/docs/user/getting-started#read-this-if-you-use-android-12-or-newer";
+/// How to have more processes than Android allows at first. In Android's browser, as one in Linux
+/// takes half of them.
+const HELP: Action = Action::Do(|shell, _| {
+    let link = "https://localdesktop.github.io/docs/user/getting-started#read-this-if-you-use-android-12-or-newer";
+    system::open_link(&shell.shared.android_app, link);
+});
 
 pub struct Shell {
     pub ctx: Context,
@@ -372,9 +376,12 @@ impl Shell {
                 self.shared.settings.apply_theme(palette);
             }
         }
+        let mut events = std::mem::take(&mut self.events);
+        let is_touch = |it: &Event| matches!(it, Event::Touch { .. });
+        let touch = events.iter().position(is_touch);
         // A finger would hit the bar without seeing it, and the page would jump. Below zero, it is only
         // drawn.
-        let bar = if widgets::is_mouse(&self.ctx) {
+        let bar = if widgets::is_mouse(&self.ctx) && touch.is_none() {
             theme::SCROLL_BAR
         } else {
             -1.0
@@ -382,6 +389,10 @@ impl Shell {
         if self.ctx.global_style().spacing.scroll.bar_width != bar {
             self.ctx
                 .global_style_mut(|it| it.spacing.scroll.bar_width = bar);
+            if let Some(index) = touch {
+                // What it presses is from the pass before, so that waits for one without the mouse.
+                self.events = events.split_off(index + 1);
+            }
         }
         if std::mem::replace(&mut self.focus, server.focus) != server.focus {
             // Or a text field or terminal in the window before would keep the keys.
@@ -412,7 +423,7 @@ impl Shell {
             max_texture_side: Some(renderer.max_texture()),
             time: Some(self.start.elapsed().as_secs_f64()),
             focused: self.takes_keys(server),
-            events: std::mem::take(&mut self.events),
+            events,
             viewports: [(
                 ViewportId::ROOT,
                 ViewportInfo {
@@ -514,12 +525,7 @@ impl Shell {
                     "Android ended your apps: it only allows {} processes",
                     session::LIMIT
                 );
-                let help = phone::open(HELP);
-                let actions = vec![
-                    ("Change it", Action::Door(&bridges::DEVELOPER)),
-                    ("Help", help),
-                ];
-                self.notices.tell(ctx, title, actions);
+                self.notices.tell(ctx, title, vec![("Help", HELP)]);
             }
         }
         for action in std::mem::take(&mut self.shared.actions) {

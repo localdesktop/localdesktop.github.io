@@ -46,11 +46,13 @@ ssh-agent -D -a \"$XDG_RUNTIME_DIR/ssh-agent\" >/dev/null &
 ";
 
 /// Only screen readers use what apps tell about themselves, which takes three processes.
+/// Orca may be installed later.
 const ACCESSIBILITY: &str = "
-a11y=\"$XDG_RUNTIME_DIR/dbus-1/services/org.a11y.Bus.service\"
-if [ -e /usr/bin/orca ]; then rm -f \"$a11y\"; else
-    printf '[D-BUS Service]\\nName=org.a11y.Bus\\nExec=/bin/false\\n' > \"$a11y\"
-fi
+cat > \"$XDG_RUNTIME_DIR/dbus-1/services/org.a11y.Bus.service\" <<'END'
+[D-BUS Service]
+Name=org.a11y.Bus
+Exec=/bin/sh -c \"[ -e /usr/bin/orca ] && exec /usr/lib/at-spi-bus-launcher\"
+END
 ";
 
 /// What else every app relies on: an X server for those that don't know Wayland, again whenever

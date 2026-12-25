@@ -23,13 +23,12 @@ const WRITE: u32 = 0o2;
 const LIST: u32 = 0o5;
 
 /// What Linux sees of Android's system as it is there, and what neither of them sees.
-const SAME: [&str; 7] = [
+const SAME: [&str; 6] = [
     "/dev",
     "/proc",
     "/sys",
     "/storage",
     "/mnt/media_rw",
-    "/system/fonts",
     network::ROOT,
 ];
 
@@ -75,8 +74,9 @@ impl Linux {
     /// What `process::arch` shows to Linux in place of its own folders.
     fn mounted(&self, real: &Path) -> Option<PathBuf> {
         let shared = self.shared.iter().map(|it| (it.as_path(), "/sdcard"));
+        let fonts = (Path::new("/usr/share/fonts/android"), "/system/fonts");
         let system = SAME.map(|it| (Path::new(it), it));
-        shared.chain(system).find_map(|(at, host)| {
+        shared.chain([fonts]).chain(system).find_map(|(at, host)| {
             let rest = real.strip_prefix(at).ok()?;
             Some(
                 Path::new(host)

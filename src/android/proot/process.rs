@@ -83,7 +83,8 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
             "--bind=/dev",
             "--bind=/proc",
             "--bind=/sys",
-            "--bind=/system/fonts",
+            // For nearly every script, and where the sandboxes of browsers let programs read.
+            "--bind=/system/fonts:/usr/share/fonts/android",
         ])
         .arg(format!("--bind={root}/tmp:/dev/shm"))
         // Android checks on every call whether we may, so this works as soon as the user agrees.

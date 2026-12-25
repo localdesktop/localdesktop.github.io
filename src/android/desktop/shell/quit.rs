@@ -10,7 +10,7 @@ use egui::{
     vec2, Align, Align2, Area, Context, Frame, Id, Layout, Order, Popup, ScrollArea, Sense, Ui,
 };
 
-use super::{phone::open, theme, widgets, Action, Shell};
+use super::{theme, widgets, Action, Shell, HELP};
 use crate::android::desktop::{
     apps::{files::words, OurApp},
     pictures,
@@ -27,7 +27,6 @@ const PAUSE: Duration = Duration::from_secs(1);
 const NEWS: Duration = Duration::from_secs(5);
 /// The signal that Android ends processes with. A shell adds 128 to it.
 const KILLED: i64 = 128 + 9;
-const ANDROID: &str = "https://localdesktop.github.io/docs/user/getting-started#read-this-if-you-use-android-12-or-newer";
 
 /// The apps, as long as the list is open.
 pub type List = Arc<Mutex<Vec<App>>>;
@@ -80,7 +79,7 @@ impl Shell {
         let name = entry.map_or(app, |it| &it.name);
         let (title, action) = if code == KILLED {
             let title = format!("Android ended {name}");
-            (title, ("Why", open(ANDROID)))
+            (title, ("Why", HELP))
         } else {
             let show = OurApp::Terminal(Some(format!("less +G {}", log_of(app))));
             (format!("{name} stopped"), ("Details", Action::Open(show)))
