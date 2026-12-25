@@ -6,9 +6,12 @@ import android.media.MediaFormat;
 import android.util.Log;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.ShortBuffer;
 
 /**
- * Encodes 48 kHz stereo S16LE PCM frames played by {@link Speaker} into raw RFC 7587 Opus packets
+ * Encodes the 48 kHz stereo float samples played by {@link Speaker} into raw RFC 7587 Opus packets
  * using Android's built-in {@code audio/opus} {@link MediaCodec} encoder (Android 10 / API 29+).
  */
 public final class WirelessAudioEncoder {
@@ -58,8 +61,8 @@ public final class WirelessAudioEncoder {
         }
     }
 
-    public static void feedPcm(byte[] pcmS16Le, long ptsUs) {
-        if (!running || pcmS16Le == null || pcmS16Le.length == 0) {
+    public static void feedPcm(ByteBuffer pcm, long ptsUs) {
+        if (!running) {
             return;
         }
         synchronized (LOCK) {
@@ -76,10 +79,13 @@ public final class WirelessAudioEncoder {
                     codec.queueInputBuffer(index, 0, 0, ptsUs, 0);
                     return;
                 }
-                input.clear();
-                int len = Math.min(pcmS16Le.length, input.remaining());
-                input.put(pcmS16Le, 0, len);
-                codec.queueInputBuffer(index, 0, len, ptsUs, 0);
+                // Android's encoder only takes 16 bit.
+                FloatBuffer from = pcm.order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer();
+                ShortBuffer to = input.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+                while (from.hasRemaining()) {
+                    to.put((short) Math.max(-32768, Math.min(32767, from.get() * 32768)));
+                }
+                codec.queueInputBuffer(index, 0, to.position() * 2, ptsUs, 0);
             } catch (Throwable t) {
                 if (running) {
                     Log.w(TAG, "Opus feedPcm error", t);

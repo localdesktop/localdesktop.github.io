@@ -17,22 +17,26 @@ use rustix::{
     pipe::fcntl_setpipe_size,
 };
 use std::{
-    os::fd::OwnedFd,
+    os::{fd::OwnedFd, unix::process::ExitStatusExt},
     sync::Mutex,
     thread::{self, JoinHandle},
 };
 
-/// Without its class, the sink of the agents would be the default instead of the pipe.
-const SERVER: &str =
-    "PULSE_RUNTIME_PATH=/tmp/pulse exec pulseaudio -n --daemonize=no --exit-idle-time=-1 \\
+// PulseAudio always takes 4 KB from a program at once. In float, that is 11 ms and not 21, so programs
+// with a small buffer, such as Chromium, have twice the time to refill it. Chromium also plays at the
+// default rate, not at that of the sink. Without its class, the sink of the agents would be the
+// default instead of the pipe.
+const SERVER: &str = "PULSE_CONFIG=/dev/stdin PULSE_RUNTIME_PATH=/tmp/pulse \\
+    exec pulseaudio -n --daemonize=no --exit-idle-time=-1 \\
     --use-pid-file=no --disable-shm=yes --disallow-module-loading=yes \\
     -L module-device-restore -L module-stream-restore \\
     -L 'module-native-protocol-unix auth-anonymous=1' \\
-    -L 'module-pipe-sink file=/tmp/localdesktop-sound format=s16le rate=48000 channels=2 \
+    -L 'module-pipe-sink file=/tmp/localdesktop-sound format=float32le rate=48000 channels=2 \
      sink_properties=device.class=sound' \\
     -L 'module-null-sink sink_name=agents sink_properties=device.description=Agents' \\
     -L 'module-pipe-source source_name=microphone source_properties=device.description=Microphone \
-     file=/tmp/localdesktop-microphone format=s16le rate=48000 channels=1' 2>&1";
+     file=/tmp/localdesktop-microphone format=s16le rate=48000 channels=1' \\
+    2>&1 <<< default-sample-rate=48000";
 
 const FIFO: &str = "tmp/localdesktop-sound";
 
@@ -54,9 +58,14 @@ pub fn play(app: &AndroidApp) {
             }
         };
         microphone::start(app);
-        let thread = thread::spawn(|| {
+        let thread = thread::spawn(|| loop {
             let ended = run_logged(arch(SERVER, None), |line| log::info!("{line}"));
             log::info!("PulseAudio ended: {ended:?}");
+            // Android kills the oldest programs when there are more than 32, which takes one browser.
+            // PRoot passes the signal on as 128 + 9.
+            if !ended.is_ok_and(|it| it.signal() == Some(9) || it.code() == Some(137)) {
+                break;
+            }
         });
         *run = Some((fifo, thread));
     }
@@ -78,6 +87,6 @@ pub fn create_fifo(path: &str) -> Result<OwnedFd, Errno> {
     let fifo = open(path, flags, Mode::empty())?;
     // What is in the pipe is latency: about 40 ms. With a single page, PulseAudio would only write
     // once it is empty.
-    fcntl_setpipe_size(&fifo, 2 * page_size())?;
+    fcntl_setpipe_size(&fifo, (4 * 4096).max(2 * page_size()))?;
     Ok(fifo)
 }
