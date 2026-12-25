@@ -61,7 +61,7 @@ const AT_RECURSIVE: u64 = 0x8000;
 pub struct PerTracee {
     /// Root of its namespaces.
     root: bool,
-    offline: bool,
+    pub offline: bool,
     pids: Option<Rc<Pids>>,
     /// For the children, after `unshare`.
     next_pids: Option<Rc<Pids>>,
@@ -247,46 +247,10 @@ pub fn enter(ctx: &Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
                 sc.skip(0);
             }
         }
-        _ if t.ext.namespaces.offline => set_up_loopback(t, sc)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-/// The new network's loopback, which bubblewrap turns on: that is there already.
-fn set_up_loopback(t: &Tracee, sc: &mut Syscall) -> Result<()> {
-    const NETLINK_ROUTE: u64 = 0;
-    const NLMSG_ERROR: u32 = 2;
-    const SOCK_TYPE_MASK: u64 = 0xf;
-    match sc.nr {
-        nr::IOCTL if sc.args[1] as u32 == SIOCGIFINDEX => {
+        nr::IOCTL if t.ext.namespaces.offline && sc.args[1] as u32 == SIOCGIFINDEX => {
             if mem::read_cstr(t.pid, sc.args[2], 16)? == b"lo" {
                 mem::write_pod(t.pid, sc.args[2] + 16, &1i32)?;
                 sc.skip(0);
-            }
-        }
-        // It talks to itself, and every request becomes the answer that it was done.
-        nr::SOCKET if sc.args[0] == libc::AF_NETLINK as u64 && sc.args[2] == NETLINK_ROUTE => {
-            sc.set_arg(0, libc::AF_UNIX as u64);
-            sc.set_arg(1, sc.args[1] & !SOCK_TYPE_MASK | libc::SOCK_DGRAM as u64);
-        }
-        nr::BIND | nr::SENDTO => {
-            let at = if sc.nr == nr::BIND { 1 } else { 4 };
-            if sc.args[at] == 0
-                || mem::read_pod::<u16>(t.pid, sc.args[at])? != libc::AF_NETLINK as u16
-            {
-                return Ok(());
-            }
-            let name = format!("\u{1}\0\0proot-route-{}-{}", t.tgid, sc.args[0]);
-            let address = sc.push(t.pid, name.as_bytes())?;
-            sc.set_arg(at, address);
-            sc.set_arg(at + 1, name.len() as u64);
-            if sc.nr == nr::SENDTO {
-                let [_, _, sequence, port]: [u32; 4] = mem::read_pod(t.pid, sc.args[1])?;
-                let done = [36, NLMSG_ERROR, sequence, port, 0, 0, 0, 0, 0];
-                let done = sc.push(t.pid, &done.map(u32::to_ne_bytes).concat())?;
-                sc.set_arg(1, done);
-                sc.set_arg(2, 36);
             }
         }
         _ => {}

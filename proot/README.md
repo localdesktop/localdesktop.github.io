@@ -79,7 +79,7 @@ proot-rs -r ./rootfs --bind=/dev --bind=/proc --bind=/sys /bin/sh
 | `--bind=HOST[:GUEST]` | Show a file or folder of the host in there, can be repeated |
 | `-w PATH` | The folder to start in, `/` by default |
 
-Always on: programs see themselves as root, with owners and modes that are remembered. Hard links work where Android refuses them, and System V IPC without the kernel's. Programs with a sandbox of their own, such as `bwrap`, Chromium and Firefox, work on kernels without namespaces: user, mount, process id and network namespaces are played. When the first program ends, the others are ended too.
+Always on: programs see themselves as root, with owners and modes that are remembered. Hard links work where Android refuses them, and System V IPC without the kernel's. Programs with a sandbox of their own, such as `bwrap`, Chromium and Firefox, work on kernels without namespaces: user, mount, process id and network namespaces are played. So are the lists of network interfaces that Android hides. When the first program ends, the others are ended too.
 
 | Variable | |
 |---|---|

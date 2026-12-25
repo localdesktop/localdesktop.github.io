@@ -11,6 +11,7 @@ pub mod kompat;
 pub mod link2symlink;
 pub mod load;
 pub mod namespaces;
+pub mod netlink;
 pub mod procfs;
 pub mod sysvipc;
 
@@ -82,6 +83,7 @@ pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> 
     if sc.result.is_some() {
         return Ok(());
     }
+    netlink::enter(t, sc, t.ext.namespaces.offline)?;
     sysvipc::enter(ctx, t, sc)?;
     if sc.result.is_some() {
         return Ok(());

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::{camera, controller, link2symlink, namespaces};
+use crate::ext::{camera, controller, link2symlink, namespaces, netlink};
 use crate::path::{self, Follow};
 use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
@@ -804,6 +804,11 @@ fn sockaddr_exit(ctx: &Ctx, t: &Tracee, addr: u64, len_ptr: u64, max: u32) {
     let n = (len.min(max) as usize).min(SOCKADDR_UN);
     let mut buf = [0u8; SOCKADDR_UN];
     if n <= 2 || mem::read(t.pid, addr, &mut buf[..n]).is_err() {
+        return;
+    }
+    if let Some(address) = netlink::address(&buf[..n]) {
+        let _ = mem::write(t.pid, addr, &address[..n.min(address.len())]);
+        let _ = mem::write_pod(t.pid, len_ptr, &(address.len() as u32));
         return;
     }
     let Some(host) = unix_path(&buf[..n]) else {
