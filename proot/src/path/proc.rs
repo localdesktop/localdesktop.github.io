@@ -6,6 +6,7 @@ use std::os::unix::ffi::OsStrExt;
 use super::binding::under;
 use crate::ctx::Ctx;
 use crate::errno::Result;
+use crate::ext::namespaces;
 use crate::tracee::Tracee;
 
 pub enum Action {
@@ -13,9 +14,9 @@ pub enum Action {
     Default,
     /// The link points at this guest path, to be canonicalised further.
     Canon(Vec<u8>),
-    /// `/proc/<pid>/fd/<n>`: kept as is when final, the kernel follows it (it may be a pipe, a
-    /// socket or a deleted file).
-    Keep(Vec<u8>),
+    /// `/proc/<pid>/fd/<n>` or `/proc/<pid>/ns/<name>`: kept as is when final, the kernel follows it
+    /// (it may be a pipe, a socket or a deleted file).
+    Keep,
 }
 
 fn is_number(s: &[u8]) -> bool {
@@ -35,6 +36,7 @@ enum Dir {
     Process { id: i32, thread: bool },
     /// `/proc/<pid>/fd` or `/proc/<pid>/task/<tid>/fd`.
     Fds,
+    Namespaces,
 }
 
 fn classify(rest: &[u8]) -> Option<Dir> {
@@ -46,6 +48,7 @@ fn classify(rest: &[u8]) -> Option<Dir> {
             thread: false,
         }),
         (Some(b"fd"), None, ..) => Some(Dir::Fds),
+        (Some(b"ns"), None, ..) => Some(Dir::Namespaces),
         (Some(b"task"), Some(tid), None, _) => Some(Dir::Process {
             id: parse_id(tid)?,
             thread: true,
@@ -69,7 +72,7 @@ fn find<'a>(ctx: &'a Ctx, t: &'a Tracee, id: i32, thread: bool) -> Option<&'a Tr
     })
 }
 
-/// Emulates `readlink(base/comp)` for a canonical guest `base` at or below `/proc`.
+/// Emulates `readlink(base/comp)` for a host path `base` at or below `/proc`.
 pub fn readlink(ctx: &Ctx, t: &Tracee, base: &[u8], comp: &[u8]) -> Result<Action> {
     let Some(rest) = under(b"/proc", base) else {
         return Ok(Action::Default);
@@ -82,12 +85,8 @@ pub fn readlink(ctx: &Ctx, t: &Tracee, base: &[u8], comp: &[u8]) -> Result<Actio
         });
     }
     match classify(rest) {
-        Some(Dir::Fds) if is_number(comp) => {
-            let mut p = base.to_vec();
-            p.push(b'/');
-            p.extend_from_slice(comp);
-            Ok(Action::Keep(p))
-        }
+        Some(Dir::Fds) if is_number(comp) => Ok(Action::Keep),
+        Some(Dir::Namespaces) => Ok(Action::Keep),
         Some(Dir::Process { id, thread }) => {
             let Some(owner) = find(ctx, t, id, thread) else {
                 return Ok(Action::Default);
@@ -112,16 +111,14 @@ pub fn emulated_link(ctx: &Ctx, t: &Tracee, guest: &[u8]) -> Result<Option<Vec<u
     if let Some((host, _)) = super::binding::proc_self_bind(ctx.cfg_of(t), guest, t) {
         return Ok(Some(host.to_vec()));
     }
-    let Some(slash) = guest.iter().rposition(|&c| c == b'/') else {
+    let path = super::binding::to_host(ctx.cfg_of(t), guest);
+    let Some(slash) = path.iter().rposition(|&c| c == b'/') else {
         return Ok(None);
     };
-    let (base, comp) = (&guest[..slash.max(1)], &guest[slash + 1..]);
-    if base == b"/proc" {
-        return Ok(match comp {
-            b"self" => Some(t.tgid.to_string().into_bytes()),
-            b"thread-self" => Some(format!("{}/task/{}", t.tgid, t.pid).into_bytes()),
-            _ => None,
-        });
+    let (base, comp) = (&path[..slash.max(1)], &path[slash + 1..]);
+    if base == format!("/proc/{}/fd", t.tgid).as_bytes() {
+        let opened = parse_id(comp).and_then(|fd| namespaces::opened(t, fd));
+        return Ok(opened.map(|(guest, _)| guest.as_os_str().as_bytes().to_vec()));
     }
     match readlink(ctx, t, base, comp)? {
         Action::Canon(target) => Ok(Some(target)),

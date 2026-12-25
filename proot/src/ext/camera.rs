@@ -114,6 +114,7 @@ pub fn init(cfg: &mut Config) {
             Ok(host) => cfg.binds.push(Bind {
                 host,
                 guest: format!("/sys/dev/char/{MAJOR}:{number}").into(),
+                ..Default::default()
             }),
             Err(e) => error!("can't show a camera: {e}"),
         }

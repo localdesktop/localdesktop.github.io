@@ -129,6 +129,11 @@ fn check_open(ctx: &Ctx, cred: &Cred, host: &Path, place: &Path, flags: u64) -> 
         return Ok(());
     };
     check_dirs(ctx, cred, place, 0)?;
+    // Neither looks at the mode of the file, and the second fails with `EEXIST`.
+    let fails = (libc::O_CREAT | libc::O_EXCL) as u64;
+    if flags & libc::O_PATH as u64 != 0 || flags & fails == fails {
+        return Ok(());
+    }
     let want = match flags as i32 & libc::O_ACCMODE {
         libc::O_WRONLY => 2,
         libc::O_RDWR => 6,

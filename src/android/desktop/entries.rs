@@ -148,12 +148,6 @@ impl Entry {
                 words.push(filled);
             }
         }
-        let is_variable = |it: &String| it == "env" || it.contains('=');
-        if let Some(program) = words.iter().position(|it| !is_variable(it)) {
-            if has_sandbox(&words[program]) {
-                words.insert(program + 1, "--no-sandbox".into());
-            }
-        }
         let words: Vec<_> = words.iter().map(quote).collect();
         words.join(" ")
     }
@@ -440,27 +434,4 @@ fn find_program(name: &str) -> Option<PathBuf> {
     } else {
         paths.find(|it| it.is_file())
     }
-}
-
-/// Browsers and other apps made of Chromium have a sandbox, which can't work in PRoot.
-fn has_sandbox(program: &str) -> bool {
-    let has_helper = |path: &Path| {
-        let mut folders = path.ancestors().skip(1).take(2);
-        folders.any(|it| it.join("chrome-sandbox").exists())
-    };
-    let Some(path) = find_program(program) else {
-        return false;
-    };
-    if has_helper(&path) {
-        return true;
-    }
-    // It may be a script or a small program that starts the real one.
-    let small = fs::metadata(&path).is_ok_and(|it| it.len() < 1 << 20);
-    let content = small.then(|| fs::read(&path).ok()).flatten();
-    let content = String::from_utf8_lossy(content.as_deref().unwrap_or_default()).into_owned();
-    let ends = |it: char| it.is_whitespace() || it.is_control() || "\"'`=:;(){}$".contains(it);
-    let mut paths = content
-        .split(ends)
-        .filter(|it| it.starts_with('/') && it.len() < 256);
-    paths.any(|it| has_helper(&host_path(it)))
 }

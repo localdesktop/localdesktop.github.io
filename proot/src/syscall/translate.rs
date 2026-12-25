@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::{camera, controller, link2symlink};
+use crate::ext::{camera, controller, link2symlink, namespaces};
 use crate::path::{self, Follow};
 use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
@@ -338,6 +338,15 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     }
 }
 
+/// Turns a translated `openat2` into `openat`: its `resolve` flags are dealt with by then.
+pub fn openat2_as_openat(t: &Tracee, sc: &mut Syscall) -> Result<()> {
+    let [flags, mode] = mem::read_pod::<[u64; 2]>(t.pid, sc.new_args[2])?;
+    sc.new_nr = nr::OPENAT;
+    sc.set_arg(2, flags);
+    sc.set_arg(3, mode);
+    Ok(())
+}
+
 /// Runs a `statx` as `newfstatat` (Android 8 and 9 refuse `statx`); see [`Exit::StatxFromStat`].
 pub fn statx_as_stat(t: &Tracee, sc: &mut Syscall) -> Result<()> {
     const AT_NO_AUTOMOUNT: u64 = 0x800;
@@ -607,12 +616,9 @@ fn statfs(ctx: &Ctx, t: &Tracee, sc: &mut Syscall) -> Result<()> {
 }
 
 fn mount(ctx: &Ctx, t: &Tracee, sc: &mut Syscall) -> Result<()> {
-    // The source is a path only for some filesystems; like PRoot, guess from its first byte.
-    if sc.arg(0) != 0 {
-        let source = mem::read_path(t.pid, sc.arg(0))?;
-        if matches!(source.as_os_str().as_bytes().first(), Some(b'/' | b'.')) {
-            translate_arg(ctx, t, sc, None, 0, Follow::Yes)?;
-        }
+    // `MS_REMOUNT | MS_BIND`: the source is a path only for a new bind.
+    if sc.arg(3) & 0x1020 == 0x1000 {
+        translate_arg(ctx, t, sc, None, 0, Follow::Yes)?;
     }
     translate_arg(ctx, t, sc, None, 1, Follow::Yes)
 }
@@ -639,6 +645,9 @@ fn translate_sockaddr(
     bind: bool,
 ) -> Result<Option<(u64, u32)>> {
     let len = len as u32 as usize;
+    if !bind {
+        namespaces::check_address(t, addr, len)?;
+    }
     if addr == 0 || len <= 2 || len > SOCKADDR_UN {
         return Ok(None);
     }

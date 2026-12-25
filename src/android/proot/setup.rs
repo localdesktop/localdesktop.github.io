@@ -89,9 +89,8 @@ const REMOVABLE: &[&str] = &[
     "mousepad",
 ];
 
-/// What takes minutes to unpack for nothing: 33000 icons that are in a library too. And the program
-/// that has a stand-in in its place.
-const NO_EXTRACT: &str = "usr/share/icons/breeze/* usr/share/icons/breeze-dark/* usr/bin/bwrap";
+/// What takes minutes to unpack for nothing: 33000 icons that are in a library too.
+const NO_EXTRACT: &str = "usr/share/icons/breeze/* usr/share/icons/breeze-dark/*";
 
 /// A copy of pacman and its libraries, there as long as an install isn't finished. pacman upgrades
 /// itself and its libraries too, and if it is killed half way, the real one may not start again.
@@ -584,13 +583,7 @@ if [ \"$USER\" = {name} ]; then
     # `cargo apk run` doesn't replace this one.
     export LOCALDESKTOP_PACKAGE={}
     export PULSE_SERVER=unix:/tmp/pulse/native
-    # Android has no user namespaces for their sandboxes.
-    export ELECTRON_DISABLE_SANDBOX=1
-    export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-    export FLATPAK_BWRAP=bwrap
     export _JAVA_AWT_WM_NONREPARENTING=1
-    # It looks for them where Android sees it.
-    export VLC_PLUGIN_PATH=/usr/lib/vlc/plugins
     export GTK_MODULES=appmenu-gtk-module
     # It tells its menus only by the numbers of X11 windows.
     export ELECTRON_FORCE_WINDOW_MENU_BAR=1
@@ -643,7 +636,6 @@ fn setup_firefox_config() {
         "usr/lib/firefox/defaults/pref/autoconfig.js",
         r#"pref("general.config.filename", "localdesktop.cfg");
 pref("general.config.obscure_value", 0);
-pref("general.config.sandbox_enabled", false);
 "#,
         0o644,
     );
@@ -651,70 +643,13 @@ pref("general.config.sandbox_enabled", false);
     write_file(
         "usr/lib/firefox/localdesktop.cfg",
         r#"// Auto updated by Local Desktop on each startup, do not edit manually
-defaultPref("media.cubeb.sandbox", false);
-defaultPref("security.sandbox.content.level", 0);
-defaultPref("media.allow-audio-non-utility", true);
-defaultPref("media.rdd-process.enabled", false);
 defaultPref("widget.gtk.global-menu.enabled", true);
 defaultPref("widget.gtk.global-menu.wayland.enabled", true);
 defaultPref("browser.aboutwelcome.enabled", false);
 defaultPref("datareporting.policy.dataSubmissionEnabled", false);
-
-try {
-  var { SandboxUtils } = ChromeUtils.importESModule("resource://gre/modules/SandboxUtils.sys.mjs");
-  SandboxUtils.maybeWarnAboutDisabledContentSandbox = () => {};
-  SandboxUtils.observeContentSandboxPref = () => {};
-} catch (_) {}
 "#,
         0o644,
     );
-}
-
-/// Stand-ins for programs that want a sandbox. It needs user namespaces, which Android blocks.
-fn setup_sandbox_stand_ins() {
-    // For the image loaders of GTK (glycin), which start in one. The second place is for programs that
-    // look there first, like Inkscape.
-    for path in ["usr/local/bin/bwrap", "usr/bin/bwrap"] {
-        write_file(
-            path,
-            r#"#!/bin/bash -e
-# bwrap without the sandbox: only the options about the program itself have a meaning.
-while [ $# -gt 0 ]; do
-    case $1 in
-        --args) mapfile -d '' -t more <&$2; shift 2; set -- "${more[@]}" "$@" ;;
-        --chdir) cd "$2" || true; shift 2 ;;
-        --clearenv) path=$PATH; unset $(compgen -e); PATH=$path; shift ;;
-        --setenv) export "$2=$3"; shift 3 ;;
-        --unsetenv) unset "$2"; shift 2 ;;
-        --) shift; break ;;
-        # The others by how many values they have.
-        --unshare-*|--share-net|--*disable*|--as-pid-1|--die-with-parent|--new-session|\
-        --level-prefix|--not-a-security-boundary) shift ;;
-        --*bind*|--file|--symlink|--chmod) shift 3 ;;
-        --overlay) shift 4 ;;
-        --*) shift 2 ;;
-        *) break ;;
-    esac
-done
-# It may start this again.
-export PATH
-exec "$@"
-"#,
-            0o755,
-        );
-    }
-    for program in ["chromium", "chatgpt"] {
-        write_file(
-            &format!("usr/local/bin/{program}"),
-            format!(
-                "#!/bin/sh
-[ -x /usr/bin/{program} ] || {{ echo '{program} is not installed' >&2; exit 127; }}
-exec /usr/bin/{program} --no-sandbox ${{WAYLAND_DISPLAY:+--ozone-platform=wayland}} \"$@\"
-"
-            ),
-            0o755,
-        );
-    }
 }
 
 /// Files of older versions that would show up as broken apps or start programs that are gone.
@@ -750,12 +685,22 @@ fn remove_leftovers(account: &Account) {
         let settings = ".config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml";
         let _ = fs::remove_file(home.join(settings));
     }
-    // Copies of app entries with --no-sandbox added, which outlive the apps.
+    // Copies of app entries with --no-sandbox added, and stand-ins for programs with a sandbox.
+    // The user may have files of these names too.
     let entries = fs::read_dir(home.join(".local/share/applications"));
-    for entry in entries.into_iter().flatten().flatten() {
-        if fs::read_to_string(entry.path()).is_ok_and(|it| it.contains("X-LocalDesktop-NoSandbox"))
-        {
-            let _ = fs::remove_file(entry.path());
+    let entries = entries.into_iter().flatten().flatten().map(|it| it.path());
+    let programs = ["bwrap", "chromium", "chatgpt"];
+    let programs = programs.map(|it| fs_root.join("usr/local/bin").join(it));
+    for file in entries.chain(programs) {
+        let content = fs::read_to_string(&file).unwrap_or_default();
+        let marks = [
+            "X-LocalDesktop-NoSandbox",
+            "\n# bwrap shim for proot",
+            "\n# bwrap without the sandbox",
+            ">&2; exit 127; }\nexec /usr/bin/",
+        ];
+        if marks.iter().any(|it| content.contains(it)) {
+            let _ = fs::remove_file(file);
         }
     }
 }
@@ -916,7 +861,6 @@ fn apply_fixes() {
     setup_time_zone();
     setup_sudo(&account);
     setup_firefox_config();
-    setup_sandbox_stand_ins();
     setup_fonts();
     setup_app_services();
     setup_session(&account);

@@ -22,7 +22,7 @@ use crate::arch::nr;
 use crate::config::Config;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::fast;
+use crate::ext::namespaces;
 use crate::mem;
 use crate::syscall::Syscall;
 use crate::tracee::Tracee;
@@ -247,12 +247,11 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     }
 }
 
-/// `chroot` (root only). Into the current root it does nothing. Into a directory no bind lies
-/// under, the caller's paths resolve in that directory from then on, without any bind, as with
-/// PRoot. Anything else reaches the kernel, which refuses it.
-fn chroot(ctx: &Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
+/// `chroot` (root only, also of a namespace). Into the current root it does nothing. Into any other
+/// directory, the caller's paths resolve in that from then on, with what is mounted below it.
+fn chroot(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
     let Some(p) = sc.path(0) else { return Ok(()) };
-    if !t.ext.fake_id0.cred.is_root() {
+    if !namespaces::is_root(t) {
         return Ok(());
     }
     let host = std::fs::canonicalize(&p.host)?;
@@ -261,16 +260,13 @@ fn chroot(ctx: &Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
         if !std::fs::metadata(&host)?.is_dir() {
             return Err(Errno::ENOTDIR);
         }
-        if cfg.binds.iter().any(|b| b.guest.starts_with(&p.guest)) {
-            return Ok(());
-        }
         let root = Config {
+            binds: namespaces::shown(cfg, &p.guest, &host, true, Path::new("/")),
             rootfs: host,
-            binds: Vec::new(),
             ..cfg.clone()
         };
-        t.root = Some(std::rc::Rc::new(root));
-        fast::turn_off(t);
+        ctx.set_root(t, root, false);
+        t.ext.namespaces.forget_files();
     }
     sc.skip(0);
     Ok(())

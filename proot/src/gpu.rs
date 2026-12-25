@@ -61,10 +61,12 @@ fn describe(folder: &Path, name: &Path) -> Result<[Bind; 2]> {
         Bind {
             host: nodes.canonicalize()?,
             guest: NODES.into(),
+            ..Default::default()
         },
         Bind {
             host: about.canonicalize()?,
             guest: format!("/sys/dev/char/{major}:{minor}").into(),
+            ..Default::default()
         },
     ])
 }

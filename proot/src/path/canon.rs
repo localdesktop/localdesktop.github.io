@@ -221,23 +221,17 @@ impl Canon<'_> {
                 let raw = raw?;
                 Ok(detranslate_link(self.cfg, &host, &raw).unwrap_or(raw))
             };
+            let base = &host[..host.len().saturating_sub(comp.len() + 1)];
             let target = match preset {
                 Some(target) => target,
-                None => match self.proc_link(&out[..base_len], comp)? {
+                None => match self.proc_link(base, comp)? {
                     proc::Action::Default => from_host()?,
-                    _ if self.resolve & RESOLVE_NO_MAGICLINKS != 0
-                        && out[..base_len] != *b"/proc" =>
-                    {
+                    _ if self.resolve & RESOLVE_NO_MAGICLINKS != 0 && base != b"/proc" => {
                         return Err(Errno::ELOOP);
                     }
-                    _ if self.scope.is_some() && out[..base_len] != *b"/proc" => {
-                        return Err(Errno::EXDEV)
-                    }
+                    _ if self.scope.is_some() && base != b"/proc" => return Err(Errno::EXDEV),
                     proc::Action::Canon(target) => target,
-                    proc::Action::Keep(path) if finality == Finality::Normal => {
-                        *out = path;
-                        return Ok(finality);
-                    }
+                    proc::Action::Keep if finality == Finality::Normal => return Ok(finality),
                     _ => from_host()?,
                 },
             };

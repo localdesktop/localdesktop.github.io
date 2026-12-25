@@ -27,6 +27,7 @@ const READ: u64 = 63;
 const READLINKAT: u64 = 78;
 const NEWFSTATAT: u64 = 79;
 const FSTAT: u64 = 80;
+const GETPID: u64 = 172;
 const GETUID: u64 = 174;
 const GETEUID: u64 = 175;
 const GETGID: u64 = 176;
@@ -268,6 +269,7 @@ unsafe extern "C" fn answer(frame: &mut Frame, thread: &Thread) -> u64 {
             Ok(msm::answer(a, b, c, thread, area, lookup.shared.gpu_chip))
         }
         MMAP if f & SHARED_MEMORY != 0 => msm::map(a, b, c, d, f).ok_or(Slow),
+        GETPID => Ok(thread.pid.into()),
         GETUID => Ok(thread.uid.r.into()),
         GETEUID => Ok(thread.uid.e.into()),
         GETGID => Ok(thread.gid.r.into()),

@@ -9,6 +9,9 @@ pub mod hidden_files;
 pub mod ioctl;
 pub mod kompat;
 pub mod link2symlink;
+pub mod load;
+pub mod namespaces;
+pub mod procfs;
 pub mod sysvipc;
 
 use crate::ctx::Ctx;
@@ -20,6 +23,7 @@ use crate::tracee::Tracee;
 #[derive(Default)]
 pub struct Global {
     pub camera: camera::Global,
+    pub load: load::Global,
     pub sysvipc: sysvipc::Global,
     pub fake_id0: fake_id0::Global,
     pub link2symlink: link2symlink::Global,
@@ -29,14 +33,16 @@ pub struct Global {
 #[derive(Default, Clone)]
 pub struct PerTracee {
     pub fake_id0: fake_id0::PerTracee,
+    pub namespaces: namespaces::PerTracee,
     pub sysvipc: sysvipc::PerTracee,
 }
 
 impl PerTracee {
     /// State of a child created with `clone(flags)`.
-    pub fn child(&self, clone_flags: u64) -> PerTracee {
+    pub fn child(&self, pid: i32, clone_flags: u64) -> PerTracee {
         PerTracee {
             fake_id0: self.fake_id0.child(clone_flags),
+            namespaces: self.namespaces.child(pid, clone_flags),
             sysvipc: self.sysvipc.child(clone_flags),
         }
     }
@@ -47,6 +53,7 @@ impl PerTracee {
 pub struct PerSyscall {
     pub controller: controller::PerSyscall,
     pub fake_id0: fake_id0::PerSyscall,
+    pub procfs: procfs::PerSyscall,
     pub sysvipc: sysvipc::PerSyscall,
 }
 
@@ -59,6 +66,7 @@ pub fn trapped() -> Vec<i64> {
         ioctl::TRAPPED,
         kompat::TRAPPED,
         link2symlink::TRAPPED,
+        namespaces::TRAPPED,
         sysvipc::TRAPPED,
     ]
     .concat()
@@ -67,6 +75,10 @@ pub fn trapped() -> Vec<i64> {
 /// Before path translation; paths in `sc` are still guest pointers.
 pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
     kompat::enter(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
+    namespaces::enter(ctx, t, sc)?;
     if sc.result.is_some() {
         return Ok(());
     }
@@ -92,7 +104,12 @@ pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> 
 
 /// After path translation: `sc.paths` holds guest and host paths.
 pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
-    sysvipc::enter_post(ctx, t, sc)?;
+    sysvipc::enter_post(t, sc)?;
+    procfs::enter_post(ctx, t, sc)?;
+    namespaces::enter_post(ctx, t, sc)?;
+    if sc.result.is_some() {
+        return Ok(());
+    }
     // Whether the caller may do it, before that is done.
     fake_id0::enter_post(ctx, t, sc)?;
     link2symlink::enter(ctx, t, sc)?;
@@ -107,11 +124,13 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     sysvipc::exit(ctx, t, sc);
     fake_id0::exit(ctx, t, sc);
     hidden_files::exit(ctx, t, sc);
+    namespaces::exit(ctx, t, sc);
 }
 
 /// A tracee is gone (exited or killed): called by the supervisor before it drops `t`, which is
 /// no longer in `ctx.tracees`.
 pub fn on_exit(ctx: &mut Ctx, t: &mut Tracee) {
     camera::on_exit(ctx, t);
+    namespaces::on_exit(ctx, t);
     sysvipc::on_exit(ctx, t);
 }

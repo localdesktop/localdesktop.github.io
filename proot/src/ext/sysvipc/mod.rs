@@ -17,12 +17,11 @@
 //! syscall it was meant for) with plain `PTRACE_CONT`/`PTRACE_SYSCALL` as for any stop.
 
 mod msg;
-mod procfs;
 mod sem;
 mod shm;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -101,8 +100,6 @@ pub struct PerSyscall {
     stage: Stage,
     /// The `shmat` step that opens the segment, whose memfd is this tracer fd.
     open_fd: Option<i32>,
-    /// A `/proc/sysvipc` snapshot the guest opens instead of the host's table.
-    snapshot: Option<PathBuf>,
 }
 
 /// What the exit stop of a syscall this module rewrote has to do.
@@ -162,15 +159,26 @@ pub fn enter(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
 }
 
 /// After path translation, which would treat a path pushed at enter as a guest path.
-pub fn enter_post(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
+pub fn enter_post(t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
     match sc.ext.sysvipc.open_fd.take() {
         Some(fd) => shm::open_backing(t, sc, fd),
-        None => procfs::enter_post(ctx, t, sc),
+        None => Ok(()),
     }
 }
 
+/// The content of `/proc/sysvipc/<kind>`.
+pub fn proc_table(ctx: &Ctx, t: &Tracee, kind: &Path) -> Option<Vec<u8>> {
+    let mut table = String::new();
+    match kind.to_str()? {
+        "shm" => shm::proc_table(ctx, t, &mut table),
+        "sem" => sem::proc_table(ctx, &mut table),
+        "msg" => msg::proc_table(ctx, &mut table),
+        _ => return None,
+    }
+    Some(table.into())
+}
+
 pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
-    procfs::exit(sc);
     match sc.ext.sysvipc.stage {
         Stage::None => {
             // After a successful exec x0 holds the loader's script address, not 0.
@@ -189,21 +197,8 @@ pub fn exit(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     t.regs.x[8] = sc.nr as u64;
 }
 
-/// A syscall that won't reach its exit stop: drops what its enter left behind.
-pub fn cancel(sc: &mut Syscall) {
-    procfs::exit(sc);
-}
-
-/// Cleans up after tracers that were killed, and after this one with `own`.
-pub fn sweep(tmp_dir: &std::path::Path, own: bool) {
-    procfs::sweep(tmp_dir, own);
-}
-
 /// To be called by the supervisor when `t` is gone (exited or killed), before it is dropped.
 pub fn on_exit(ctx: &mut Ctx, t: &mut Tracee) {
-    if let Some(sc) = &mut t.sys {
-        cancel(sc);
-    }
     ctx.ext.sysvipc.waiters.retain(|w| w.pid != t.pid);
     let process = &t.ext.sysvipc.process;
     if Rc::strong_count(process) == 1 {
@@ -298,7 +293,6 @@ fn stop_waiting(ctx: &mut Ctx, pid: i32) -> Option<Wake> {
 /// A signal comes before the syscall that replaces `sc` has started: puts the guest's own back, to
 /// run after the handler, or its result if it has one already.
 pub fn interrupted(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
-    cancel(sc);
     t.regs.x[..6].copy_from_slice(&sc.args);
     t.regs.x[8] = sc.nr as u64;
     if let Some(Wake::Result(r)) = stop_waiting(ctx, t.pid) {

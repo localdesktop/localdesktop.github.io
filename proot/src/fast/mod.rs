@@ -126,6 +126,7 @@ impl Fast {
             signals: u32::from(!t.held.is_empty()),
             uid: cred.uid,
             gid: cred.gid,
+            pid: t.ext.namespaces.pid(t.tgid) as u32,
             group_count: cred.groups.len() as u32,
             groups,
         };
@@ -137,11 +138,12 @@ impl Fast {
 pub struct Sites {
     /// Pages for stubs, and how many each has.
     pages: Vec<(u64, u64)>,
-    /// `svc` instructions with their stub, 0 if there can't be one.
-    sites: Vec<(u64, u64)>,
+    /// `svc` instructions with their stub, 0 if there can't be one, and whether they are there for
+    /// the GPU.
+    sites: Vec<(u64, u64, bool)>,
     /// [`Here::entry`], once it was needed.
     entry: Option<u64>,
-    /// Not in this process.
+    /// Only for the GPU, whose calls the tracer can't answer.
     off: bool,
 }
 
@@ -157,12 +159,12 @@ impl Sites {
 
     /// The `svc` instruction that the one at `pc`, in a stub, stands for.
     fn of_svc(&self, pc: u64) -> Option<u64> {
-        let site = self.sites.iter().find(|(_, stub)| stub + STUB_SVC == pc);
-        site.map(|&(site, _)| site)
+        let site = self.sites.iter().find(|(_, stub, _)| stub + STUB_SVC == pc);
+        site.map(|&(site, ..)| site)
     }
 
     /// Whether it worked.
-    fn add(&mut self, pid: i32, site: u64) -> Result<bool> {
+    fn add(&mut self, pid: i32, site: u64, gpu: bool) -> Result<bool> {
         let entry = match self.entry {
             Some(entry) => entry,
             None => {
@@ -174,7 +176,7 @@ impl Sites {
         if entry == 0 || mem::read_pod::<u32>(pid, site)? != SVC {
             return Ok(false);
         }
-        self.sites.push((site, 0));
+        self.sites.push((site, 0, gpu));
         // An address, then the stubs.
         let room = (crate::execve::elf::page_size() - 8) / (STUB as u64 * 4);
         let near = |page: u64| page.abs_diff(site) < REACH - AREA;
@@ -209,15 +211,16 @@ impl Sites {
         Ok(true)
     }
 
-    /// Undoes everything in process `pid`, for good.
+    /// Undoes everything in process `pid`, for good. What is there for the GPU stays.
     fn remove(&mut self, pid: i32) {
         self.off = true;
-        for (site, stub) in self.sites.drain(..) {
+        self.sites.retain(|&(site, stub, gpu)| {
             // Something else may be there by now.
-            if mem::read_pod(pid, site) == Ok(branch(site, stub)) {
+            if !gpu && mem::read_pod(pid, site) == Ok(branch(site, stub)) {
                 let _ = mem::write_pod(pid, site, &SVC);
             }
-        }
+            gpu
+        });
     }
 }
 
@@ -228,16 +231,20 @@ fn branch(from: u64, to: u64) -> u32 {
 
 /// Whether `t`, which stopped at a syscall, makes it again without a stop.
 pub fn on_syscall(ctx: &Ctx, t: &mut Tracee) -> bool {
-    if ctx.fast.is_none() || !shared::NUMBERS.contains(&(t.regs.nr() as u32)) {
+    let nr = t.regs.nr() as u32;
+    if ctx.fast.is_none() || !shared::NUMBERS.contains(&nr) {
         return false;
     }
+    // An `mmap` only stops for one, and an `ioctl` of this kind.
+    let gpu = nr == 222 || nr == 29 && t.regs.x[1] >> 8 & 0xff == u64::from(b'd');
     let site = t.regs.pc - 4;
     let mut sites = t.sites.borrow_mut();
-    if sites.off || sites.of_svc(site).is_some() || sites.sites.iter().any(|it| it.0 == site) {
+    let known = sites.of_svc(site).is_some() || sites.sites.iter().any(|it| it.0 == site);
+    if known || sites.off && !gpu {
         return false;
     }
     // The memory may not let us: then it stays as it is.
-    if sites.add(t.pid, site) != Ok(true) || sys::set_syscall_nr(t.pid, -1).is_err() {
+    if sites.add(t.pid, site, gpu) != Ok(true) || sys::set_syscall_nr(t.pid, -1).is_err() {
         return false;
     }
     t.regs.pc = site;

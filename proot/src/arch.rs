@@ -176,6 +176,7 @@ pub mod nr {
     pub const SENDMSG: i64 = 211;
     pub const RECVMSG: i64 = 212;
     pub const RECVMMSG: i64 = 243;
+    pub const SETNS: i64 = 268;
     pub const SENDMMSG: i64 = 269;
     pub const BRK: i64 = 214;
     pub const MUNMAP: i64 = 215;

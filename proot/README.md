@@ -79,7 +79,7 @@ proot-rs -r ./rootfs --bind=/dev --bind=/proc --bind=/sys /bin/sh
 | `--bind=HOST[:GUEST]` | Show a file or folder of the host in there, can be repeated |
 | `-w PATH` | The folder to start in, `/` by default |
 
-Always on: programs see themselves as root, with owners and modes that are remembered. Hard links work where Android refuses them, and System V IPC without the kernel's. When the first program ends, the others are ended too.
+Always on: programs see themselves as root, with owners and modes that are remembered. Hard links work where Android refuses them, and System V IPC without the kernel's. Programs with a sandbox of their own, such as `bwrap`, Chromium and Firefox, work on kernels without namespaces: user, mount, process id and network namespaces are played. When the first program ends, the others are ended too.
 
 | Variable | |
 |---|---|
@@ -93,7 +93,7 @@ Always on: programs see themselves as root, with owners and modes that are remem
 - Only arm64, both the device and the programs in the root filesystem.
 - `strace` and `gdb` don't work inside.
 - Hard links are symlinks with absolute paths, so they break when the root filesystem is moved.
-- It is not a sandbox. Don't run programs with it that you don't trust.
+- It is not a sandbox, and neither are the namespaces it plays. Don't run programs with it that you don't trust.
 - On Android, an app can only start programs that came with its APK. Package both as `lib*.so` and set `PROOT_LOADER`.
 
 ## License

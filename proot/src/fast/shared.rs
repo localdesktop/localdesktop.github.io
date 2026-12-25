@@ -18,8 +18,8 @@ pub const SHARED_MEMORY: u64 = 1 << 40;
 pub const THREADS: usize = 32768;
 
 /// Syscalls that can be answered without the tracer.
-pub const NUMBERS: [u32; 14] = [
-    29, 48, 56, 61, 78, 79, 80, 174, 175, 176, 177, 222, 291, 439,
+pub const NUMBERS: [u32; 15] = [
+    29, 48, 56, 61, 78, 79, 80, 172, 174, 175, 176, 177, 222, 291, 439,
 ];
 
 /// [`NUMBERS`] as a set.
@@ -90,7 +90,7 @@ pub struct Shared {
 }
 
 /// Most supplementary groups of a [`Thread`], whose size is a power of two with them.
-pub const GROUPS: usize = 21;
+pub const GROUPS: usize = 20;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -100,6 +100,8 @@ pub struct Thread {
     pub signals: u32,
     pub uid: Ids,
     pub gid: Ids,
+    /// The number of its process.
+    pub pid: u32,
     /// More than [`GROUPS`]: ask the tracer.
     pub group_count: u32,
     pub groups: [u32; GROUPS],

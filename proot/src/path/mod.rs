@@ -2,7 +2,7 @@
 //!
 //! A guest path is canonicalised in the guest's view (symlinks inside the rootfs hold guest
 //! paths, `..` never climbs above the guest `/`, binds are mount points), then mapped to the host:
-//! the longest bind whose guest path is a prefix wins, else the rootfs.
+//! the last bind whose guest path is a prefix wins, else the rootfs.
 //!
 //! `/proc` needs care because the tracer reads it on the guest's behalf: `/proc/self` and
 //! `/proc/thread-self` mean the tracee, not the tracer, and the magic links
@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use crate::config::{Bind, Config};
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
+use crate::ext::namespaces;
 use crate::tracee::Tracee;
 
 pub use binding::under;
@@ -73,6 +74,9 @@ fn guest_dirfd_bytes(cfg: &Config, t: &Tracee, dirfd: i32) -> Result<Vec<u8>> {
     }
     if dirfd < 0 {
         return Err(Errno::EBADF);
+    }
+    if let Some((guest, _)) = namespaces::opened(t, dirfd) {
+        return Ok(guest.as_os_str().as_bytes().to_vec());
     }
     proc_dir_link(cfg, &format!("/proc/{}/fd/{dirfd}", t.pid))
 }
@@ -127,10 +131,18 @@ pub fn translate_resolve(
         return Err(Errno::ENAMETOOLONG);
     }
     let scoped = resolve & (RESOLVE_BENEATH | RESOLVE_IN_ROOT) != 0;
+    let mut cfg = ctx.cfg_of(t);
     let mut out = if user.starts_with(b"/") && !scoped {
         Vec::with_capacity(user.len() + 16)
     } else {
-        guest_dirfd_bytes(ctx.cfg_of(t), t, dirfd)?
+        match guest_dirfd_bytes(cfg, t, dirfd) {
+            // It was opened before a `chroot`.
+            Err(Errno::ENOENT) if t.root.is_some() && dirfd != libc::AT_FDCWD => {
+                cfg = &ctx.cfg;
+                guest_dirfd_bytes(cfg, t, dirfd)?
+            }
+            folder => folder?,
+        }
     };
     let scope = scoped.then(|| Scope {
         root: out.clone(),
@@ -138,17 +150,22 @@ pub fn translate_resolve(
     });
     let flags = RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV;
     let canon = Canon {
-        cfg: ctx.cfg_of(t),
+        cfg,
         proc: Some((ctx, t)),
         resolve: resolve & flags,
         scope,
     };
     let file = canon.run(&mut out, user, follow)?;
-    let host = file.unwrap_or_else(|| binding::to_host(ctx.cfg_of(t), &out));
+    let host = file.unwrap_or_else(|| namespaces::stand_in(binding::to_host(cfg, &out)));
     if host.len() >= libc::PATH_MAX as usize {
         return Err(Errno::ENAMETOOLONG);
     }
     Ok((path_buf(out), path_buf(host)))
+}
+
+/// Index in `cfg.binds` of the mount `guest` is on, `None` for the rootfs.
+pub fn bind_index(cfg: &Config, guest: &Path) -> Option<usize> {
+    binding::bind_index(cfg, guest.as_os_str().as_bytes())
 }
 
 /// Host path for a canonical guest path.
@@ -184,12 +201,11 @@ pub fn read_link(path: &Path) -> Result<Vec<u8>> {
 /// creates missing mount points whose parent directory is in the rootfs so they show up in
 /// directory listings. Mount points that can't be created still resolve.
 pub fn init(cfg: &mut Config) {
-    for b in std::mem::take(&mut cfg.binds) {
-        let guest = canonical_bind_guest(cfg, &b.guest);
-        cfg.binds.push(Bind {
-            host: b.host,
-            guest,
-        });
+    for mut b in std::mem::take(&mut cfg.binds) {
+        b.guest = canonical_bind_guest(cfg, &b.guest);
+        let len = b.guest.as_os_str().len();
+        let shorter = |o: &Bind| o.guest.as_os_str().len() <= len;
+        cfg.binds.insert(cfg.binds.partition_point(shorter), b);
     }
     for b in &cfg.binds {
         create_mount_point(cfg, b);

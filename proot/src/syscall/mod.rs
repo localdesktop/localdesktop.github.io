@@ -154,9 +154,6 @@ pub fn enter(ctx: &mut Ctx, t: &mut Tracee) {
     if let Err(e) = r {
         sc.fail(e);
     }
-    if sc.skipped() {
-        ext::sysvipc::cancel(&mut sc);
-    }
     log!(
         3,
         "[{}] enter {} {:x?} -> {} {:x?} result {:?}",
@@ -181,9 +178,6 @@ pub fn enter(ctx: &mut Ctx, t: &mut Tracee) {
 pub fn emulate(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) {
     if let Err(e) = run_enter(ctx, t, sc) {
         sc.fail(e);
-    }
-    if sc.skipped() {
-        ext::sysvipc::cancel(sc);
     }
 }
 

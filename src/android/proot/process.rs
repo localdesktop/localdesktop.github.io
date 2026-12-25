@@ -33,6 +33,9 @@ pub const FAKE_FILES: &[(&str, &str, &str)] = &[
         "/proc/vmstat",
         "nr_free_pages 1743136\nnr_zone_inactive_anon 179281\nnr_zone_active_anon 7183\n",
     ),
+    // The ids of files whose owner a user namespace doesn't know.
+    ("proc/.overflowuid", "/proc/sys/kernel/overflowuid", "65534\n"),
+    ("proc/.overflowgid", "/proc/sys/kernel/overflowgid", "65534\n"),
     ("proc/.sysctl_entry_cap_last_cap", "/proc/sys/kernel/cap_last_cap", "40\n"),
     (
         "proc/.sysctl_inotify_max_user_watches",
@@ -123,7 +126,8 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
         // libudev has to believe that our `/sys/class/input` is the kernel's.
         .arg("SYSTEMD_DEVICE_VERIFY_SYSFS=0");
     if user.is_some() {
-        process.args(["runuser", "-u", name, "--"]);
+        // Unlike runuser, it doesn't stay as one more process: see `session::LIMIT`.
+        process.args(["chroot", &format!("--userspec={name}"), "/"]);
     }
     process.args(["sh", "-c", command]);
     process

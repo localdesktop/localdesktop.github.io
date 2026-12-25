@@ -429,6 +429,7 @@ pub unsafe fn answer(
 }
 
 unsafe fn version(it: &mut Version) -> Result {
+    let _ = heap();
     const NAME: &[u8] = b"msm";
     // The first with buffers that are cached and coherent, the last without address spaces.
     it.numbers = [1, 8, 0];
@@ -589,28 +590,17 @@ impl Gpu<'_> {
     }
 
     unsafe fn allocate_shared(&self, size: u64) -> Result<u32> {
-        let open =
-            |path: &CStr| check(syscall(OPENAT, 0, path.as_ptr() as u64, O_CLOEXEC, 0, 0, 0));
-        let heap = open(c"/dev/dma_heap/system");
-        let is_cached = heap.is_ok();
-        let file = match heap {
-            Ok(heap) => {
-                let mut memory = AllocateHeap {
-                    size,
-                    file_flags: O_RDWR_CLOEXEC,
-                    ..zeroed()
-                };
-                let result = call(heap, &mut memory);
-                close(heap);
-                result.map(|_| memory.file.into())?
-            }
-            // Before Linux 5.10.
-            Err(_) => {
-                let ion = open(c"/dev/ion")?;
-                let result = allocate_ion(ion, size);
-                close(ion);
-                result?
-            }
+        let heap = heap()?;
+        let mut memory = AllocateHeap {
+            size,
+            file_flags: O_RDWR_CLOEXEC,
+            ..zeroed()
+        };
+        let is_cached = call(heap, &mut memory).is_ok();
+        let file = if is_cached {
+            memory.file.into()
+        } else {
+            allocate_ion(heap, size)?
         };
         let result = self.take(file);
         close(file);
@@ -1156,6 +1146,21 @@ unsafe fn inode(file: u64) -> Result<u64> {
     check(syscall(FSTAT, file, about.as_mut_ptr() as u64, 0, 0, 0, 0))?;
     let [_, number, _, _, _, _, size, ..] = about;
     Ok(if size == 0 { 0 } else { number })
+}
+
+/// Where memory comes from. Open from the start: a sandbox may not allow it later.
+unsafe fn heap() -> Result<u64> {
+    static HEAP: AtomicU64 = AtomicU64::new(0);
+    if HEAP.load(SeqCst) == 0 {
+        let open =
+            |path: &CStr| check(syscall(OPENAT, 0, path.as_ptr() as u64, O_CLOEXEC, 0, 0, 0));
+        // The other one before Linux 5.10.
+        let file = open(c"/dev/dma_heap/system").or_else(|_| open(c"/dev/ion"))?;
+        let heap = move_away(file);
+        close(file);
+        HEAP.store(heap?, SeqCst);
+    }
+    Ok(HEAP.load(SeqCst))
 }
 
 unsafe fn allocate_ion(ion: u64, size: u64) -> Result<u64> {

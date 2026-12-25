@@ -8,7 +8,7 @@
 
 use crate::arch::{nr, LOADER_ADDRESS};
 use crate::errno::{Errno, Result};
-use crate::ext::{self, camera};
+use crate::ext::{self, camera, namespaces};
 use crate::fast::shared::SHARED_MEMORY;
 
 /// Every syscall number the tracer needs to see: [`crate::syscall::translate::TRAPPED`],
@@ -81,6 +81,7 @@ fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
     let mut ioctl = is(1, ext::ioctl::trapped_requests());
     // See `ext::controller`.
     ioctl.push((off_arg(1), 0xff00, u32::from(b'E') << 8));
+    ioctl.extend(is(1, &[namespaces::SIOCGIFINDEX]));
     let mut mmap = Vec::new();
     if gpu {
         ioctl.push((off_arg(1), 0xff00, u32::from(b'd') << 8));
@@ -92,7 +93,15 @@ fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
         mmap.push((off_arg(5), camera::OFFSET_MASK, camera::OFFSET));
     }
     let prctl = is(0, ext::kompat::TRAPPED_PRCTL_OPTIONS);
-    for (n, checks) in [(nr::IOCTL, ioctl), (nr::MMAP, mmap), (nr::PRCTL, prctl)] {
+    let clone = namespaces::FLAGS.map(|flag| (off_arg(0), flag, flag));
+    for (n, checks) in [
+        (nr::IOCTL, ioctl),
+        (nr::MMAP, mmap),
+        (nr::PRCTL, prctl),
+        (nr::CLONE, clone.to_vec()),
+        (nr::KILL, is(0, &[1, u32::MAX])),
+        (nr::TGKILL, is(0, &[1])),
+    ] {
         if !checks.is_empty() && !full.contains(&n) {
             rules.push((n as u32, Action::TraceIf(checks)));
         }

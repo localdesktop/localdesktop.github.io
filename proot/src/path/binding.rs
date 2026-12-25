@@ -41,27 +41,16 @@ pub fn join(base: &[u8], rest: &[u8]) -> Vec<u8> {
     v
 }
 
-/// The bind that covers guest path `guest`: the longest guest prefix, the later one on a tie.
-fn guest_bind<'c>(cfg: &'c Config, guest: &[u8]) -> Option<(&'c Bind, usize)> {
-    let mut best: Option<(&Bind, usize)> = None;
-    for b in &cfg.binds {
-        let prefix = bytes(&b.guest);
-        if under(prefix, guest).is_some() && best.is_none_or(|(_, len)| prefix.len() >= len) {
-            best = Some((b, prefix.len()));
-        }
-    }
-    best
-}
-
 /// Index in `cfg.binds` of the bind that covers `guest`, `None` for the rootfs: the mount a
 /// guest path is on.
 pub fn bind_index(cfg: &Config, guest: &[u8]) -> Option<usize> {
-    let (b, _) = guest_bind(cfg, guest)?;
-    cfg.binds.iter().position(|o| std::ptr::eq(o, b))
+    let covers = |b: &Bind| under(bytes(&b.guest), guest).is_some();
+    cfg.binds.iter().rposition(covers)
 }
 
 pub fn to_host(cfg: &Config, guest: &[u8]) -> Vec<u8> {
-    if let Some((b, _)) = guest_bind(cfg, guest) {
+    if let Some(i) = bind_index(cfg, guest) {
+        let b = &cfg.binds[i];
         let rest = under(bytes(&b.guest), guest).unwrap_or_default();
         return join(bytes(&b.host), rest);
     }
@@ -70,33 +59,32 @@ pub fn to_host(cfg: &Config, guest: &[u8]) -> Vec<u8> {
 }
 
 /// Guest path whose host path is `host`. Candidates in PRoot's order: the rootfs, then the binds
-/// by longest host prefix (the earlier one on a tie). A candidate that another bind shadows
-/// (e.g. `ROOTFS/proc/.loadavg` bound over `/proc/loadavg`) is skipped when a later candidate
-/// maps back to `host`.
+/// by longest host prefix (the earlier one on a tie). A candidate that is read-only, or that another
+/// bind shadows (e.g. `ROOTFS/proc/.loadavg` bound over `/proc/loadavg`), is only taken when there
+/// is no better one.
 pub fn to_guest(cfg: &Config, host: &[u8]) -> Option<Vec<u8>> {
-    let mut first = None;
-    if let Some(rest) = under(bytes(&cfg.rootfs), host) {
-        let guest = join(b"/", rest);
-        if to_host(cfg, &guest) == host {
-            return Some(guest);
-        }
-        first = Some(guest);
-    }
     let mut binds: Vec<&Bind> = cfg
         .binds
         .iter()
         .filter(|b| under(bytes(&b.host), host).is_some())
         .collect();
     binds.sort_by_key(|b| std::cmp::Reverse(bytes(&b.host).len()));
-    for b in binds {
-        let rest = under(bytes(&b.host), host).unwrap_or_default();
-        let guest = join(bytes(&b.guest), rest);
-        if to_host(cfg, &guest) == host {
+    let binds = binds.iter().map(|b| (bytes(&b.host), bytes(&b.guest)));
+    let (mut read_only, mut shadowed) = (None, None);
+    for (from, to) in [(bytes(&cfg.rootfs), &b"/"[..])].into_iter().chain(binds) {
+        let Some(rest) = under(from, host) else {
+            continue;
+        };
+        let guest = join(to, rest);
+        if to_host(cfg, &guest) != host {
+            shadowed.get_or_insert(guest);
+        } else if bind_index(cfg, &guest).is_some_and(|i| cfg.binds[i].read_only) {
+            read_only.get_or_insert(guest);
+        } else {
             return Some(guest);
         }
-        first.get_or_insert(guest);
     }
-    first
+    read_only.or(shadowed)
 }
 
 /// The bind (not the rootfs) whose host side holds `host`, longest host prefix first.

@@ -48,7 +48,7 @@ pub fn run(mut cfg: Config) -> i32 {
     gpu::init(&mut cfg);
     path::init(&mut cfg);
     ext::camera::init(&mut cfg);
-    ext::sysvipc::sweep(&cfg.tmp_dir, false);
+    ext::namespaces::sweep(&cfg.tmp_dir);
     path::sweep_sockets(&cfg.tmp_dir);
     ext::link2symlink::init(&cfg);
     let fd_limit = raise_fd_limit();
@@ -77,9 +77,7 @@ pub fn run(mut cfg: Config) -> i32 {
         first_stop_pending: true,
         missing: HashSet::new(),
     };
-    let code = sup.event_loop(&mut ctx);
-    ext::sysvipc::sweep(&ctx.cfg.tmp_dir, true);
-    code
+    sup.event_loop(&mut ctx)
 }
 
 fn probe_kernel() -> KernelInfo {
@@ -431,6 +429,7 @@ impl Supervisor {
             ext::on_exit(ctx, &mut t);
         }
         self.orphans.remove(&pid);
+        self.end_lost_children(ctx);
         let code = if libc::WIFEXITED(status) {
             libc::WEXITSTATUS(status)
         } else {
@@ -446,6 +445,23 @@ impl Supervisor {
             unsafe { libc::kill(other, libc::SIGKILL) };
         }
         Some(code)
+    }
+
+    /// A process that was killed before it could tell about its new child leaves that stopped for
+    /// good. It happens when a namespace of process ids ends.
+    fn end_lost_children(&self, ctx: &Ctx) {
+        for &pid in &self.orphans {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+            let number = |name| {
+                let mut lines = status.lines();
+                lines.find_map(|it| it.strip_prefix(name)?.trim().parse::<i32>().ok())
+            };
+            let is_thread = number("Tgid:") != Some(pid);
+            if !is_thread && number("PPid:").is_some_and(|it| !ctx.tracees.contains_key(&it)) {
+                // SAFETY: plain kill(2).
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
     }
 
     /// A stop from a pid the tracer doesn't know yet: a new child whose parent's fork event
@@ -582,11 +598,11 @@ impl Supervisor {
             t.starting = false;
         }
         // Skipping it with -1 would be trapped as well, so run something harmless instead.
-        if !self.missing.contains(&nr) || sys::set_syscall_nr(t.pid, nr::GETPID).is_err() {
+        if !self.missing.contains(&nr) || sys::set_syscall_nr(t.pid, nr::GETTID).is_err() {
             return false;
         }
         let mut sc = syscall::Syscall::of(t);
-        sc.new_nr = nr::GETPID;
+        sc.new_nr = nr::GETTID;
         sc.result = Some(Errno::ENOSYS.ret());
         t.sys = Some(sc);
         t.expect = Expect::SyscallExit;
@@ -632,6 +648,9 @@ impl Supervisor {
         let pid = pid as i32;
         let flags = clone_flags(parent, event);
         let mut child = Tracee::child_of(parent, pid, flags);
+        if flags & libc::CLONE_NEWNS as u64 != 0 {
+            ctx.unshare_mounts(&mut child);
+        }
         child.starting = ctx.kernel.host_seccomp
             && !ctx.kernel.seccomp_before_ptrace_enter
             && sys::blocks_signal(parent.pid, libc::SIGSYS);

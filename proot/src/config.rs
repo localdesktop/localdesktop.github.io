@@ -9,15 +9,20 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
+use crate::ext::namespaces::Folder;
 use crate::log;
 
 /// `HOST` seen at `GUEST` inside the rootfs. Both absolute and normalised (no `.`, `..`, `//`,
 /// trailing `/`), `host` canonicalised on the host when the bind is created.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Bind {
     pub host: PathBuf,
     pub guest: PathBuf,
+    pub read_only: bool,
+    /// Keeps the files of a `tmpfs`.
+    pub folder: Option<Rc<Folder>>,
 }
 
 #[derive(Clone, Debug)]
@@ -26,7 +31,8 @@ pub struct Config {
     pub rootfs: PathBuf,
     /// Where the files with hard links are (see [`crate::ext::link2symlink`]).
     pub links: PathBuf,
-    /// In command-line order. Later binds win when two cover the same guest path.
+    /// The last one that covers a guest path has it: those of the command line are sorted by their
+    /// length, in [`crate::path::init`], and what the guest mounts comes behind them.
     pub binds: Vec<Bind>,
     /// Guest working directory of the first process. Default `/`.
     pub cwd: PathBuf,
@@ -126,6 +132,7 @@ fn parse_bind(spec: &OsStr) -> Option<Bind> {
     Some(Bind {
         host,
         guest: normalize(&base, Path::new(guest)),
+        ..Default::default()
     })
 }
 
