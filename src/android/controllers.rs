@@ -36,7 +36,7 @@ const RIGHT_TRIGGER: u16 = 5;
 
 /// Empty until Linux is installed.
 static CONTROLLERS: Mutex<Vec<Controller>> = Mutex::new(Vec::new());
-/// Whether a Linux app has the keys. Otherwise the controllers do nothing.
+/// Whether a Linux app or the Terminal has the keys. Otherwise the controllers do nothing.
 static HEARD: AtomicBool = AtomicBool::new(true);
 /// Since `was_used` was called last.
 static USED: AtomicBool = AtomicBool::new(false);
@@ -120,8 +120,7 @@ pub fn was_used() -> bool {
 }
 
 pub fn set_heard(heard: bool) {
-    HEARD.store(heard, Ordering::Relaxed);
-    if !heard {
+    if HEARD.swap(heard, Ordering::Relaxed) && !heard {
         let_go();
     }
 }

@@ -4,6 +4,7 @@ use std::{
     ffi::OsStr,
     fs::{remove_file, File},
     io::{copy, pipe, sink, PipeWriter, Read, Result, Write},
+    os::unix::process::ExitStatusExt,
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -32,12 +33,24 @@ use crate::core::config::arch_fs_root;
 
 static SHELL: Mutex<Option<PipeWriter>> = Mutex::new(None);
 static STARTED: AtomicBool = AtomicBool::new(false);
+static KILLED: AtomicBool = AtomicBool::new(false);
+
+/// Android ends the oldest processes of apps that have more of them, and the oldest is the session.
+pub const LIMIT: usize = 32;
 
 /// The bus of the apps, and what remembers the passphrases of SSH until the desktop ends.
 const BUS: &str = "
 rm -f \"$XDG_RUNTIME_DIR/bus\" \"$XDG_RUNTIME_DIR/ssh-agent\" /tmp/.X*-lock /tmp/.X11-unix/X*
 dbus-daemon --session --address=\"$DBUS_SESSION_BUS_ADDRESS\" --nofork --nopidfile &
 ssh-agent -D -a \"$XDG_RUNTIME_DIR/ssh-agent\" >/dev/null &
+";
+
+/// Only screen readers use what apps tell about themselves, which takes three processes.
+const ACCESSIBILITY: &str = "
+a11y=\"$XDG_RUNTIME_DIR/dbus-1/services/org.a11y.Bus.service\"
+if [ -e /usr/bin/orca ]; then rm -f \"$a11y\"; else
+    printf '[D-BUS Service]\\nName=org.a11y.Bus\\nExec=/bin/false\\n' > \"$a11y\"
+fi
 ";
 
 /// What else every app relies on: an X server for those that don't know Wayland, again whenever
@@ -94,6 +107,8 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
         let started = Instant::now();
         let result = run_logged(command, |line| log::debug!("{line}"));
         log::warn!("The session ended: {result:?}");
+        let killed = result.is_ok_and(|it| it.signal() == Some(9));
+        KILLED.store(killed, Ordering::Relaxed);
         SHELL.lock().unwrap_or_else(PoisonError::into_inner).take();
         if desktop.command.is_some() {
             if started.elapsed() < TOO_SOON {
@@ -114,7 +129,7 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
                     start_app(&app, &command);
                 }
             }
-            [BUS, SERVICES].concat()
+            [ACCESSIBILITY, BUS, SERVICES].concat()
         }
         Some(command) => format!(
             "ID={}\nDPI={:.0}\n{}{BUS}{command} </dev/null\nexit\n",
@@ -131,6 +146,11 @@ pub fn start(android_app: &AndroidApp, scale: f32) {
 /// Whether it started since the last call, for the first time or again.
 pub fn has_started() -> bool {
     STARTED.swap(false, Ordering::Relaxed)
+}
+
+/// Whether Android ended the one before.
+pub fn was_killed() -> bool {
+    KILLED.swap(false, Ordering::Relaxed)
 }
 
 /// As one word of a shell command.

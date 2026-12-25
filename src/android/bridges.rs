@@ -160,6 +160,12 @@ pub const POINTER: Door = Door {
     // It has no page of its own that apps can open.
     pages: "android.settings.SETTINGS",
 };
+pub const DEVELOPER: Door = Door {
+    name: "Developer options",
+    symbol: "code",
+    words: "child process restrictions phantom debugging adb",
+    pages: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
+};
 pub const DOORS: &[Door] = &[
     INTERNET,
     Door {
@@ -207,12 +213,7 @@ pub const DOORS: &[Door] = &[
         words: "region locale",
         pages: "android.settings.LOCALE_SETTINGS",
     },
-    Door {
-        name: "Developer options",
-        symbol: "code",
-        words: "child process restrictions phantom debugging adb",
-        pages: "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
-    },
+    DEVELOPER,
     APP,
 ];
 

@@ -41,6 +41,8 @@ pub const CORNER: u8 = 8;
 /// Buttons and fields.
 pub const SMALL_CORNER: u8 = 6;
 
+/// How wide a scroll bar is below the mouse.
+pub const SCROLL_BAR: f32 = 10.0;
 /// Between the panel and what opens from it.
 pub const GAP: f32 = 8.0;
 
@@ -218,6 +220,7 @@ pub fn install(ctx: &Context) {
                 foreground_color: false,
                 // Away from the round corners of windows.
                 bar_outer_margin: 4.0,
+                bar_width: SCROLL_BAR,
                 ..ScrollStyle::floating()
             };
         });

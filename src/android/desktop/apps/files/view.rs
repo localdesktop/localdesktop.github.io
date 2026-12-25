@@ -191,7 +191,10 @@ impl Browser {
         content: Rect,
         layout: &Layout,
     ) -> Response {
-        let (pointer, mouse) = (ui.input(|it| it.pointer.latest_pos()), is_mouse(ui));
+        let (pointer, mouse) = (
+            ui.input(|it| it.pointer.latest_pos()),
+            widgets::is_mouse(ui),
+        );
         // Without `FOCUSABLE`, which would make Enter a click.
         let sense = if mouse {
             Sense::CLICK | Sense::DRAG
@@ -626,14 +629,6 @@ impl Browser {
             None => {}
         }
     }
-}
-
-/// Fingers scroll, and mice drag. Before a finger is down there is no pointer.
-pub fn is_mouse(ui: &Ui) -> bool {
-    let touch = |it: &egui::Event| matches!(it, egui::Event::Touch { .. });
-    ui.input(|it| {
-        it.pointer.latest_pos().is_some() && !it.any_touches() && !it.events.iter().any(touch)
-    })
 }
 
 /// Below a name on the desktop, which has to be readable on any picture.

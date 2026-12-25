@@ -935,7 +935,7 @@ impl Browser {
         if typing {
             return;
         }
-        if ui.input_mut(|it| it.consume_key(NONE, Key::Escape)) {
+        if tab.renaming.is_none() && ui.input_mut(|it| it.consume_key(NONE, Key::Escape)) {
             if tab.search.is_some() {
                 tab.stop_search();
             } else {

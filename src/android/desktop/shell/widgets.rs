@@ -506,3 +506,11 @@ pub fn window_icon(ui: &Ui, shared: &Shared, window: &Window, rect: Rect) {
     };
     pictures::paint(ui.painter(), &[picture], &name, rect);
 }
+
+/// Fingers scroll, and mice drag. Before a finger is down there is no pointer.
+pub fn is_mouse(ctx: &Context) -> bool {
+    let touch = |it: &egui::Event| matches!(it, egui::Event::Touch { .. });
+    ctx.input(|it| {
+        it.pointer.latest_pos().is_some() && !it.any_touches() && !it.events.iter().any(touch)
+    })
+}

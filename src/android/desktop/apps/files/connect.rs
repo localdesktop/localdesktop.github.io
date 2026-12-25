@@ -373,8 +373,11 @@ impl Connect {
                 News::Done(Err(problem)) => {
                     self.work = None;
                     match problem {
-                        // A share for guests refuses to list anything to those without a name.
-                        Problem::Login | Problem::Forbidden if !self.asks => self.ask(""),
+                        // A share for guests refuses to list anything to those without a name, and
+                        // some servers answer them with nonsense.
+                        Problem::Login | Problem::Forbidden | Problem::Other if !self.asks => {
+                            self.ask("")
+                        }
                         Problem::Login => self.ask(problem.text()),
                         _ => self.status = problem.text(),
                     }

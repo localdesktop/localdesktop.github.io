@@ -31,7 +31,7 @@ pub fn all() -> Vec<Arc<Entry>> {
 pub fn refresh(android_app: &AndroidApp) {
     let android_app = android_app.clone();
     thread::spawn(move || {
-        let pictures = format!("{}/var/cache/localdesktop/android", arch_fs_root());
+        let pictures = format!("{}/var/cache/localdesktop-android", arch_fs_root());
         if let Err(error) = fs::create_dir_all(&pictures) {
             return log::warn!("Failed to keep the pictures of apps: {error}");
         }

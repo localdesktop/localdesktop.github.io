@@ -111,9 +111,9 @@ impl Notices {
         let (actions, ours) = named.unzip();
         let notice = Notice {
             id: u32::MAX - self.count,
-            app: "Local Desktop".into(),
+            app: pictures::OURSELVES.into(),
             picture: None,
-            icons: vec!["files".into()],
+            icons: Vec::new(),
             entry: None,
             title,
             body: String::new(),

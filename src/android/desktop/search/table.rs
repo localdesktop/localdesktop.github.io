@@ -190,6 +190,7 @@ fn entry(cells: [&str; COLUMNS.len()], extension: &Extension, linux: &Linux) -> 
         _ => extension.icon.clone(),
     };
     let is_long = about.len() > LONG || about.contains('\n');
+    let is_shown = matches!(&icon, Icon::Text(it) if *it == value);
     Found {
         id: cells[0].into(),
         title: name,
@@ -198,7 +199,7 @@ fn entry(cells: [&str; COLUMNS.len()], extension: &Extension, linux: &Linux) -> 
             true => about.replace('\n', "  \n"),
             false => String::new(),
         },
-        about: if about.is_empty() { value } else { about },
+        about: if about.is_empty() && !is_shown { value } else { about },
         icon,
         actions,
         ..Found::default()

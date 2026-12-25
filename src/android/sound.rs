@@ -57,8 +57,9 @@ pub fn play(app: &AndroidApp) {
                 return;
             }
         };
-        microphone::start(app);
-        let thread = thread::spawn(|| loop {
+        let app = app.clone();
+        let thread = thread::spawn(move || loop {
+            microphone::start(&app);
             let ended = run_logged(arch(SERVER, None), |line| log::info!("{line}"));
             log::info!("PulseAudio ended: {ended:?}");
             // Android kills the oldest programs when there are more than 32, which takes one browser.

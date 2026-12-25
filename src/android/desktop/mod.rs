@@ -882,8 +882,12 @@ impl Desktop {
     /// Qt misses a shortcut that comes right after an app got the keys back.
     fn route_keys(&mut self) {
         let ours = self.shell.takes_keys(&self.server);
+        let window = self
+            .server
+            .focused_window()
+            .filter(|_| !self.shell.is_open());
+        controllers::set_heard(!ours || window.is_some_and(|it| it.app_id == "terminal"));
         if std::mem::replace(&mut self.takes_keys, ours) != ours {
-            controllers::set_heard(!ours);
             if ours {
                 let held: Vec<_> = self.server.seat.held().collect();
                 held.into_iter()

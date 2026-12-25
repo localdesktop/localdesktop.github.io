@@ -9,11 +9,7 @@ use egui::{
 use wayland_server::protocol::wl_data_device_manager::DndAction;
 
 use super::{
-    connect::Connect,
-    dialogs::Dialog,
-    network, part,
-    view::{is_mouse, ring},
-    Browser, Command, Job, Sort, View,
+    connect::Connect, dialogs::Dialog, network, part, view::ring, Browser, Command, Job, Sort, View,
 };
 use crate::android::{
     bridges::{self, Bridge},
@@ -22,8 +18,8 @@ use crate::android::{
         shell::{
             clipboard, icons, launcher, theme,
             widgets::{
-                self, icon_button, menu_line, search_field, section, segments, sidebar_item,
-                sidebar_offer, TabWish,
+                self, icon_button, is_mouse, menu_line, search_field, section, segments,
+                sidebar_item, sidebar_offer, TabWish,
             },
             Shared,
         },

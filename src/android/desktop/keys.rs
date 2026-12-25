@@ -166,9 +166,15 @@ impl Keyboard {
 
     /// The keys that a shortcut such as "Ctrl+Shift+N" names, or one for modifiers alone.
     pub fn named(&self, keys: &str) -> Option<Vec<u32>> {
+        // Agents also write "ctrl+shift+n".
+        let capital = |name: &str| {
+            let (first, rest) = name.split_at(name.chars().next().map_or(0, char::len_utf8));
+            first.to_uppercase() + rest
+        };
+        let keys: String = keys.split_inclusive('+').map(capital).collect();
         let (held, last) = match keys.strip_suffix('+') {
             Some(held) => (held, "+"),
-            None => keys.rsplit_once('+').unwrap_or(("", keys)),
+            None => keys.rsplit_once('+').unwrap_or(("", &keys)),
         };
         let modifier = |name: &str| match name {
             "Ctrl" | "Control" => Some(LEFT_CTRL),

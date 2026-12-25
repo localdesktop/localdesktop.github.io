@@ -32,7 +32,7 @@ use super::{
     agents::connect,
     apps::OurApp,
     menus::{Item, Menu},
-    pictures::host_path,
+    pictures::{host_path, OURSELVES},
 };
 use crate::{
     android::proot::{account, desktops, setup::write_file},
@@ -195,10 +195,7 @@ pub fn notify(title: &str, replaces: u32) -> Result<u32> {
         .get_ref()
         .set_read_timeout(Some(Duration::from_secs(10)))?;
     let name = NAMES[0];
-    let args = Args::default()
-        .text("Local Desktop")
-        .number(replaces)
-        .text("");
+    let args = Args::default().text(OURSELVES).number(replaces).text("");
     let args = args.text(title).text("").texts(&[]).no_options().signed(-1);
     let (sender, answer) = channel();
     let call = [name, "/org/freedesktop/Notifications", name, "Notify"];
@@ -298,7 +295,7 @@ impl Service {
                 answer = answer.texts(&["actions", "body", "icon-static", "persistence"]);
             }
             "GetServerInformation" => {
-                answer = answer.text("Local Desktop").text("Local Desktop");
+                answer = answer.text(OURSELVES).text(OURSELVES);
                 answer = answer.text(env!("CARGO_PKG_VERSION")).text("1.2");
             }
             "ShowFolders" | "ShowItems" | "ShowItemProperties" => {

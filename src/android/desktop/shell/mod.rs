@@ -175,6 +175,8 @@ pub struct Shared {
 
 /// Of the apps it opens again: Android ends us if we have more than 32 processes.
 const MOST: usize = 8;
+/// How to have more processes than Android allows at first.
+const HELP: &str = "https://localdesktop.github.io/docs/user/getting-started#read-this-if-you-use-android-12-or-newer";
 
 pub struct Shell {
     pub ctx: Context,
@@ -370,6 +372,17 @@ impl Shell {
                 self.shared.settings.apply_theme(palette);
             }
         }
+        // A finger would hit the bar without seeing it, and the page would jump. Below zero, it is only
+        // drawn.
+        let bar = if widgets::is_mouse(&self.ctx) {
+            theme::SCROLL_BAR
+        } else {
+            -1.0
+        };
+        if self.ctx.global_style().spacing.scroll.bar_width != bar {
+            self.ctx
+                .global_style_mut(|it| it.spacing.scroll.bar_width = bar);
+        }
         if std::mem::replace(&mut self.focus, server.focus) != server.focus {
             // Or a text field or terminal in the window before would keep the keys.
             self.ctx.memory_mut(|it| it.stop_text_input());
@@ -496,6 +509,18 @@ impl Shell {
         }
         if session::has_started() {
             self.reopen(server);
+            if session::was_killed() {
+                let title = format!(
+                    "Android ended your apps: it only allows {} processes",
+                    session::LIMIT
+                );
+                let help = phone::open(HELP);
+                let actions = vec![
+                    ("Change it", Action::Door(&bridges::DEVELOPER)),
+                    ("Help", help),
+                ];
+                self.notices.tell(ctx, title, actions);
+            }
         }
         for action in std::mem::take(&mut self.shared.actions) {
             self.act(action, server);
