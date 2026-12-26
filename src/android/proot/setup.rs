@@ -803,6 +803,97 @@ exec /usr/bin/vlc --vout=gles2 --avcodec-hw=none \"$@\"
     }
 }
 
+/// Deploy the self-contained Mali GPU installer (`install-mali-gpu`) into the guest, along with
+/// a launcher entry (`Install Mali GPU`) and `~/Desktop/install-mali-gpu.sh`, using the scripts and
+/// patches bundled into the APK (no git clone required).
+fn setup_mali_installer(account: &Account) {
+    const MARKER: &str = "# Written by Local Desktop (Mali GPU installer)";
+    let fs_root = Path::new(arch_fs_root());
+    let share_dir = fs_root.join("usr/local/share/localdesktop-panvk");
+    let bin = fs_root.join("usr/local/bin/install-mali-gpu");
+    let desktop_entry = fs_root.join("usr/local/share/applications/localdesktop-mali-gpu.desktop");
+    let user_desktop_dir = account.home_dir().join("Desktop");
+    let user_script = user_desktop_dir.join("install-mali-gpu.sh");
+
+    if !is_mali() {
+        let _ = fs::remove_dir_all(&share_dir);
+        let _ = fs::remove_file(&bin);
+        let _ = fs::remove_file(&desktop_entry);
+        if fs::read_to_string(&user_script).is_ok_and(|s| s.contains(MARKER)) {
+            let _ = fs::remove_file(&user_script);
+        }
+        return;
+    }
+
+    write_file(
+        "usr/local/share/localdesktop-panvk/build-mesa-panvk.sh",
+        include_str!("../../../patches/build-panvk/build-mesa-panvk.sh"),
+        0o755,
+    );
+    for (name, content) in [
+        (
+            "01-panvk-kbase-uio-shared-pages.patch",
+            include_str!("../../../patches/build-panvk/patches/01-panvk-kbase-uio-shared-pages.patch"),
+        ),
+        (
+            "02-egl-wayland-zink-kopper-without-render-node.patch",
+            include_str!("../../../patches/build-panvk/patches/02-egl-wayland-zink-kopper-without-render-node.patch"),
+        ),
+        (
+            "03-wsi-kbase-dmabuf-present-sync.patch",
+            include_str!("../../../patches/build-panvk/patches/03-wsi-kbase-dmabuf-present-sync.patch"),
+        ),
+        (
+            "04-kraid-bindgen-fwrite-fix.patch",
+            include_str!("../../../patches/build-panvk/patches/04-kraid-bindgen-fwrite-fix.patch"),
+        ),
+    ] {
+        write_file(
+            &format!("usr/local/share/localdesktop-panvk/patches/{name}"),
+            content,
+            0o644,
+        );
+    }
+
+    write_file(
+        "usr/local/bin/install-mali-gpu",
+        include_str!("../../../patches/build-panvk/install-mali-gpu.sh"),
+        0o755,
+    );
+
+    write_file(
+        "usr/local/share/applications/localdesktop-mali-gpu.desktop",
+        "[Desktop Entry]
+Type=Application
+Name=Install Mali GPU
+Comment=Build and install patched Mesa 27 PanVK + Zink for Mali GPU acceleration
+Exec=/usr/local/bin/install-mali-gpu
+Icon=terminal
+Terminal=true
+Categories=System;Settings;
+Keywords=mali;gpu;mesa;panvk;zink;vulkan;
+",
+        0o644,
+    );
+
+    let desktop_wrapper = format!(
+        "#!/usr/bin/env bash
+{MARKER}
+exec /usr/local/bin/install-mali-gpu \"$@\"
+"
+    );
+    if fs::read_to_string(&user_script).ok().as_deref() != Some(desktop_wrapper.as_str()) {
+        let _ = fs::create_dir_all(&user_desktop_dir);
+        let _ = own(&user_desktop_dir, 0o755, account.uid);
+        if let Err(error) = fs::write(&user_script, &desktop_wrapper) {
+            log::warn!("Failed to write {}: {error}", user_script.display());
+        } else {
+            let _ = fs::set_permissions(&user_script, fs::Permissions::from_mode(0o755));
+            let _ = own(&user_script, 0o755, account.uid);
+        }
+    }
+}
+
 /// Files of older versions that would show up as broken apps or start programs that are gone.
 fn remove_leftovers(account: &Account) {
     let fs_root = Path::new(arch_fs_root());
@@ -1003,5 +1094,6 @@ fn apply_fixes() {
     setup_app_services();
     setup_session(&account);
     setup_mali_vlc(&account);
+    setup_mali_installer(&account);
     remove_leftovers(&account);
 }

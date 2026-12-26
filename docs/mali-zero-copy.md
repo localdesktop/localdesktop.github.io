@@ -95,12 +95,16 @@ Built inside the ARM64 Arch guest using `patches/build-panvk/build-mesa-panvk.sh
 4. **`04-kraid-bindgen-fwrite-fix.patch`**
    - Works around Clang 23 + `rust-bindgen` 0.73.2 emitting `size_t` as `__BindgenOpaqueArray8<[u8; 8]>` on `fwrite` in `src/panfrost/compiler/kraid/decode.rs`.
 
-### Rebuilding `/opt/panvk-mesa` on Device
-```bash
-# Dry-run patch verification only:
-bash patches/build-panvk/build-mesa-panvk.sh --prepare-only
+### Building `/opt/panvk-mesa` on Device
+On Mali devices, Local Desktop embeds `build-mesa-panvk.sh` and patches `01`–`04` into `/usr/local/share/localdesktop-panvk/` and installs a launcher entry (**Install Mali GPU**) plus `~/Desktop/install-mali-gpu.sh` (which calls `/usr/local/bin/install-mali-gpu`).
 
-# Full compile & install into /opt/panvk-mesa:
+To run manually from a terminal:
+```bash
+# One-step dependency + /opt/panvk-mesa install (no benchmarks, no git clone of this repo):
+install-mali-gpu
+
+# Or run the underlying Mesa build script directly:
+bash patches/build-panvk/build-mesa-panvk.sh --prepare-only
 sudo mkdir -p /opt/panvk-mesa && sudo chown -R "$USER:$USER" /opt/panvk-mesa
 JOBS=4 bash patches/build-panvk/build-mesa-panvk.sh
 ```
@@ -157,6 +161,7 @@ Verification scripts in `patches/build-panvk/`: `m3-verify.sh`, `m3-firefox-wayl
 
 ### Added in `patches/build-panvk/` & `docs/`
 - `patches/build-panvk/build-mesa-panvk.sh` — reproducible Mesa 27 build script targeting `/opt/panvk-mesa`
+- `patches/build-panvk/install-mali-gpu.sh` — one-step guest installer (embedded by `setup.rs` into `/usr/local/bin/install-mali-gpu`, **Install Mali GPU** launcher entry, and `~/Desktop/install-mali-gpu.sh`)
 - `patches/build-panvk/panvk-zerocopy.env` — Mali zero-copy session environment (embedded by `setup.rs`)
 - `patches/build-panvk/patches/01-panvk-kbase-uio-shared-pages.patch`
 - `patches/build-panvk/patches/02-egl-wayland-zink-kopper-without-render-node.patch`
