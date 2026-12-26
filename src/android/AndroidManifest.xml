@@ -51,7 +51,7 @@
         <!-- "Local Desktop settings" in App info. Its own process, so it still opens while the
              desktop is stuck, and can restart it. -->
         <activity
-            android:name="io.github.localdesktop.riag.SettingsActivity"
+            android:name="io.github.localdesktop.SettingsActivity"
             android:label="Local Desktop settings"
             android:process=":settings"
             android:theme="@android:style/Theme.DeviceDefault.Settings"
@@ -63,7 +63,7 @@
         </activity>
 
         <service
-            android:name="io.github.localdesktop.riag.KeyboardAccessibilityService"
+            android:name="io.github.localdesktop.KeyboardAccessibilityService"
             android:label="@string/keyboard_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:enabled="true"
@@ -77,13 +77,13 @@
         </service>
 
         <service
-            android:name="io.github.localdesktop.riag.WirelessDisplayService"
+            android:name="io.github.localdesktop.WirelessDisplayService"
             android:foregroundServiceType="connectedDevice"
             android:enabled="true"
             android:exported="false" />
 
         <service
-            android:name="io.github.localdesktop.riag.WirelessDisplayTileService"
+            android:name="io.github.localdesktop.WirelessDisplayTileService"
             android:label="@string/wireless_display_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:enabled="true"
@@ -94,7 +94,7 @@
         </service>
 
         <provider
-            android:name="io.github.localdesktop.riag.ClipboardProvider"
+            android:name="io.github.localdesktop.ClipboardProvider"
             android:authorities="io.github.localdesktop.riag.clipboard"
             android:grantUriPermissions="true"
             android:exported="false" />
