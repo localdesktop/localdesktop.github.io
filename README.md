@@ -9,6 +9,9 @@ Original Local Desktop only accelerates graphics on Qualcomm Adreno devices, so 
 
 In side by side tests on the Pixel 9 Pro running release v4.1.1, on screen Wayland OpenGL performance improves more than eightfold from a score of 84 at 261 percent CPU usage to 686 at 76 percent CPU usage, with window blur jumping from 21 to 555 frames per second. Off screen OpenGL benchmarks improve fourfold to fivefold while cutting CPU load from up to five cores down to well under a single core, and 1080p scores rise from 131 to 675. Vulkan performance in vkmark increases more than twelvefold from 223 to 2738 while dropping CPU usage from 335 percent to 38 percent, and Firefox switches from software rendering to hardware WebRender.
 
+To install Mesa and the patches after setting up the app, open Install Mali GPU from the app launcher or run the installer script from your Desktop folder, enter your password when prompted so it can install the build dependencies and compile the driver, and then restart Local Desktop for GPU acceleration to take effect.
+
+
 ## How it works
 
 1. An Arch Linux ARM64 filesystem is set up inside the app's internal storage.
