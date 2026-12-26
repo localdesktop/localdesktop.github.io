@@ -40,6 +40,14 @@ Android closes an app that starts more than 32 processes, and a Linux desktop so
   adb shell settings put global settings_enable_monitor_phantom_procs false
   ```
 
+  To turn the limit on again:
+
+  ```bash
+  adb shell settings delete global settings_enable_monitor_phantom_procs
+  adb shell "/system/bin/device_config delete activity_manager max_phantom_processes"
+  adb shell "/system/bin/device_config set_sync_disabled_for_tests none"
+  ```
+
 ## What you get
 
 ![Files and Kate on the desktop](/img/desktop.webp)
