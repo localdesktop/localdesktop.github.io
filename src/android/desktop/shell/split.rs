@@ -15,7 +15,8 @@ const MOUSE_REACH: f32 = 4.0;
 impl Shell {
     pub(super) fn splits(&mut self, ctx: &Context, server: &Server) {
         // The phone's screen is a trackpad if it isn't one of them.
-        let has_mouse = self.has_mouse || server.screens[0].id != PHONE;
+        let has_pad = self.shared.settings.trackpad || server.screens[0].id != PHONE;
+        let has_mouse = self.has_mouse || has_pad;
         let reach = if has_mouse { MOUSE_REACH } else { TOUCH_REACH };
         for screen in &server.screens {
             let is_moving = self.slides.aside((screen.id, screen.space)) != Some(0.0);

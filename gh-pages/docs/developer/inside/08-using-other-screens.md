@@ -23,7 +23,7 @@ All screens are one area for windows and pointer, side by side. The shell draws 
 
 The app's own window stays on the phone and gets the touches. `TrackpadControls.java` puts an outline and a bar with buttons above it.
 
-- **Fingers** go [the usual way](/docs/developer/inside/handling-windows-and-input). Only `Touches::resolve` in `gestures.rs` knows that they move a cursor.
+- **Fingers** go [the usual way](/docs/developer/inside/handling-windows-and-input). Only `Touches::resolve` in `gestures.rs` knows that they move a cursor. They also do on the phone's own screen if the user wants, see `has_pad`.
 - **The cursor** is painted by us. Android shows none there for a finger on the phone.
 - **A mouse at the phone** would move a pointer on the phone. So the bar captures it, and Android only reports how far it moved.
 - **Keys** arrive in the bar while it has a captured mouse or Android's keyboard. `forwardKey` passes them on.

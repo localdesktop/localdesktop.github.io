@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use egui::{CursorIcon, Event, IMEPurpose, OutputCommand, Pos2};
+use egui::{CursorIcon, Event, IMEPurpose, OutputCommand, Pos2, Vec2};
 
 use super::{
     agents::Hands,
@@ -142,6 +142,10 @@ impl Desktop {
         if self.shell.keyboard != covered {
             self.shell.keyboard = covered;
             self.shell.repaint();
+            if self.has_pad() {
+                // Out from behind it.
+                self.move_by(Vec2::ZERO);
+            }
         }
     }
 

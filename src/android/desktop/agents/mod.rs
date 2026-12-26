@@ -823,7 +823,7 @@ impl Desktop {
         if let Some(window) = focus.filter(|it| self.server.find(*it).is_some()) {
             self.server.raise(window);
         }
-        if self.shell.has_mouse() || self.trackpad {
+        if self.shell.has_mouse() || self.has_pad() {
             self.move_to(turn.pointer);
             self.mouse = turn.mouse;
         } else {

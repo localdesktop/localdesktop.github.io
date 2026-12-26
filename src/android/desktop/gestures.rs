@@ -128,7 +128,11 @@ impl Touches {
                 if self.fingers.len() == 1 {
                     self.mode = TouchMode::Undecided;
                     self.down = Some((at, Instant::now()));
-                    return (!trackpad).then_some(Gesture::Down(at));
+                    return Some(match trackpad {
+                        // Something else may be under the pointer by now.
+                        true => Gesture::Motion(Vec2::ZERO),
+                        false => Gesture::Down(at),
+                    });
                 }
                 if self.mode == TouchMode::LongPress {
                     // Could still be a two-finger tap, until the fingers move together.
@@ -138,15 +142,19 @@ impl Touches {
             }
             TouchPhase::Move => {
                 let last = std::mem::replace(self.fingers.get_mut(&id)?, at);
+                // Android tells of one after the other. Until the last, it looks like a pinch.
+                if self.fingers.keys().any(|it| *it > id) {
+                    return None;
+                }
                 let center = self.centroid();
                 let past_slop = self.down.is_some_and(|(it, _)| it.distance(at) > self.slop);
-                // Scrolling starts from here, so what the fingers moved until now doesn't arrive as
-                // one jump.
                 let gathers = !matches!(
                     self.mode,
                     TouchMode::Scroll | TouchMode::Pinch | TouchMode::Swipe
                 );
                 let by = center - self.center;
+                // Scrolling starts after the slop, or it would begin with a jump.
+                let start = self.center + by * (self.slop / by.length()).min(1.0);
                 let sideways = trackpad && self.fingers.len() == 3 && by.x.abs() > by.y.abs();
                 if sideways && gathers {
                     if by.x.abs() <= self.slop * 2.0 {
@@ -164,13 +172,13 @@ impl Touches {
                         return None;
                     }
                     self.mode = TouchMode::Scroll;
-                    self.center = center;
+                    self.center = start;
                 } else if past_slop {
                     match self.mode {
                         TouchMode::Undecided if trackpad => self.mode = TouchMode::Move,
                         TouchMode::Undecided => {
                             self.mode = TouchMode::Scroll;
-                            self.center = center;
+                            self.center = start;
                         }
                         TouchMode::LongPress => self.mode = TouchMode::Drag,
                         _ => {}

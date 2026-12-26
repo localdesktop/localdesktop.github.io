@@ -27,6 +27,7 @@ The first time, it downloads what is missing. Your files and apps are the same i
 ## What is different in the others
 
 - **Touch:** they are made for a mouse. The [touch gestures](/docs/user/using-the-desktop#touch-gestures) work.
+- **The [trackpad](/docs/user/using-the-desktop#touch-gestures)** can only be turned on and off in Local Desktop's own desktop.
 - **Android's keyboard** only opens with the round button at the side of the screen. You can drag it away.
 - **Log out** starts the desktop again. GNOME can't log out: use **Restart Local Desktop**.
 - **Wi-Fi, Bluetooth, brightness and power:** only Android's buttons work.

@@ -87,7 +87,7 @@ On Android 13 and newer, the desktop recognizes many layouts by itself. For any 
 
 ## Mouse and media keys
 
-- **Pointer speed:** in **Settings** > **Mouse**. On the phone's own screen, only Android can change it.
+- **Pointer speed:** in **Settings** > **Mouse**. On the phone's own screen, only Android can change that of a mouse.
 - **Natural scrolling:** the page follows your fingers. There is a switch for the mouse and one for the touchpad.
 - **Play, pause, next, previous:** go to the app that played last.
 

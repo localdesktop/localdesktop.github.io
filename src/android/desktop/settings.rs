@@ -67,6 +67,8 @@ pub struct Settings {
     /// What is on the screen follows the wheel, or the fingers.
     pub natural_mouse: bool,
     pub natural_touchpad: bool,
+    /// Fingers on the phone's own screen move the pointer.
+    pub trackpad: bool,
     /// The keys the user gave to what is in `SHORTCUTS`.
     pub shortcuts: BTreeMap<String, String>,
     pub own_shortcuts: Vec<OwnShortcut>,
@@ -117,6 +119,7 @@ impl Default for Settings {
             pointer_speed: FASTEST / 2,
             natural_mouse: false,
             natural_touchpad: true,
+            trackpad: false,
             shortcuts: BTreeMap::new(),
             own_shortcuts: Vec::new(),
             english_apps: false,

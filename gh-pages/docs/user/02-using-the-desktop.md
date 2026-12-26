@@ -60,6 +60,8 @@ Choose a folder in **Settings** > **General** > **Desktop folder**, or **Show on
 | Pinch | Zoom, in apps that can do it |
 | Android's back gesture | Close a menu |
 
+**A cursor for small things:** tap the symbols next to the clock, then **Trackpad**. The screen then works like [the trackpad for a monitor](/docs/user/using-an-external-display#trackpad-gestures).
+
 ## Android's keyboard
 
 ![The Terminal with its extra keys](/img/phone-terminal.webp#step)

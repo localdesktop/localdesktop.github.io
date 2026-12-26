@@ -108,6 +108,11 @@ pub const ROWS: &[(Page, &str, &str)] = &[
         "direction reverse wheel touchpad",
     ),
     (
+        Page::Mouse,
+        "Use the screen as a trackpad",
+        "touchpad cursor pointer finger touch",
+    ),
+    (
         Page::Agents,
         "Agents may ask to use your screen",
         "ai mcp claude codex opencode antigravity",
@@ -710,7 +715,13 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
 fn mouse(ui: &mut Ui, shared: &mut Shared) {
     let settings = &mut shared.settings;
     widgets::card(ui, |ui| {
-        if shared.screens.iter().any(|it| it.id == PHONE) {
+        let on_phone = shared.screens.iter().any(|it| it.id == PHONE);
+        if on_phone {
+            widgets::row(ui, "Use the screen as a trackpad", |ui| {
+                widgets::switch(ui, &mut settings.trackpad);
+            });
+        }
+        if on_phone && !settings.trackpad {
             // Android moves the pointer there.
             widgets::row(ui, bridges::POINTER.name, |ui| {
                 if ui.button("Open").clicked() {

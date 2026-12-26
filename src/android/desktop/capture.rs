@@ -94,7 +94,7 @@ impl Desktop {
     fn pointer_in(&self, view: View) -> Option<TSTransform> {
         let server = &self.server;
         let screen = server.pointer_screen();
-        if !self.trackpad && !self.shell.has_mouse() {
+        if !self.has_pad() && !self.shell.has_mouse() {
             return None;
         }
         match view {

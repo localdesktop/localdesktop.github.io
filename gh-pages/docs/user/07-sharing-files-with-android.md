@@ -60,6 +60,7 @@ Files arrive as copies in `Downloads`. Text is ready to paste.
 - **Folders** can't go to Android, only files.
 - **Text over 512 KB and pictures over 32 MB** can't be pasted in Android.
 - **Linux apps that need X11** don't take files that you drag from Android.
+- **While the screen is a trackpad**, nothing can be dragged into Android apps.
 - **Open in Android** can't save changes.
 - **Android's file picker** can't delete or rename Linux files.
 - **`Android/data` and `Android/obb`** stay closed on Android 11 and newer.

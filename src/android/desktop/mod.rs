@@ -83,8 +83,11 @@ use crate::{
     core::config,
 };
 
-/// Points the cursor of an external display moves per phone pixel the finger moves.
+/// Pixels the pointer moves for each that the finger moves.
 const TRACKPAD_SPEED: f32 = 1.5;
+/// How much farther Linux apps scroll than they are told: Firefox does by 4, GTK 3 by 7, Qt by 5
+/// and Chromium by 12.
+const APP_SPEED: f32 = 4.0;
 /// Android says that a pen is gone right before it touches the screen. This much later it is.
 const PEN_TOUCHES: Duration = Duration::from_millis(100);
 /// How far outside of a window its edges can be grabbed, by a mouse and by a finger.
@@ -205,6 +208,11 @@ impl Desktop {
     /// Whether the desktop is on an external monitor, with the phone as its trackpad.
     pub fn is_trackpad(&self) -> bool {
         self.trackpad
+    }
+
+    /// Whether fingers on the phone move the pointer, which we draw then. Until a mouse does.
+    fn has_pad(&self) -> bool {
+        self.trackpad || self.shell.shared.settings.trackpad && !self.shell.has_mouse()
     }
 
     pub fn handle(&mut self, event: WindowEvent) {
@@ -367,11 +375,12 @@ impl Desktop {
             self.renderer.show_on(&windows);
         }
         self.resize();
-        if connected {
-            self.move_to(match switched {
+        if self.has_pad() {
+            let pointer = self.server.seat.pointer;
+            self.move_to(match switched || pointer == Pos2::ZERO {
                 true => self.server.screens[0].rect().center(),
                 // Its screen may be gone.
-                false => self.server.reach(self.server.seat.pointer),
+                false => self.server.reach(pointer),
             });
         }
     }
@@ -439,24 +448,30 @@ impl Desktop {
     }
 
     fn move_by(&mut self, by: Vec2) {
-        self.move_pointer(self.server.seat.pointer + by, by);
+        let mut to = self.server.seat.pointer + by;
+        if self.shell.keyboard > 0.0 {
+            // It would be behind that.
+            let bottom = self.server.screens[0].rect().bottom();
+            to.y = to.y.min(bottom - self.shell.keyboard - 10.0);
+        }
+        self.move_pointer(to, by);
     }
 
     fn move_pointer(&mut self, to: Pos2, by: Vec2) {
         if self.server.seat.is_locked() {
             return self.server.send_motion(by);
         }
-        if !self.trackpad && !self.server.screens[0].rect().contains(to) {
+        if !self.has_pad() && !self.server.screens[0].rect().contains(to) {
             if let Some((what, mime_type)) = self.server.hand_over() {
                 clipboard::drag(&self.android_app, &what, mime_type);
             }
         }
         // We draw it there, and no longer where it was.
-        if self.trackpad {
+        if self.has_pad() {
             self.server.mark_stale(None);
         }
         self.server.seat.pointer = self.server.reach(to);
-        if self.trackpad {
+        if self.has_pad() {
             self.server.mark_stale(None);
         }
         let slop = self.touches.slop / self.scale();
@@ -661,7 +676,7 @@ impl Desktop {
             let at = at / self.scale();
             if phase == TouchPhase::Start && !self.shell_fingers.is_empty() {
                 self.shell_fingers.push(id);
-            } else if phase == TouchPhase::Start && self.touches.is_empty() {
+            } else if phase == TouchPhase::Start && self.touches.is_empty() && !self.has_pad() {
                 self.server.seat.pointer = at;
                 let ours = match self.target(TOUCH_REACH) {
                     Target::Client(id, surface, _) => self.server.is_handle(id, &surface, at),
@@ -675,7 +690,7 @@ impl Desktop {
                 return self.touch_shell(phase, id, at);
             }
         }
-        if let Some(gesture) = self.touches.resolve(phase, id, at, self.trackpad) {
+        if let Some(gesture) = self.touches.resolve(phase, id, at, self.has_pad()) {
             self.gesture(gesture);
         }
     }
@@ -719,7 +734,7 @@ impl Desktop {
 
     fn gesture(&mut self, gesture: Gesture) {
         let scale = self.scale();
-        let trackpad = self.trackpad;
+        let trackpad = self.has_pad();
         match gesture {
             // Which button (if any) this presses is only known once the finger moves, lifts, or
             // sits still long enough to be a long press.
@@ -729,8 +744,10 @@ impl Desktop {
                 self.move_to(at / scale);
             }
             Gesture::Motion(by) => {
-                if self.touches.mode == TouchMode::Drag {
-                    self.button(BTN_LEFT, true);
+                let is_held = self.server.seat.buttons.contains(&BTN_LEFT);
+                if self.touches.mode == TouchMode::Drag && !is_held {
+                    // Ours only look where the pointer is when they draw, so it moves after that.
+                    return self.button(BTN_LEFT, true);
                 }
                 let speed = TRACKPAD_SPEED * self.shell.shared.settings.pointer_speed();
                 self.move_by(by * speed / scale);
@@ -738,9 +755,12 @@ impl Desktop {
             Gesture::Scroll { by, on_pad } => {
                 // A second finger can turn a drag into a scroll.
                 self.interrupt();
-                // The content follows the finger, the way Android does.
-                let natural = !on_pad || self.shell.shared.settings.natural_touchpad;
-                let by = if natural { -by } else { by };
+                // On the screen the content follows the finger, the way Android does.
+                let by = match on_pad {
+                    false => -by / APP_SPEED,
+                    true if self.shell.shared.settings.natural_touchpad => -by,
+                    true => by,
+                };
                 self.scroll(AxisSource::Finger, by / scale);
             }
             Gesture::Pinch(by) => {
@@ -825,7 +845,7 @@ impl Desktop {
             return;
         };
         self.touches.mode = TouchMode::LongPress;
-        if !self.trackpad {
+        if !self.has_pad() {
             // Anchor the pointer where the finger landed, so a drag selects from there.
             self.move_to(at / self.scale());
         }
@@ -1160,6 +1180,7 @@ impl Desktop {
         let cursor = self.cursor();
         let pointer = self.server.pointer_screen().id;
         let several = self.server.screens.len() > 1;
+        let has_pad = self.has_pad();
         external_display::with_surfaces(|surfaces| {
             for index in 0..self.server.screens.len() {
                 let screen = &self.server.screens[index];
@@ -1173,7 +1194,7 @@ impl Desktop {
                 if !screen.is_stale || waits || is_gone || self.held_until(screen).is_some() {
                     continue;
                 }
-                let cursor = match self.trackpad && screen.id == pointer {
+                let cursor = match has_pad && screen.id == pointer {
                     true => self.pointer.draw(&cursor, &self.server, &mut self.renderer),
                     false => None,
                 };

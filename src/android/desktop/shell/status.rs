@@ -13,6 +13,7 @@ use crate::android::{
         apps::OurApp,
         dbus::{players::Player, Bus},
         pictures,
+        server::PHONE,
         system::{self, Network},
     },
     external_display, wireless_display,
@@ -102,6 +103,11 @@ fn panel(ui: &mut Ui, shared: &mut Shared, bus: &Bus) {
         if tile(right, "settings", "Settings", false).clicked() {
             shared.actions.push(Action::Open(OurApp::Settings));
             right.close();
+        }
+        let settings = &mut shared.settings;
+        let on_phone = shared.screens.iter().any(|it| it.id == PHONE);
+        if on_phone && tile(left, "mouse", "Trackpad", settings.trackpad).clicked() {
+            settings.trackpad = !settings.trackpad;
         }
     });
     let height = 32.0;

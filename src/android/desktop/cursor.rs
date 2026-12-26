@@ -1,5 +1,5 @@
-//! What the mouse pointer looks like. Android draws it on the phone's screen, we do on an external
-//! display.
+//! What the mouse pointer looks like. Android draws that of a mouse on the phone's screen, we do all
+//! others.
 
 use android_activity::AndroidApp;
 use egui::{
@@ -54,8 +54,10 @@ impl Pointer {
                 (CURSOR, whole(), Vec2::splat(SIZE), lines(*icon).0)
             }
         };
-        let rect = screen.snap_rect(Rect::from_min_size(at - tip, size));
         let all = Rect::from_min_size(Pos2::ZERO, screen.size());
+        // Some of it is in sight at the edges, too.
+        let corner = (at - tip).min(all.max - Vec2::splat(10.0));
+        let rect = screen.snap_rect(Rect::from_min_size(corner, size));
         Some(quad(texture, rect, uv, all))
     }
 
