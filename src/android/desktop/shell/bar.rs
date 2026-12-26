@@ -100,6 +100,8 @@ impl Bar {
 
 impl Shell {
     pub(super) fn bars(&mut self, ctx: &Context, server: &mut Server) {
+        // The icon of a program goes with its menu open when it is told to quit there.
+        self.bar.open.take_if(|it| !Popup::is_id_open(ctx, *it));
         for screen in server.screens.clone() {
             self.bar(ctx, server, &screen);
         }

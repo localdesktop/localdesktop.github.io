@@ -240,7 +240,12 @@ pub fn menu_item(ui: &mut Ui, text: &str) -> bool {
 
 /// Without a `symbol` there is no space for one either. `keys` do the same.
 pub fn menu_line(ui: &mut Ui, symbol: Option<&str>, text: &str, keys: &str) -> bool {
-    menu_row(ui, symbol, text, keys, false).clicked()
+    let clicked = menu_row(ui, symbol, text, keys, false).clicked();
+    if clicked {
+        // After a finger there is no pointer, and egui would leave a submenu open.
+        ui.close();
+    }
+    clicked
 }
 
 /// Between lines of a menu that belong together.
