@@ -1,0 +1,45 @@
+From: Local Desktop Mali Investigation <local@localhost>
+Subject: [PATCH 04] panfrost/kraid: avoid bindgen 0.73.2 opaque size_t on fwrite in decode.rs
+
+With Clang 23 + rust-bindgen 0.73.2, bindgen emits size_t as an opaque
+__BindgenOpaqueArray8<[u8; 8]> in kraid_bindings::fwrite, breaking
+CFileWrapper::write() in src/panfrost/compiler/kraid/decode.rs.
+Declare fwrite directly with usize (C size_t on 64-bit Linux).
+
+--- a/src/panfrost/compiler/kraid/decode.rs
++++ b/src/panfrost/compiler/kraid/decode.rs
+@@ -382,6 +382,16 @@ impl Disassembler {
+     gen_isa_decode!(9..=14);
+ }
+ 
++unsafe extern "C" {
++    #[link_name = "fwrite"]
++    fn c_fwrite(
++        ptr: *const std::ffi::c_void,
++        size: usize,
++        nmemb: usize,
++        stream: *mut FILE,
++    ) -> usize;
++}
++
+ struct CFileWrapper(*mut FILE);
+ 
+ impl Write for CFileWrapper {
+@@ -390,15 +400,14 @@ impl Write for CFileWrapper {
+             return Ok(0);
+         }
+ 
+-        let size = buf.len().try_into().unwrap();
+         let nwritten = unsafe {
+-            fwrite(buf.as_ptr() as *const std::ffi::c_void, 1, size, self.0)
++            c_fwrite(buf.as_ptr() as *const std::ffi::c_void, 1, buf.len(), self.0)
+         };
+ 
+         if nwritten == 0 {
+             Err(std::io::Error::last_os_error())
+         } else {
+-            Ok(nwritten as usize)
++            Ok(nwritten)
+         }
+     }
+ 

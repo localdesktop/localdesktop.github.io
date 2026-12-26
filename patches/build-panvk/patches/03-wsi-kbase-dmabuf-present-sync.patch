@@ -1,0 +1,26 @@
+From: Local Desktop Mali Investigation <local@localhost>
+Subject: [PATCH 03] wsi: wait on present fence before dmabuf commit if no dma_buf_semaphore sync
+
+When panvk-kbase presents zero-copy over zwp_linux_dmabuf_v1
+(PANVK_KBASE_DRI3=1, wsi->sw=false, wsi->disable_unordered_submits=true):
+- If swapchain->dma_buf_semaphore is active (Mesa 27's kbase CQS64
+  sync_file export + DMA_BUF_IOCTL_IMPORT_SYNC_FILE), the dma-buf carries
+  a real hardware kernel fence and the compositor polls it asynchronously
+  with zero CPU stall.
+- Otherwise (no explicit sync and no dma_buf_semaphore), wait on
+  swapchain->fences[image_index] before queue_present() so the compositor
+  never samples a half-rendered frame.
+
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -2944,7 +2944,9 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+ #endif
+       }
+ 
+-      if (wsi->sw && !swapchain->sw_fence_wait_in_present_thread) {
++      if ((wsi->sw && !swapchain->sw_fence_wait_in_present_thread) ||
++          (wsi->disable_unordered_submits && !swapchain->image_info.explicit_sync &&
++           swapchain->dma_buf_semaphore == VK_NULL_HANDLE)) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }

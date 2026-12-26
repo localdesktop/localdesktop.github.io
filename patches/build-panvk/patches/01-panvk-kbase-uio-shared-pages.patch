@@ -1,0 +1,211 @@
+From: Local Desktop Mali Investigation <local@localhost>
+Subject: [PATCH 01] panvk/kbase: detect shared USER_IO pages (uAPI 1.38) and use CSG sync scope
+
+Port of GaelicThunder's panvk-kbase-android Issue #46 fix to Mesa 27
+(including Mesa 27's kbase_subqueue_publish_batch()) plus CSG sync scope
+when one-group mode (PANVK_KBASE_TILER_IR) is active.
+
+diff --git a/src/panfrost/vulkan/csf/panvk_instr.h b/src/panfrost/vulkan/csf/panvk_instr.h
+index d008384..f8a4055 100644
+--- a/src/panfrost/vulkan/csf/panvk_instr.h
++++ b/src/panfrost/vulkan/csf/panvk_instr.h
+@@ -94,9 +94,18 @@ void panvk_per_arch(panvk_instr_end_work_async)(
+ static inline enum mali_cs_sync_scope
+ panvk_cs_signal_scope(const struct panvk_cmd_buffer *cmdbuf)
+ {
+-   if (to_panvk_physical_device(cmdbuf->vk.base.device->physical)
+-          ->kbase_node_path[0])
+-      return MALI_CS_SYNC_SCOPE_SYSTEM;
++   const struct panvk_physical_device *phys =
++      to_panvk_physical_device(cmdbuf->vk.base.device->physical);
++
++   if (phys->kbase_node_path[0]) {
++      static int one_group = -1;
++      if (one_group < 0) {
++         const unsigned arch = pan_arch(phys->kmod.dev->props.gpu_id);
++         one_group = debug_get_bool_option(
++            "PANVK_KBASE_TILER_IR", arch == 11 || arch == 12 || arch == 13);
++      }
++      return one_group ? MALI_CS_SYNC_SCOPE_CSG : MALI_CS_SYNC_SCOPE_SYSTEM;
++   }
+ 
+    return MALI_CS_SYNC_SCOPE_CSG;
+ }
+diff --git a/src/panfrost/vulkan/csf/panvk_queue.h b/src/panfrost/vulkan/csf/panvk_queue.h
+index 3e178c1..86a9779 100644
+--- a/src/panfrost/vulkan/csf/panvk_queue.h
++++ b/src/panfrost/vulkan/csf/panvk_queue.h
+@@ -86,6 +86,8 @@ struct panvk_subqueue {
+       /* USER_IO pages from KBASE_IOCTL_CS_QUEUE_BIND: doorbell page,
+        * input page (CS_INSERT), output page (CS_EXTRACT/CS_ACTIVE). */
+       void *user_io;
++      /* Offset of this subqueue's fields inside the input and output pages. */
++      uint32_t uio_off;
+ 
+       /* Monotonically-increasing byte offset of the next ring entry. */
+       uint64_t insert;
+diff --git a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+index 1722256..a724c1d 100644
+--- a/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/csf/panvk_vX_gpu_queue.c
+@@ -159,6 +159,15 @@ gpu_queue_uses_kbase(const struct panvk_device *dev)
+           '\0';
+ }
+ 
++/* USER_IO input (1) or output (2) page of a subqueue, at the subqueue's own
++ * fields: see kbase_uio_detect_shared(). */
++static inline uint8_t *
++kbase_uio_page(const struct panvk_subqueue *subq, unsigned page)
++{
++   return (uint8_t *)subq->kbase.user_io + page * kbase_kmod_page_size() +
++          subq->kbase.uio_off;
++}
++
+ static uint32_t
+ kbase_resource_mask(enum panvk_subqueue_id subqueue)
+ {
+@@ -399,7 +408,7 @@ kbase_log_subqueue_state(struct panvk_gpu_queue *queue, uint32_t subqueue,
+    volatile uint32_t *stream_progress =
+       (volatile uint32_t *)((volatile uint8_t *)cell +
+                             KBASE_SEQNO_STREAM_PROGRESS_OFFSET);
+-   const uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
++   const uint8_t *output_page = kbase_uio_page(subq, 2);
+    uint64_t extract =
+       *(volatile uint64_t *)(output_page + CS_USER_IO_OUTPUT_CS_EXTRACT);
+    uint32_t active =
+@@ -522,7 +531,7 @@ kbase_subqueue_reserve_ring(struct panvk_gpu_queue *queue,
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    struct panvk_subqueue *subq = &queue->subqueues[subqueue];
+-   const uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
++   const uint8_t *output_page = kbase_uio_page(subq, 2);
+    uint64_t extract = *(volatile uint64_t *)(output_page +
+                                              CS_USER_IO_OUTPUT_CS_EXTRACT);
+    uint32_t offset = subq->kbase.insert % KBASE_RINGBUF_SIZE;
+@@ -871,7 +880,7 @@ kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+    struct panvk_subqueue *subq = &queue->subqueues[subqueue];
+-   uint8_t *input_page = (uint8_t *)subq->kbase.user_io + kbase_kmod_page_size();
++   uint8_t *input_page = kbase_uio_page(subq, 1);
+ 
+    /* kbase_subqueue_emit_job() has already cleaned the CPU-written ring
+     * cachelines and completed that clean with kbase_gpu_wmb().  Do not issue
+@@ -885,7 +894,7 @@ kbase_subqueue_publish(struct panvk_gpu_queue *queue, uint32_t subqueue)
+     * CS_ACTIVE again after ringing it; if a suspend raced the write, the
+     * scheduler kick below safely resumes the group. */
+    kbase_gpu_wmb();
+-   uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
++   uint8_t *output_page = kbase_uio_page(subq, 2);
+    volatile uint32_t *active =
+       (volatile uint32_t *)(output_page + CS_USER_IO_OUTPUT_CS_ACTIVE);
+ 
+@@ -910,14 +919,13 @@ kbase_subqueue_publish_batch(struct panvk_gpu_queue *queue, uint32_t touched)
+       return;
+ 
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
+-   const size_t page_size = kbase_kmod_page_size();
+ 
+    /* Complete all deferred dc cvac cleans across emitted ring entries. */
+    kbase_gpu_wmb();
+ 
+    u_foreach_bit(i, touched) {
+       struct panvk_subqueue *subq = &queue->subqueues[i];
+-      uint8_t *input_page = (uint8_t *)subq->kbase.user_io + page_size;
++      uint8_t *input_page = kbase_uio_page(subq, 1);
+       *(volatile uint64_t *)(input_page + CS_USER_IO_INPUT_CS_INSERT) =
+          subq->kbase.insert;
+    }
+@@ -929,7 +937,7 @@ kbase_subqueue_publish_batch(struct panvk_gpu_queue *queue, uint32_t touched)
+ 
+    u_foreach_bit(i, touched) {
+       struct panvk_subqueue *subq = &queue->subqueues[i];
+-      uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * page_size;
++      uint8_t *output_page = kbase_uio_page(subq, 2);
+       volatile uint32_t *active =
+          (volatile uint32_t *)(output_page + CS_USER_IO_OUTPUT_CS_ACTIVE);
+ 
+@@ -945,7 +953,7 @@ kbase_subqueue_publish_batch(struct panvk_gpu_queue *queue, uint32_t touched)
+       kbase_gpu_wmb();
+       u_foreach_bit(i, doorbell_mask) {
+          struct panvk_subqueue *subq = &queue->subqueues[i];
+-         uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * page_size;
++         uint8_t *output_page = kbase_uio_page(subq, 2);
+          volatile uint32_t *active =
+             (volatile uint32_t *)(output_page + CS_USER_IO_OUTPUT_CS_ACTIVE);
+          if (!*active)
+@@ -983,8 +991,8 @@ kbase_subqueue_wait_seqno(struct panvk_gpu_queue *queue, uint32_t subqueue,
+    volatile uint32_t *stream_progress =
+       (volatile uint32_t *)((volatile uint8_t *)cell +
+                             KBASE_SEQNO_STREAM_PROGRESS_OFFSET);
+-   const uint8_t *input_page = (uint8_t *)subq->kbase.user_io + kbase_kmod_page_size();
+-   const uint8_t *output_page = (uint8_t *)subq->kbase.user_io + 2 * kbase_kmod_page_size();
++   const uint8_t *input_page = kbase_uio_page(subq, 1);
++   const uint8_t *output_page = kbase_uio_page(subq, 2);
+    uint64_t target_insert = subq->kbase.insert;
+    uint64_t seqno_addr = kbase_subqueue_seqno_dev_addr(queue, subqueue);
+    int64_t start = os_time_get_nano();
+@@ -1249,6 +1257,38 @@ kbase_queue_wait_current(struct panvk_gpu_queue *queue,
+ DEBUG_GET_ONCE_BOOL_OPTION(kbase_one_group, "PANVK_KBASE_TILER_IR",
+                            PAN_ARCH == 11 || PAN_ARCH == 12 || PAN_ARCH == 13)
+ 
++/* On kbase uAPI 1.38 (Pixel 9 Pro / Mali-G715), all queues bound to one group
++ * share a single USER_IO input page and output page, with CS index n at offset
++ * 16*n. Probe aliasing via the last qword of the input page (slot 255).
++ * PANVK_KBASE_UIO_STRIDE=<bytes> overrides detection (0 = per-queue pages). */
++#define KBASE_UIO_SHARED_STRIDE 16
++
++static uint32_t
++kbase_uio_detect_shared(struct panvk_gpu_queue *queue)
++{
++   const int64_t forced = debug_get_num_option("PANVK_KBASE_UIO_STRIDE", -1);
++   if (forced >= 0)
++      return (uint32_t)forced;
++
++   const size_t pg = kbase_kmod_page_size();
++   volatile uint64_t *w =
++      (volatile uint64_t *)((uint8_t *)queue->subqueues[1].kbase.user_io +
++                            2 * pg - sizeof(uint64_t));
++   volatile uint64_t *r =
++      (volatile uint64_t *)((uint8_t *)queue->subqueues[0].kbase.user_io +
++                            2 * pg - sizeof(uint64_t));
++   const uint64_t marker = 0x70616e766b55494full;
++
++   if (*w || *r)
++      return 0;
++
++   *w = marker;
++   const bool shared = *r == marker;
++   *w = 0;
++
++   return shared ? KBASE_UIO_SHARED_STRIDE : 0;
++}
++
+ static void
+ kbase_destroy_group(struct panvk_gpu_queue *queue)
+ {
+@@ -1361,6 +1401,7 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+          goto err_destroy_group;
+       }
+ 
++      subq->kbase.uio_off = 0;
+       subq->kbase.insert = 0;
+       subq->kbase.emitted_jobs = 0;
+       mesa_logd("kbase: bound subqueue %u to group %u CSI0, ring CPU %p, "
+@@ -1370,6 +1411,16 @@ kbase_create_group(struct panvk_gpu_queue *queue)
+                 subq->kbase.user_io);
+    }
+ 
++   if (one_group) {
++      const uint32_t stride = kbase_uio_detect_shared(queue);
++
++      for (uint32_t i = 0; i < PANVK_SUBQUEUE_COUNT; i++)
++         queue->subqueues[i].kbase.uio_off = i * stride;
++
++      mesa_logi("kbase: one group, USER_IO pages %s (CS index stride %u)",
++                stride ? "shared by its queues" : "per queue", stride);
++   }
++
+    return VK_SUCCESS;
+ 
+ err_destroy_group:

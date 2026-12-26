@@ -1,0 +1,91 @@
+From: Local Desktop Mali Investigation <local@localhost>
+Subject: [PATCH 02] egl: let LIBGL_KOPPER_DRI2 force Zink on Wayland/Surfaceless without a render node
+
+Port of Local Desktop's 0001-egl-wayland-zink-kopper-without-render-node.patch
+to Mesa 27 (3d8cf514).
+
+When running PanVK on /dev/mali0 (kbase), there is no /dev/dri/renderD* DRM
+node. Allow MESA_LOADER_DRIVER_OVERRIDE=zink with LIBGL_KOPPER_DRI2=1 to
+initialize Zink Kopper on Wayland and Surfaceless platforms (which presents
+through Vulkan VK_KHR_wayland_surface -> zwp_linux_dmabuf_v1), and avoid
+advertising a software EGLDevice so Firefox enables Hardware WebRender.
+
+--- a/src/egl/drivers/dri2/platform_wayland.c
++++ b/src/egl/drivers/dri2/platform_wayland.c
+@@ -43,6 +43,7 @@
+ 
+ #include "util/anon_file.h"
+ #include "util/perf/cpu_trace.h"
++#include "util/u_debug.h"
+ #include "util/u_vector.h"
+ #include "util/format/u_formats.h"
+ #include "main/glconfig.h"
+@@ -3337,16 +3338,19 @@ dri2_initialize_wayland_swrast(struct _egl_display *disp)
+                           dri2_dpy->formats.num_formats))
+       goto cleanup;
+ 
+-   dri2_dpy->driver_name = strdup(disp->Options.Zink ? "zink" : "swrast");
++   dri2_dpy->driver_name = strdup(
++      disp->Options.Zink && !disp->Options.ForceSoftware ? "zink" : "swrast");
+    dri2_detect_swrast_kopper(disp);
+ 
+    dri2_dpy->loader_funcs = dri2_dpy->kopper ? &kopper_loader_funcs
+                                              : &swrast_loader_funcs;
+ 
+    if (!dri2_create_screen(disp))
+       goto cleanup;
+ 
+-   if (!dri2_setup_device(disp, disp->Options.ForceSoftware)) {
++   /* Forced Zink: see platform_x11_finalize(). */
++   if (disp->Options.ForceSoftware &&
++       !dri2_setup_device(disp, disp->Options.ForceSoftware)) {
+       _eglError(EGL_NOT_INITIALIZED, "DRI2: failed to setup EGLDevice");
+       goto cleanup;
+    }
+@@ -3381,7 +3384,8 @@ dri2_initialize_wayland_swrast(struct _egl_display *disp)
+ EGLBoolean
+ dri2_initialize_wayland(struct _egl_display *disp)
+ {
+-   if (disp->Options.ForceSoftware)
++   if (disp->Options.ForceSoftware ||
++       (disp->Options.Zink && debug_get_bool_option("LIBGL_KOPPER_DRI2", false)))
+       return dri2_initialize_wayland_swrast(disp);
+    else
+       return dri2_initialize_wayland_drm(disp);
+--- a/src/egl/drivers/dri2/platform_x11.c
++++ b/src/egl/drivers/dri2/platform_x11.c
+@@ -1092,7 +1092,11 @@ platform_x11_finalize(struct _egl_display *disp, bool force_zink)
+    if (!dri2_create_screen(disp))
+       return false;
+ 
+-   if (!dri2_setup_device(disp, disp->Options.ForceSoftware || force_zink)) {
++   /* Forced Zink renders on a Vulkan device without a DRM node. No EGLDevice
++    * describes that, and the software one would mark it unaccelerated.
++    */
++   if ((disp->Options.ForceSoftware || !force_zink) &&
++       !dri2_setup_device(disp, disp->Options.ForceSoftware)) {
+       _eglError(EGL_NOT_INITIALIZED, "DRI2: failed to setup EGLDevice");
+       return false;
+    }
+--- a/src/egl/drivers/dri2/platform_surfaceless.c
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -31,6 +31,7 @@
+ #include <unistd.h>
+ #include "pipe/p_screen.h"
+ #include "util/libdrm.h"
++#include "util/u_debug.h"
+ #include <sys/stat.h>
+ #include <sys/types.h>
+ 
+@@ -389,7 +390,10 @@ dri2_initialize_surfaceless(struct _egl_display *disp)
+     */
+    driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
+                                             disp->Options.Zink);
+-   if (!driver_loaded && disp->Options.ForceSoftware) {
++   /* Forced Zink without a render node: see dri2_initialize_wayland(). */
++   if (!driver_loaded &&
++       (disp->Options.ForceSoftware ||
++        (disp->Options.Zink && debug_get_bool_option("LIBGL_KOPPER_DRI2", false)))) {
+       _eglLog(_EGL_DEBUG, "Falling back to surfaceless swrast without DRM.");
+       driver_loaded = surfaceless_probe_device_sw(disp);
+    }
