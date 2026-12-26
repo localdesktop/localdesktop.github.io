@@ -125,17 +125,20 @@ JOBS=4 bash patches/build-panvk/build-mesa-panvk.sh
 
 ## 5. Verification & Measured Benchmarks (Pixel 9 Pro)
 
-Measured on Pixel 9 Pro (`Mali-G715 MC7`, kbase uAPI 1.38):
+Head-to-head comparison measured on Pixel 9 Pro (`Mali-G715 MC7`, `mali_kbase` uAPI `1.38`) running release **Local Desktop v4.1.1** (`DUR=5s` per scene, identical guest Arch packages):
 
-| Benchmark | CPU (`llvmpipe`/`lavapipe`, v4.0.0) | Prebuilt `v26.3.1` (`sw` + `IR=0`, v4.0.0) | Patched Mesa 27 (Zero-Copy v4.1.x) |
+| Benchmark | Original v4.1.1 (`llvmpipe`/`lavapipe`) | Fork v4.1.1 (`Mali-G715` Zero-Copy) | Speedup / CPU |
 |---|---|---|---|
-| **Vulkan headless (`vkmark`, `400×600`)** | 250 (`3.59` cores; cube `422`) | 1906 (`0.60` cores; cube `2051`) | **2630** (`vertex` 2643, `texture` 2656, `shading` 2467, `cube` **2754 FPS**, **+38% vs `v26.3.1`**) |
-| **GL heavy `800×600`: `terrain` / `refract`** | 7 / 13 FPS | 68 / 148 FPS | **78 / 209 FPS** (**+15% / +41% vs `v26.3.1`**, `0.60` cores) |
-| **GL off-screen `400×600` / `1080p`** | 237 / 146 | 1080 / 902 | **915 / 725** (`0.77` / `0.62` cores) |
-| **GL on-screen Wayland (`glmark2-wayland`)** | 102 (X11 `400×600`, `2.77` cores) | 1120 (X11 `400×600`, `1.35` cores, CPU copy) | **683** *(742 on 4 clean scenes)* at full **`960×1938` (`7.75×` pixels)**, **`0.70` cores**, zero CPU copy |
-| **GL on-screen X11 `build` (`DISPLAY=:0`)** | 126 FPS (`400×600`) | ~1120 (`400×600`) | **855 FPS** (`400×600`, `xwayland-satellite` + `MESA_VK_WSI_DEBUG=sw`) |
-| **Firefox `about:support` (`wayland-0`)** | `WebRender (Software)` (X11) | X11 only (Software compositing) | **`WebRender` (Hardware)** + `zink Vulkan 1.4 (Mali-G715)` |
-| **Firefox WebGL Aquarium (`500` / `5000` fish)** | 15–18 / 8–9 FPS | 40–50 / 17–19 FPS | **40–60** *(60 Hz cap)* / **16–17 FPS** *(external monitor)* |
+| **GL On-Screen Wayland (`glmark2-wayland`)** | **84** (`desktop blur` 21, `jellyfish` 80, `shading` 86; `261%` CPU) | **686** *(709 on 4 scenes: `texture` 756, `shading` 742, `desktop blur` 555, `jellyfish` 784; `960×1938`)* | **8.2×** (**3.4×** less CPU, `76%`) |
+| **GL Off-Screen `400×600`** | **216** (`381%` CPU) | **783** (`build` 1012, `texture` 1012, `shading` 969, `desktop blur` 306, `jellyfish` 625) | **3.6×** (**5.4×** less CPU, `71%`) |
+| **GL Heavy `800×600`** (`terrain` / `refract`) | **88** (`terrain` **6**, `refract` **13**, `bump` 76, `shadow` 142; `343%` CPU) | **345** (`terrain` **79**, `refract` **211**, `bump` 730, `shadow` 492) | **3.9×** (**13.2× / 16.2×** on `terrain`/`refract`; `61%` CPU) |
+| **GL 1080p Off-Screen `1920×1080`** | **131** (`desktop blur` 18, `jellyfish` 50; `508%` CPU) | **675** (`build` 985, `texture` 898, `shading` 858, `desktop blur` 166, `jellyfish` 476) | **5.2×** (**8.2×** less CPU, `62%`) |
+| **Vulkan Headless `400×600` (`vkmark`)** | **223** (`vertex` 124, `texture` 299, `shading` 116, `cube` 356; `335%` CPU) | **2738** (`vertex` 2776, `texture` 2806, `shading` **2596**, `cube` **2777**; `PANVK_KBASE_DRI3=0`) | **12.3×** (**8.8×** less CPU, `38%`) |
+| **GL On-Screen X11 `build` (`DISPLAY=:0`)** | 126 FPS *(v4.0.0 CPU baseline)* | **855 FPS** (`400×600`, `xwayland-satellite` + `MESA_VK_WSI_DEBUG=sw`) | — |
+| **Firefox `about:support` (`wayland-0`)** | `WebRender (Software)` | **`WebRender` (Hardware)** + `zink Vulkan 1.4 (Mali-G715)` | Hardware WebRender |
+| **Firefox WebGL Aquarium (`500` / `5000` fish)** | 15–18 / 8–9 FPS *(v4.0.0 CPU baseline)* | **40–60** *(60 Hz cap)* / **16–17 FPS** *(external monitor)* | ~3× / ~2× |
+
+*(Live `logcat` confirmation on the release build: `Mali probe: AHB gpu::share (64x64) -> ok=true err=0x0` and `dmabuf zero-copy: AHardwareBuffer share ok ((960, 1938), stride=960 px)`.)*
 
 Verification scripts in `patches/build-panvk/`: `m3-verify.sh`, `m3-firefox-wayland.sh`, and `bench-v41.sh`.
 
