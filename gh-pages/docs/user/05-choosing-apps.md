@@ -31,7 +31,7 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 | Node.js | JavaScript. Programs that call `os.networkInterfaces()` fail |
 | OpenCode | AI, code |
 | PDF Arranger | PDF pages |
-| Postman | APIs. Never opens. Take Yaak |
+| Postman | APIs. In the Terminal: `paru -S postman-bin` |
 | RS Code | Code editor. Without some extensions of Microsoft |
 | Signal | Messages |
 | Syncthing | The same files on all devices. Start `syncthing` in the Terminal, then open `http://localhost:8384` in Firefox |
