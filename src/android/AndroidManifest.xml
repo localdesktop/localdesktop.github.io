@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The build adds android:versionCode and android:versionName from Cargo.toml. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.localdesktop">
+    package="io.github.localdesktop.riag">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
 
@@ -20,7 +20,7 @@
     <!-- extractNativeLibs: proot and its loader are executed from the native library directory.
          enableOnBackInvokedCallback: or Android 16 keeps the back gesture for itself. -->
     <application
-        android:label="Local Desktop"
+        android:label="Local Desktop (riag)"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Light.NoTitleBar"
         android:hasCode="true"
@@ -51,7 +51,7 @@
         <!-- "Local Desktop settings" in App info. Its own process, so it still opens while the
              desktop is stuck, and can restart it. -->
         <activity
-            android:name="io.github.localdesktop.SettingsActivity"
+            android:name="io.github.localdesktop.riag.SettingsActivity"
             android:label="Local Desktop settings"
             android:process=":settings"
             android:theme="@android:style/Theme.DeviceDefault.Settings"
@@ -63,7 +63,7 @@
         </activity>
 
         <service
-            android:name="io.github.localdesktop.KeyboardAccessibilityService"
+            android:name="io.github.localdesktop.riag.KeyboardAccessibilityService"
             android:label="@string/keyboard_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:enabled="true"
@@ -77,13 +77,13 @@
         </service>
 
         <service
-            android:name="io.github.localdesktop.WirelessDisplayService"
+            android:name="io.github.localdesktop.riag.WirelessDisplayService"
             android:foregroundServiceType="connectedDevice"
             android:enabled="true"
             android:exported="false" />
 
         <service
-            android:name="io.github.localdesktop.WirelessDisplayTileService"
+            android:name="io.github.localdesktop.riag.WirelessDisplayTileService"
             android:label="@string/wireless_display_tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:enabled="true"
@@ -94,8 +94,8 @@
         </service>
 
         <provider
-            android:name="io.github.localdesktop.ClipboardProvider"
-            android:authorities="io.github.localdesktop.clipboard"
+            android:name="io.github.localdesktop.riag.ClipboardProvider"
+            android:authorities="io.github.localdesktop.riag.clipboard"
             android:grantUriPermissions="true"
             android:exported="false" />
     </application>

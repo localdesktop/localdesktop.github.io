@@ -2,10 +2,13 @@
 
 use std::{
     collections::HashMap,
-    ffi::{c_char, c_void, CString},
-    os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
+    ffi::{c_char, c_void, CStr, CString},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     ptr::{null, null_mut},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
 };
 
 use egui::{
@@ -21,7 +24,7 @@ use rustix::event::{poll, PollFd, PollFlags};
 use wayland_server::protocol::wl_buffer::WlBuffer;
 
 use super::{
-    gpu::{look_for_hint, share},
+    gpu::{alloc_test_dmabuf, is_mali, look_for_hint, probe_ahb_layout, share},
     server::{Area, Buffer, Picture, Screen, Surface},
 };
 
@@ -31,6 +34,7 @@ type Egl = *mut c_void;
 extern "C" {
     fn eglGetDisplay(native: *mut c_void) -> Egl;
     fn eglInitialize(display: Egl, major: *mut i32, minor: *mut i32) -> u32;
+    fn eglQueryString(display: Egl, name: i32) -> *const c_char;
     fn eglChooseConfig(
         display: Egl,
         attributes: *const i32,
@@ -72,6 +76,29 @@ extern "C" {
 
 const NONE: i32 = 0x3038;
 const CONTEXT_LOST: i32 = 0x300e;
+const EGL_EXTENSIONS: i32 = 0x3055;
+const EGL_LINUX_DMA_BUF_EXT: u32 = 0x3270;
+const EGL_WIDTH: i32 = 0x3057;
+const EGL_HEIGHT: i32 = 0x3056;
+const EGL_LINUX_DRM_FOURCC_EXT: i32 = 0x3271;
+const EGL_DMA_BUF_PLANE0_FD_EXT: i32 = 0x3272;
+const EGL_DMA_BUF_PLANE0_OFFSET_EXT: i32 = 0x3273;
+const EGL_DMA_BUF_PLANE0_PITCH_EXT: i32 = 0x3274;
+const EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT: i32 = 0x3443;
+const EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT: i32 = 0x3444;
+/// `DRM_FORMAT_ABGR8888` (`[R, G, B, A]` in memory) matches `AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM`
+/// and `glTexSubImage2D(GL_RGBA)`, so the existing R<->B texture swizzle works identically.
+const DRM_FORMAT_ABGR8888: i32 = u32::from_le_bytes(*b"AB24") as i32;
+
+fn egl_has_extension(display: Egl, wanted: &str) -> bool {
+    let ptr = unsafe { eglQueryString(display, EGL_EXTENSIONS) };
+    if ptr.is_null() {
+        return false;
+    }
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .is_ok_and(|exts| exts.split_whitespace().any(|ext| ext == wanted))
+}
 
 /// The texture of our own mouse pointers. egui counts its textures from 0.
 pub const CURSOR: TextureId = TextureId::Managed(u64::MAX);
@@ -83,19 +110,210 @@ pub struct Image {
 }
 
 impl Image {
-    fn of(display: Egl, pixels: &Buffer) -> Option<Self> {
-        const NATIVE_BUFFER: u32 = 0x3140;
-        let size = (pixels.width, pixels.height);
-        let image = share(pixels.memory()?, size, pixels.stride, |buffer| unsafe {
-            eglCreateImageKHR(display, null_mut(), NATIVE_BUFFER, buffer, [NONE].as_ptr())
-        })?;
+    fn from_dmabuf(
+        display: Egl,
+        fd: i32,
+        size: (i32, i32),
+        stride_pixels: i32,
+        with_modifier: bool,
+    ) -> Option<Self> {
+        let pitch = stride_pixels.checked_mul(4)?;
+        let attrs_mod = [
+            EGL_WIDTH,
+            size.0,
+            EGL_HEIGHT,
+            size.1,
+            EGL_LINUX_DRM_FOURCC_EXT,
+            DRM_FORMAT_ABGR8888,
+            EGL_DMA_BUF_PLANE0_FD_EXT,
+            fd,
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+            0,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT,
+            pitch,
+            EGL_DMA_BUF_PLANE0_MODIFIER_LO_EXT,
+            0,
+            EGL_DMA_BUF_PLANE0_MODIFIER_HI_EXT,
+            0,
+            NONE,
+        ];
+        let attrs_plain = [
+            EGL_WIDTH,
+            size.0,
+            EGL_HEIGHT,
+            size.1,
+            EGL_LINUX_DRM_FOURCC_EXT,
+            DRM_FORMAT_ABGR8888,
+            EGL_DMA_BUF_PLANE0_FD_EXT,
+            fd,
+            EGL_DMA_BUF_PLANE0_OFFSET_EXT,
+            0,
+            EGL_DMA_BUF_PLANE0_PITCH_EXT,
+            pitch,
+            NONE,
+        ];
+        let attrs = if with_modifier {
+            attrs_mod.as_ptr()
+        } else {
+            attrs_plain.as_ptr()
+        };
+        let image = unsafe {
+            eglCreateImageKHR(
+                display,
+                null_mut(),
+                EGL_LINUX_DMA_BUF_EXT,
+                null_mut(),
+                attrs,
+            )
+        };
         (!image.is_null()).then_some(Self { display, image })
+    }
+
+    fn of(
+        display: Egl,
+        pixels: &Buffer,
+        dmabuf_import: bool,
+        dmabuf_modifiers: bool,
+    ) -> Option<Self> {
+        const NATIVE_BUFFER: u32 = 0x3140;
+        static LOGGED: AtomicU8 = AtomicU8::new(0);
+        let memory = pixels.memory()?;
+        let size = (pixels.width, pixels.height);
+        if dmabuf_import {
+            if let Some(img) =
+                Self::from_dmabuf(display, memory.as_raw_fd(), size, pixels.stride, false)
+            {
+                if LOGGED.fetch_or(1, Ordering::Relaxed) & 1 == 0 {
+                    log::info!(
+                        "dmabuf zero-copy: EGL_LINUX_DMA_BUF_EXT ok ({size:?}, stride={} px)",
+                        pixels.stride
+                    );
+                }
+                return Some(img);
+            }
+            if dmabuf_modifiers {
+                if let Some(img) =
+                    Self::from_dmabuf(display, memory.as_raw_fd(), size, pixels.stride, true)
+                {
+                    if LOGGED.fetch_or(2, Ordering::Relaxed) & 2 == 0 {
+                        log::info!(
+                            "dmabuf zero-copy: EGL_LINUX_DMA_BUF_EXT (mod=0) ok ({size:?}, stride={} px)",
+                            pixels.stride
+                        );
+                    }
+                    return Some(img);
+                }
+            }
+        }
+        let image = share(memory, size, pixels.stride, |buffer| unsafe {
+            eglCreateImageKHR(display, null_mut(), NATIVE_BUFFER, buffer, [NONE].as_ptr())
+        });
+        if let Some(image) = image.filter(|it| !it.is_null()) {
+            if LOGGED.fetch_or(4, Ordering::Relaxed) & 4 == 0 {
+                log::info!(
+                    "dmabuf zero-copy: AHardwareBuffer share ok ({size:?}, stride={} px)",
+                    pixels.stride
+                );
+            }
+            return Some(Self { display, image });
+        }
+        if LOGGED.fetch_or(8, Ordering::Relaxed) & 8 == 0 {
+            log::warn!(
+                "dmabuf zero-copy failed ({size:?}, stride={} px, eglError=0x{:x}); using CPU upload fallback",
+                pixels.stride,
+                unsafe { eglGetError() }
+            );
+        }
+        None
     }
 }
 
 impl Drop for Image {
     fn drop(&mut self) {
         unsafe { eglDestroyImageKHR(self.display, self.image) };
+    }
+}
+
+fn probe_mali_zero_copy(display: Egl, dmabuf_import: bool, dmabuf_modifiers: bool) {
+    use std::sync::atomic::AtomicBool;
+    static PROBED: AtomicBool = AtomicBool::new(false);
+    if PROBED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    const NATIVE_BUFFER: u32 = 0x3140;
+    let native_buffer = egl_has_extension(display, "EGL_ANDROID_image_native_buffer");
+    log::info!(
+        "Mali probe: EGL dmabuf_import={dmabuf_import}, dmabuf_modifiers={dmabuf_modifiers}, native_buffer={native_buffer}"
+    );
+    probe_ahb_layout((400, 600));
+    probe_ahb_layout((1080, 2400));
+    let Some(fd) = alloc_test_dmabuf(64 * 64 * 4) else {
+        log::warn!("Mali probe: /dev/dma_heap/system test alloc failed");
+        return;
+    };
+    let fd = Arc::new(fd);
+    if dmabuf_import {
+        let plain = Image::from_dmabuf(display, fd.as_raw_fd(), (64, 64), 64, false);
+        let err = if plain.is_some() {
+            0
+        } else {
+            unsafe { eglGetError() }
+        };
+        log::info!(
+            "Mali probe: EGL_LINUX_DMA_BUF_EXT (64x64, no mod) -> ok={} err=0x{err:x}",
+            plain.is_some()
+        );
+        drop(plain);
+        if dmabuf_modifiers {
+            let with_mod = Image::from_dmabuf(display, fd.as_raw_fd(), (64, 64), 64, true);
+            let err = if with_mod.is_some() {
+                0
+            } else {
+                unsafe { eglGetError() }
+            };
+            log::info!(
+                "Mali probe: EGL_LINUX_DMA_BUF_EXT (64x64, mod=0) -> ok={} err=0x{err:x}",
+                with_mod.is_some()
+            );
+            drop(with_mod);
+        }
+    }
+    let ahb = share(&fd, (64, 64), 64, |buffer| unsafe {
+        let img = eglCreateImageKHR(display, null_mut(), NATIVE_BUFFER, buffer, [NONE].as_ptr());
+        let ok = !img.is_null();
+        let err = if ok { 0 } else { eglGetError() };
+        if ok {
+            eglDestroyImageKHR(display, img);
+        }
+        (ok, err)
+    });
+    match ahb {
+        Some((ok, err)) => {
+            log::info!("Mali probe: AHB gpu::share (64x64) -> ok={ok} err=0x{err:x}")
+        }
+        None => log::info!(
+            "Mali probe: AHB gpu::share (64x64) -> skipped (stride mismatch or handle error)"
+        ),
+    }
+}
+
+/// Run the one-shot Mali EGL/Gralloc probe early at app startup (even before Arch setup completes).
+pub fn probe_mali_early() {
+    if !is_mali() {
+        return;
+    }
+    unsafe {
+        let display = eglGetDisplay(null_mut());
+        if display.is_null() || eglInitialize(display, null_mut(), null_mut()) == 0 {
+            log::warn!(
+                "Mali probe: early eglInitialize failed: 0x{:x}",
+                eglGetError()
+            );
+            return;
+        }
+        let dmabuf_import = egl_has_extension(display, "EGL_EXT_image_dma_buf_import");
+        let dmabuf_modifiers = egl_has_extension(display, "EGL_EXT_image_dma_buf_import_modifiers");
+        probe_mali_zero_copy(display, dmabuf_import, dmabuf_modifiers);
     }
 }
 
@@ -116,6 +334,8 @@ pub struct Renderer {
     /// What textures were made from, except for the one with the letters: egui has its picture.
     images: HashMap<TextureId, ImageDelta>,
     max_texture: i32,
+    dmabuf_import: bool,
+    dmabuf_modifiers: bool,
     /// The GPU was reset, and what was on it is gone.
     is_lost: bool,
 }
@@ -161,6 +381,12 @@ impl Renderer {
             let size = [0x3057, 1, 0x3056, 1, NONE];
             let spare = eglCreatePbufferSurface(display, config, size.as_ptr());
             let (context, painter) = start(display, config, spare)?;
+            let dmabuf_import = egl_has_extension(display, "EGL_EXT_image_dma_buf_import");
+            let dmabuf_modifiers =
+                egl_has_extension(display, "EGL_EXT_image_dma_buf_import_modifiers");
+            if is_mali() {
+                probe_mali_zero_copy(display, dmabuf_import, dmabuf_modifiers);
+            }
             look_for_hint(|| {
                 painter.gl().clear(glow::COLOR_BUFFER_BIT);
                 painter.gl().flush();
@@ -173,6 +399,8 @@ impl Renderer {
                 surface: None,
                 size: (0, 0),
                 max_texture: painter.gl().get_parameter_i32(glow::MAX_TEXTURE_SIZE),
+                dmabuf_import,
+                dmabuf_modifiers,
                 painter,
                 in_use: Vec::new(),
                 images: HashMap::new(),
@@ -318,7 +546,14 @@ impl Renderer {
         if let Some(pixels) = Buffer::of(&buffer) {
             let (width, height) = (pixels.width, pixels.height);
             if width <= self.max_texture && height <= self.max_texture {
-                let image = pixels.image.get_or_init(|| Image::of(self.display, pixels));
+                let image = pixels.image.get_or_init(|| {
+                    Image::of(
+                        self.display,
+                        pixels,
+                        self.dmabuf_import,
+                        self.dmabuf_modifiers,
+                    )
+                });
                 is_shared = image.is_some();
                 let picture = Picture {
                     texture: TextureId::default(),

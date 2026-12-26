@@ -1,7 +1,7 @@
 use super::{account::Account, desktops, setup::open_asset};
 use crate::android::{
     desktop::{
-        gpu::{chip_for_mesa, has_gpu, GPU},
+        gpu::{chip_for_mesa, has_gpu, is_adreno, GPU},
         UDMABUF,
     },
     utils::application_context::get_application_context,
@@ -113,12 +113,12 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
         .arg("--bind=/proc/self/fd/1:/dev/stdout")
         .arg("--bind=/proc/self/fd/2:/dev/stderr")
         .arg(format!("--bind={root}/sys/.empty:/sys/fs/selinux"));
-    if has_gpu() {
+    if is_adreno() {
         process.arg(format!("--bind={GPU}:/dev/dri/renderD128"));
         if let Some(chip) = chip_for_mesa() {
             process.env("PROOT_GPU_CHIP", chip.to_string());
         }
-    } else if desktops::chosen().command.is_some() {
+    } else if !has_gpu() && desktops::chosen().command.is_some() {
         process.arg(format!("--bind={UDMABUF}:/dev/udmabuf"));
     }
     for (fake, real, _) in FAKE_FILES {

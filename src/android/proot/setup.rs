@@ -14,7 +14,12 @@ use crate::{
             build::PolarBearBackend,
             event_loop::{send_event, AppUserEvent},
         },
-        desktop::{gpu::has_gpu, settings::Settings, shell::theme::text_on, Desktop},
+        desktop::{
+            gpu::{is_adreno, is_mali},
+            settings::Settings,
+            shell::theme::text_on,
+            Desktop,
+        },
         utils::{application_context::get_application_context, ndk::SystemFont},
     },
     core::config::{self, arch_fs_root, ARCH_FS_ARCHIVE},
@@ -177,7 +182,7 @@ fn missing_packages() -> Vec<&'static str> {
     let was_removed =
         |it: &str| REMOVABLE.contains(&it) && log.contains(&format!(" installed {it} ("));
     let all = PACKAGES.iter().chain(desktops::chosen().packages).copied();
-    let all = all.chain(has_gpu().then_some(GPU_PACKAGE));
+    let all = all.chain(is_adreno().then_some(GPU_PACKAGE));
     all.filter(|it| !installed.contains(*it) && !was_removed(it))
         .collect()
 }
@@ -626,6 +631,16 @@ fi
         ),
         0o644,
     );
+    let mali_profile = Path::new(arch_fs_root()).join("etc/profile.d/zz-localdesktop-mali.sh");
+    if is_mali() {
+        write_file(
+            "etc/profile.d/zz-localdesktop-mali.sh",
+            include_str!("../../../patches/build-panvk/panvk-zerocopy.env"),
+            0o644,
+        );
+    } else {
+        let _ = fs::remove_file(mali_profile);
+    }
 }
 
 /// Let Linux use the fonts of Android, which has them for nearly every script.
@@ -733,6 +748,58 @@ exec /usr/bin/{program} --no-sandbox ${{WAYLAND_DISPLAY:+--ozone-platform=waylan
             ),
             0o755,
         );
+    }
+}
+
+/// VLC 3.x's embedded Qt video widget hands out an X11 window ID when `DISPLAY` is set, forcing
+/// `egl_x11` onto `xwayland-satellite` (which lacks DRI3 on Mali, causing a black screen).
+/// Wrap `/usr/bin/vlc` with `MESA_VK_WSI_DEBUG=sw` + `gles2` and override `vlc.desktop` so dock
+/// and file-manager launches get GPU-accelerated YUV->RGB + scaling automatically.
+fn setup_mali_vlc(account: &Account) {
+    const MARKER: &str = "# Written by Local Desktop (Mali VLC fix)";
+    let fs_root = Path::new(arch_fs_root());
+    let wrapper = fs_root.join("usr/local/bin/vlc");
+    let user_apps = account.home_dir().join(".local/share/applications");
+    let user_desktop = user_apps.join("vlc.desktop");
+
+    if !is_mali() {
+        if fs::read_to_string(&wrapper).is_ok_and(|s| s.contains(MARKER)) {
+            let _ = fs::remove_file(&wrapper);
+        }
+        if fs::read_to_string(&user_desktop).is_ok_and(|s| s.contains(MARKER)) {
+            let _ = fs::remove_file(&user_desktop);
+        }
+        return;
+    }
+
+    write_file(
+        "usr/local/bin/vlc",
+        format!(
+            "#!/bin/sh
+{MARKER}
+[ -x /usr/bin/vlc ] || {{ echo 'vlc is not installed' >&2; exit 127; }}
+export MESA_VK_WSI_DEBUG=sw
+exec /usr/bin/vlc --vout=gles2 --avcodec-hw=none \"$@\"
+"
+        ),
+        0o755,
+    );
+
+    let system_desktop = fs_root.join("usr/share/applications/vlc.desktop");
+    if let Ok(content) = fs::read_to_string(&system_desktop) {
+        let patched = format!(
+            "{MARKER}\n{}",
+            content.replace("/usr/bin/vlc", "/usr/local/bin/vlc")
+        );
+        if fs::read_to_string(&user_desktop).ok().as_deref() != Some(patched.as_str()) {
+            let _ = fs::create_dir_all(&user_apps);
+            let _ = own(&user_apps, 0o755, account.uid);
+            if let Err(error) = fs::write(&user_desktop, &patched) {
+                log::warn!("Failed to write {}: {error}", user_desktop.display());
+            } else {
+                let _ = own(&user_desktop, 0o644, account.uid);
+            }
+        }
     }
 }
 
@@ -935,5 +1002,6 @@ fn apply_fixes() {
     setup_fonts();
     setup_app_services();
     setup_session(&account);
+    setup_mali_vlc(&account);
     remove_leftovers(&account);
 }

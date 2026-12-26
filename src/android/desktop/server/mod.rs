@@ -136,7 +136,7 @@ impl Server {
         display.create_global::<Self, OrgKdeKwinAppmenuManager, _>(2, ());
         display.create_global::<Self, GtkShell1, _>(1, ());
         if is_guest || has_gpu() {
-            display.create_global::<Self, ZwpLinuxDmabufV1, _>(4, Inert(()));
+            display.create_global::<Self, ZwpLinuxDmabufV1, _>(4, ());
         }
         Self {
             display,

@@ -19,10 +19,10 @@ use wayland_protocols::wp::linux_dmabuf::zv1::server::{
     zwp_linux_dmabuf_feedback_v1::{TrancheFlags, ZwpLinuxDmabufFeedbackV1},
     zwp_linux_dmabuf_v1::{self, ZwpLinuxDmabufV1},
 };
-use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, Resource};
+use wayland_server::{Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource};
 
 use super::{
-    super::gpu::{has_gpu, request, GPU},
+    super::gpu::{gpu_device, has_gpu, request},
     surface::Buffer,
     Inert, Server,
 };
@@ -51,7 +51,7 @@ fn describe(feedback: &ZwpLinuxDmabufFeedbackV1) -> io::Result<()> {
         .collect();
     let mut file = File::from(memfd_create("formats", MemfdFlags::CLOEXEC)?);
     file.write_all(&table)?;
-    let device = if has_gpu() { GPU } else { UDMABUF };
+    let device = gpu_device().unwrap_or(UDMABUF);
     let device = std::fs::metadata(device)?.rdev().to_ne_bytes().to_vec();
     feedback.format_table(file.as_fd(), table.len() as u32);
     feedback.main_device(device.clone());
@@ -65,6 +65,28 @@ fn describe(feedback: &ZwpLinuxDmabufFeedbackV1) -> io::Result<()> {
 
 /// The memory of a buffer to be, where it starts there, and its bytes per row.
 type Plane = Mutex<Option<(Arc<OwnedFd>, i32, i32)>>;
+
+impl GlobalDispatch<ZwpLinuxDmabufV1, ()> for Server {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: New<ZwpLinuxDmabufV1>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let dmabuf = init.init(resource, ());
+        // Per the linux-dmabuf-unstable-v1 spec, v4 clients use feedback instead of legacy events.
+        if dmabuf.version() < 4 {
+            for format in FORMATS {
+                dmabuf.format(format);
+                if dmabuf.version() >= 3 {
+                    dmabuf.modifier(format, 0, 0);
+                }
+            }
+        }
+    }
+}
 
 impl Dispatch<ZwpLinuxDmabufV1, ()> for Server {
     fn request(

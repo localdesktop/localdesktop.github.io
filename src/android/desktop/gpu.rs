@@ -3,8 +3,8 @@
 use std::{
     ffi::{c_void, CStr},
     fs::File,
-    io,
-    os::fd::{AsRawFd, OwnedFd},
+    io::{self, IoSlice, IoSliceMut},
+    os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     ptr::{from_mut, null_mut},
     slice::from_raw_parts,
     sync::{
@@ -14,13 +14,20 @@ use std::{
 };
 
 use ndk_sys::{AHardwareBuffer, AHardwareBuffer_Desc};
-use rustix::mm::{mmap, munmap, MapFlags, ProtFlags};
+use rustix::{
+    mm::{mmap, munmap, MapFlags, ProtFlags},
+    net::{
+        recvmsg, sendmsg, socketpair, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage,
+        RecvFlags, SendAncillaryBuffer, SendAncillaryMessage, SendFlags, SocketFlags, SocketType,
+    },
+};
 
 use crate::android::utils::ndk::symbol;
 
-/// The GPU of phones with a Qualcomm chip, the only one that Android lets apps open. PRoot makes
-/// it one that Linux knows (see `proot/src/gpu.rs`).
+/// The GPU of phones with a Qualcomm chip, the only one that PRoot translates to Linux `msm`.
 pub const GPU: &str = "/dev/kgsl-3d0";
+/// The GPU of phones with an Arm Mali `mali_kbase` kernel driver.
+pub const MALI_GPU: &str = "/dev/mali0";
 
 const GET_PROPERTY: u32 = 0xc018_0902;
 const DEVICE_INFO: u64 = 1;
@@ -29,6 +36,16 @@ const NEW_CONTEXT: u32 = 0xc008_0913;
 const RUN: u32 = 0xc040_094a;
 const WAIT: u32 = 0x400c_0907;
 const ION_HEAP_QUERY: u32 = 0xc018_4908;
+/// `_IOWR(0x80, 52, struct kbase_ioctl_version_check)` (`u16 major, u16 minor`).
+const KBASE_VERSION_CHECK: u32 = 0xc004_8034;
+/// `_IOWR('H', 0, struct dma_heap_allocation_data)`.
+const DMA_HEAP_ALLOC: u32 = 0xc018_4800;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuKind {
+    Adreno,
+    Mali,
+}
 
 const ADRENO_740: u32 = 0x4305_0a01;
 /// The same GPU for Mesa, except that it sets [`HINT`].
@@ -61,17 +78,114 @@ fn chip() -> Option<u32> {
     })
 }
 
-/// Whether Linux can use the GPU. Mesa knows the ones since Adreno 6xx, and Android has to have
-/// a way to get memory that processes can share.
-pub fn has_gpu() -> bool {
-    static HAS_GPU: OnceLock<bool> = OnceLock::new();
-    *HAS_GPU.get_or_init(|| {
-        let shares = File::open("/dev/dma_heap/system").is_ok()
+/// The kbase uAPI `(major, minor)` version if `/dev/mali0` responds to `VERSION_CHECK`.
+fn mali_version() -> Option<(u16, u16)> {
+    static VERSION: OnceLock<Option<(u16, u16)>> = OnceLock::new();
+    *VERSION.get_or_init(|| {
+        let file = File::options().read(true).write(true).open(MALI_GPU).ok()?;
+        let mut version = [0u16; 2];
+        request(&file, KBASE_VERSION_CHECK, version.as_mut_ptr().cast())
+            .then_some((version[0], version[1]))
+    })
+}
+
+/// Which GPU driver Linux can use on this phone, if any.
+pub fn gpu_kind() -> Option<GpuKind> {
+    static KIND: OnceLock<Option<GpuKind>> = OnceLock::new();
+    *KIND.get_or_init(|| {
+        let dma_heap = File::open("/dev/dma_heap/system").is_ok();
+        let shares = dma_heap
             || File::open("/dev/ion")
                 .is_ok_and(|ion| request(&ion, ION_HEAP_QUERY, [0u64; 3].as_mut_ptr().cast()));
-        log::info!("GPU {:x?}, shares memory: {shares}", chip());
-        chip().is_some_and(|chip| chip >> 24 >= 6) && shares
+        let adreno = chip();
+        let mali = mali_version();
+        let kind = if adreno.is_some_and(|chip| chip >> 24 >= 6) && shares {
+            Some(GpuKind::Adreno)
+        } else if mali.is_some() && dma_heap {
+            Some(GpuKind::Mali)
+        } else {
+            None
+        };
+        log::info!(
+            "GPU {kind:?} (adreno={adreno:x?}, mali={mali:?}), shares memory: {shares} (dma_heap={dma_heap})"
+        );
+        kind
     })
+}
+
+/// Whether Linux can use the GPU.
+pub fn has_gpu() -> bool {
+    gpu_kind().is_some()
+}
+
+/// Whether this phone uses Qualcomm Adreno (`kgsl` translated to `msm` in PRoot).
+pub fn is_adreno() -> bool {
+    gpu_kind() == Some(GpuKind::Adreno)
+}
+
+/// Whether this phone uses Arm Mali (`mali_kbase` on `/dev/mali0`).
+pub fn is_mali() -> bool {
+    gpu_kind() == Some(GpuKind::Mali)
+}
+
+/// The host GPU device path for `zwp_linux_dmabuf_v1` device reporting.
+pub fn gpu_device() -> Option<&'static str> {
+    match gpu_kind()? {
+        GpuKind::Adreno => Some(GPU),
+        GpuKind::Mali => Some(MALI_GPU),
+    }
+}
+
+#[repr(C)]
+struct DmaHeapAlloc {
+    len: u64,
+    fd: u32,
+    fd_flags: u32,
+    heap_flags: u64,
+}
+
+/// Allocate a small `dma-buf` from `/dev/dma_heap/system` for startup zero-copy probing.
+pub fn alloc_test_dmabuf(bytes: u64) -> Option<OwnedFd> {
+    const O_RDWR_CLOEXEC: u32 = 0o2000002;
+    let heap = File::open("/dev/dma_heap/system").ok()?;
+    let mut alloc = DmaHeapAlloc {
+        len: bytes,
+        fd: 0,
+        fd_flags: O_RDWR_CLOEXEC,
+        heap_flags: 0,
+    };
+    if !request(&heap, DMA_HEAP_ALLOC, from_mut(&mut alloc).cast()) || (alloc.fd as i32) < 0 {
+        return None;
+    }
+    Some(unsafe { OwnedFd::from_raw_fd(alloc.fd as i32) })
+}
+
+/// Log Android's `AHardwareBuffer` stride and `native_handle_t` counts for `size`.
+pub fn probe_ahb_layout(size: (i32, i32)) {
+    let Some(model) = Model::new(size) else {
+        log::warn!("Mali probe: AHardwareBuffer_allocate({size:?}) failed");
+        return;
+    };
+    unsafe {
+        let handle_of: Option<extern "C" fn(*mut AHardwareBuffer) -> *const i32> =
+            symbol(WINDOW, c"AHardwareBuffer_getNativeHandle");
+        if let Some(handle_of) = handle_of {
+            let h = handle_of(model.buffer);
+            if !h.is_null() {
+                let [version, num_fds, num_ints] = *h.cast::<[i32; 3]>();
+                log::info!(
+                    "Mali probe: AHB {size:?} -> stride={} px ({} bytes), native_handle version={version} numFds={num_fds} numInts={num_ints}",
+                    model.stride,
+                    model.stride * 4
+                );
+                return;
+            }
+        }
+    }
+    log::info!(
+        "Mali probe: AHB {size:?} -> stride={} px (no native_handle)",
+        model.stride
+    );
 }
 
 static HAS_HINT: OnceLock<bool> = OnceLock::new();
@@ -216,6 +330,91 @@ unsafe extern "C" fn leave_shared(shared: *mut Shared) {
     }
 }
 
+/// Import `memory` as a real, Gralloc-registered `AHardwareBuffer` by round-tripping a template
+/// `Model` through a Unix socketpair and swapping `fds[0]` (the pixel buffer) in `SCM_RIGHTS`.
+///
+/// Pixel's `mapper.pixel.so` (Gralloc5) tracks imported `native_handle_t*` pointers in an internal
+/// table; raw-cloning `native_handle_t` without `importBuffer` aborts inside `getMetadata`.
+fn share_imported<T>(
+    memory: &Arc<OwnedFd>,
+    size: (i32, i32),
+    stride: i32,
+    take: impl FnOnce(*const c_void) -> T,
+) -> Option<T> {
+    let model = Model::of(size).filter(|it| it.stride == stride)?;
+    let send_ahb: extern "C" fn(*const AHardwareBuffer, i32) -> i32 =
+        unsafe { symbol(WINDOW, c"AHardwareBuffer_sendHandleToUnixSocket") }?;
+    let recv_ahb: extern "C" fn(i32, *mut *mut AHardwareBuffer) -> i32 =
+        unsafe { symbol(WINDOW, c"AHardwareBuffer_recvHandleFromUnixSocket") }?;
+    let release_ahb: extern "C" fn(*mut AHardwareBuffer) =
+        unsafe { symbol(WINDOW, c"AHardwareBuffer_release") }?;
+    let to_client: extern "C" fn(*mut AHardwareBuffer) -> *const c_void =
+        unsafe { symbol(c"libEGL.so", c"eglGetNativeClientBufferANDROID") }?;
+
+    let (tx, rx) = socketpair(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .ok()?;
+    if send_ahb(model.buffer, tx.as_raw_fd()) != 0 {
+        return None;
+    }
+
+    let mut payload = [0u8; 4096];
+    let mut cmsg_space = [0u8; rustix::cmsg_space!(ScmRights(8))];
+    let mut ancillary = RecvAncillaryBuffer::new(&mut cmsg_space);
+    let received = recvmsg(
+        &rx,
+        &mut [IoSliceMut::new(&mut payload)],
+        &mut ancillary,
+        RecvFlags::CMSG_CLOEXEC,
+    )
+    .ok()?;
+    let fds: Vec<OwnedFd> = ancillary
+        .drain()
+        .filter_map(|msg| match msg {
+            RecvAncillaryMessage::ScmRights(iter) => Some(iter),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if fds.is_empty() {
+        return None;
+    }
+
+    // Replace fds[0] (pixel dma-buf) with the guest's dma-buf; keep remaining fds (metadata fd).
+    let mut out_fds: Vec<BorrowedFd<'_>> = Vec::with_capacity(fds.len());
+    out_fds.push(memory.as_fd());
+    for extra in &fds[1..] {
+        out_fds.push(extra.as_fd());
+    }
+
+    let mut send_space = [0u8; rustix::cmsg_space!(ScmRights(8))];
+    let mut send_ancillary = SendAncillaryBuffer::new(&mut send_space);
+    if !send_ancillary.push(SendAncillaryMessage::ScmRights(&out_fds)) {
+        return None;
+    }
+    sendmsg(
+        &tx,
+        &[IoSlice::new(&payload[..received.bytes])],
+        &mut send_ancillary,
+        SendFlags::empty(),
+    )
+    .ok()?;
+    drop(fds);
+
+    let mut imported = null_mut();
+    if recv_ahb(rx.as_raw_fd(), &mut imported) != 0 || imported.is_null() {
+        return None;
+    }
+    let client = to_client(imported);
+    let result = (!client.is_null()).then(|| take(client));
+    release_ahb(imported);
+    result
+}
+
 /// Give Android's driver what Linux drew. It only knows how to read Android's own buffers: copy
 /// one of those, with the memory of Linux in its place. `None` if Android has longer rows.
 pub fn share<T>(
@@ -224,6 +423,9 @@ pub fn share<T>(
     stride: i32,
     take: impl FnOnce(*const c_void) -> T,
 ) -> Option<T> {
+    if is_mali() {
+        return share_imported(memory, size, stride, take);
+    }
     let model = Model::of(size).filter(|it| it.stride == stride)?;
     unsafe {
         let handle_of: extern "C" fn(*mut AHardwareBuffer) -> *const i32 =

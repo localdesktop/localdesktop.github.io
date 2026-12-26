@@ -21,6 +21,7 @@ mod windows;
 
 pub use apps::files::for_android;
 pub use keys::scancode;
+pub use render::probe_mali_early;
 pub use server::{paths, Received, Selection, UDMABUF, URI_LIST};
 
 use std::{
