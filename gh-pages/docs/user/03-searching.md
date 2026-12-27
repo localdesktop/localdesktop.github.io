@@ -3,17 +3,21 @@ title: Searching
 description: Find apps, files, settings and words with Super+Space, and add dictionaries and extensions.
 ---
 
-<!-- picture: search-phone.webp, a search on a phone, as #step -->
+![Searching on a phone](/img/search-phone.webp#step)
 
 `Super+Space`, or the first button of the dock. Then type a few letters.
 
 ## What it finds
+
+![A sum](/img/search-sum.webp#boxed)
 
 - **Apps** of Linux and Android, and open windows.
 - **Settings** and commands, such as **Restart desktop**.
 - **Files**, also Android's once they are [connected](/docs/user/sharing-files-with-android), and what you copied before.
 - **Sums:** `12*7.5`, `sqrt(2)`.
 - **Emoji:** `rocket`, then `Enter` pastes it.
+
+![Android's files aren't connected yet](/img/search-android.webp#boxed)
 
 **Only one source:** its keyword and a space, such as `emoji heart`. **Settings** > **Search** shows the keywords.
 
@@ -33,6 +37,8 @@ description: Find apps, files, settings and words with Super+Space, and add dict
 
 With a finger: tap, or touch and hold for all actions.
 
+![All actions of an entry](/img/search-actions.webp#boxed)
+
 ## Add a dictionary
 
 A text file with a tab between word and text, such as `team.tsv`:
@@ -44,9 +50,17 @@ OKR	Objectives and key results
 
 Put it where **Settings** > **Search** > **Open the folder** leads. `Enter` pastes the text or opens the address.
 
+![The Search page](/img/search-settings.webp#boxed)
+
 A folder of pictures works too, such as your company's emoji. The name of the file is the word.
 
-<!-- picture: search-dictionary.webp, first frame of the clip search-dictionary.mp4: team.tsv goes into the folder and is found -->
+![A folder of pictures](/img/search-pictures.webp#boxed)
+
+<Clip src="/img/search-dictionary.mp4">
+
+![A dictionary of your own](/img/search-dictionary.webp)
+
+</Clip>
 
 ## Get extensions
 

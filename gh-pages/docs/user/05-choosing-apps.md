@@ -28,7 +28,7 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 | Marknote | Notes |
 | mpv | Video, music |
 | Neovim | Text editor in the Terminal: `nvim` |
-| Node.js | JavaScript. Programs that call `os.networkInterfaces()` fail |
+| Node.js | JavaScript |
 | OpenCode | AI, code |
 | PDF Arranger | PDF pages |
 | Postman | APIs. In the Terminal: `paru -S postman-bin` |
@@ -45,21 +45,19 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 
 </Filter>
 
-**Browsers and editors run without their sandbox**, because Android blocks what it is built on. A website that attacks a bug in the browser can reach your Linux files, and your [Android files](/docs/user/sharing-files-with-android) if they are connected. Other Android apps stay out of reach. So update often, and do your banking in Android's browser.
+**The sandbox of browsers is weaker than on a PC**, even if they say otherwise. Android blocks a part of what it is built on, and Local Desktop only imitates that. A website that breaks out can reach your Linux files, and your [Android files](/docs/user/sharing-files-with-android) if they are connected. Other Android apps stay out of reach. So update often, and do your banking in Android's browser.
 
-**AI agents have no sandbox either.** What you let them run can change the same files.
+**`bwrap`, which AI agents use to protect your files, stops mistakes, not attacks.** Building software in it takes several times longer.
 
 ## Firefox
 
 ![Firefox with its developer tools](/img/firefox.webp)
 
-Local Desktop changes a few settings. Without them, tabs crash and nothing has sound. They are in `/usr/lib/firefox/localdesktop.cfg`, which it writes again at every start. What you set in `about:config` stays.
-
 ## Chromium
 
-![Chromium with its warning](/img/chromium.webp#boxed)
+![Chromium](/img/chromium.webp#boxed)
 
-The warning is expected: Chromium can't start without `--no-sandbox`. Local Desktop adds it, also for Google Chrome and other apps built on Chromium. In the Terminal, add it to Chrome yourself: `google-chrome-stable --no-sandbox`.
+One tab takes about 15 processes, so turn off [Android's limit](/docs/user/getting-started#read-this-if-you-use-android-12-or-newer) first.
 
 ## Visual Studio Code
 

@@ -7,15 +7,25 @@ This is Local Desktop's own desktop. Touch gestures are the same on [the others]
 
 ## Dock and menu bar
 
-![The menu of the symbols next to the clock](/img/keys-player.webp#boxed)
+![An Android app, below the Linux apps](/img/dock-keep.webp#boxed)
 
 - **Applications, and [search](/docs/user/searching):** the first button of the dock.
 - **Add an app to the dock:** touch and hold it, then **Keep in dock**.
 - **Sort the dock:** drag an app. With a finger, hold it first.
 - **A window covers the dock:** tap the bottom edge of the screen.
+
+![The menu of the symbols next to the clock](/img/keys-player.webp#boxed)
+
 - **Menus of an app on a phone:** all in the menu with its name.
 - **Volume, dark mode, notifications:** tap the symbols next to the clock.
 - **Symbols of apps in the bar:** touch and hold for their menu. On a phone, several share one arrow.
+- **Calendar:** tap the clock.
+
+![Notifications, below the volume](/img/bar-notifications.webp#boxed)
+
+![The menu of Files on a phone](/img/bar-app-menu.webp#boxed)
+
+![The calendar, and symbols of two apps](/img/tools-calendar.webp#boxed)
 
 ## Windows
 
@@ -33,9 +43,15 @@ On a phone, windows fill the screen. On a tablet or a monitor:
 | Resize two halves together | Drag the edge between them. Tap it twice to center it |
 | Go to another window | **All windows**, in the menu of the bear |
 
+![The menu Window](/img/windows-menu.webp#boxed)
+
 ## Several desktops
 
-<!-- picture: monitors-desktops.webp, first frame of the clip monitors-desktops.mp4: two halves, then a window goes to a second desktop -->
+<Clip src="/img/monitors-desktops.mp4">
+
+![Two halves, and a second desktop](/img/monitors-desktops.webp)
+
+</Clip>
 
 - **Another desktop:** the plus in **All windows**.
 - **Move a window:** in **All windows**, drag it onto the plus or a desktop. Or use **Move to**, in the menu **Window**.
@@ -43,10 +59,16 @@ On a phone, windows fill the screen. On a tablet or a monitor:
 
 ## Files on the desktop
 
+![A folder on the desktop](/img/desktop-folder.webp#step)
+
 Choose a folder in **Settings** > **General** > **Desktop folder**, or **Show on the desktop** in the menu of a folder.
+
+![The menu of a folder](/img/files-folder-menu.webp#boxed)
 
 - **Add an app:** **Add to desktop**, in its menu in **Applications**.
 - **Sort by**, in the menu of an empty spot, changes the order. You can't move icons to other places.
+
+![Sort by, in the menu of the desktop](/img/desktop-menu.webp#boxed)
 
 ## Touch gestures
 
@@ -62,6 +84,8 @@ Choose a folder in **Settings** > **General** > **Desktop folder**, or **Show on
 
 **A cursor for small things:** tap the symbols next to the clock, then **Trackpad**. The screen then works like [the trackpad for a monitor](/docs/user/using-an-external-display#trackpad-gestures).
 
+![The trackpad is on](/img/desktop-trackpad.webp#boxed)
+
 ## Android's keyboard
 
 ![The Terminal with its extra keys](/img/phone-terminal.webp#step)
@@ -73,14 +97,35 @@ With a real keyboard, there are [shortcuts](/docs/user/using-a-physical-keyboard
 
 ## Files
 
-<!-- picture: files-tabs.webp, Files with two tabs and a folder under Favorites, as #boxed -->
+![Files with two tabs](/img/files-tabs.webp#boxed)
 
 - **Sidebar on a phone:** the button at the top left.
 - **Tabs and favorites:** **Open in new tab** and **Add to sidebar**, in the menu of a folder.
 - **Dragging** moves files. From and to **Android**, it copies them.
 - **Undo**, in the **Edit** menu, ends at the last **Delete forever** or restart. It doesn't bring back what you replaced.
+- **Back, up, next tab:** the menu **Go**, with their keys.
+- **Size, owner, permissions:** **Properties**, in the menu of a file.
+- **ZIP files:** **Compress**, in the same menu. For an archive, it is **Extract**.
+
+![The sidebar on a phone](/img/files-sidebar.webp#step)
+
+![Undo, in the Edit menu](/img/files-undo.webp#boxed)
+
+![The menu Go](/img/files-go.webp#boxed)
+
+![Properties of a folder](/img/files-properties.webp#boxed)
+
+![Two files become a ZIP file](/img/files-compress.webp#boxed)
+
+![A file with this name is there](/img/files-exists.webp#boxed)
+
+![Files in the trash](/img/files-trash.webp#boxed)
 
 ### Folders on a server
+
+![Two servers in the sidebar](/img/files-server.webp#boxed)
+
+![Connecting to a server](/img/files-connect.webp#boxed)
 
 **Connect to server**, in the sidebar:
 
@@ -95,15 +140,26 @@ With a real keyboard, there are [shortcuts](/docs/user/using-a-physical-keyboard
 
 ## Terminal
 
-<!-- picture: terminal-split.webp, a Terminal in three parts with a search, as #boxed -->
+![A Terminal in three parts](/img/terminal-split.webp#boxed)
 
-- **Side by side:** **Split right** and **Split down**, in the menu **Tab**. Drag the line between them.
+- **Side by side:** **Split right** and **Split down**, in the menu **Tab** or with a right click. Drag the line between them.
 - **Find**, in the menu **Edit**, searches the last 10,000 lines.
 - **Links:** touch and hold, or `Ctrl` and click.
+- **Closing** asks first if a program still runs.
+
+![A right click in the Terminal](/img/terminal-menu.webp#boxed)
+
+![Find, in the Terminal](/img/terminal-find.webp#step)
+
+![Vim still runs](/img/terminal-close.webp#boxed)
 
 ## Screenshots
 
+![Screenshot, in the menu of the bear](/img/tools-screenshot.webp#step)
+
 **Screenshot**, in the menu of the bear. It goes to `Pictures/Screenshots`, and can be pasted. Tap the preview to open it, or drag it into an app.
+
+![The preview](/img/tools-preview.webp#boxed)
 
 ## Background and quit
 

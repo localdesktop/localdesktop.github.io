@@ -15,9 +15,7 @@ Root isn't needed. Linux lives in the app's own storage and can't change Android
 
 Get the APK from the [releases on GitHub](https://github.com/localdesktop/localdesktop.github.io/releases) and open it. Setup asks its questions while it downloads:
 
-![Choose a desktop](/img/blog/own-desktop-setup-desktop.webp#step) ![Create your account](/img/blog/own-desktop-setup-account.webp#step)
-
-<!-- picture: applist-setup.webp, the list of apps in setup. Third in the row above, as #step -->
+![Choose a desktop](/img/blog/own-desktop-setup-desktop.webp#step) ![Create your account](/img/blog/own-desktop-setup-account.webp#step) ![Add apps](/img/applist-setup.webp#step)
 
 - **Keep the app open.** Setup takes 10 to 30 minutes. If it was closed, open it again: it continues where it stopped.
 - **Desktop:** **Local Desktop** is made for touch, and this manual describes it. You can [switch](/docs/user/choosing-a-desktop) at any time.
@@ -26,7 +24,9 @@ Get the APK from the [releases on GitHub](https://github.com/localdesktop/locald
 
 ## Read this if you use Android 12 or newer
 
-Android closes an app that starts more than 32 processes, and a Linux desktop soon does. Turn this limit off once:
+![Android ended the apps](/img/process-limit.webp#boxed)
+
+Android ends your apps when there are more than 32 processes, and a browser alone takes half of them. Turn this limit off once:
 
 - **Android 14 and newer, on most phones:** tap **Build number** in **About phone** 7 times. Then turn on **Disable child process restrictions** in **Developer options**.
 

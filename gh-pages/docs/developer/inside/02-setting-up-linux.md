@@ -89,10 +89,9 @@ adb shell "run-as $P sh -c 'echo inkscape > files/arch/etc/localdesktop/apps'"
 | What | Why |
 |---|---|
 | `/etc/profile.d/localdesktop.sh` | Variables for the desktop, sound, D-Bus, SSH and Fcitx |
-| `bwrap`, `chromium`, `chatgpt` in `/usr/local/bin`, `bwrap` in `/usr/bin` too | [Sandboxes can't work](/docs/developer/inside/running-linux-programs#what-doesnt-work) |
-| Firefox's settings | The same, and its menu in our bar |
+| Firefox's settings | Its menu in our bar |
 | `/etc/localtime` | Android's time zone |
-| `/etc/fonts/conf.d/10-localdesktop.conf` | Android's fonts, which cover nearly every script |
+| `/etc/fonts/conf.d/10-localdesktop.conf` | The font of Android's apps |
 | `/etc/pam.d/localdesktop-sudo`, then `/etc/sudoers.d/localdesktop` | `sudo`, with the phone's lock or the password |
 | `/etc/ssh/ssh_config.d/localdesktop.conf` | SSH asks for a passphrase once |
 | Settings of Kate and KWallet | Menus in our bar, no second password |
@@ -103,6 +102,7 @@ Others write their own:
 |---|---|---|
 | `/etc/resolv.conf` | `bridges.rs` | Android's name servers, again with every change of the network. One that the user wrote stays |
 | `lp` and `lpr` in `/usr/local/bin`, `/etc/cups/ppd/Android.ppd` | `printing.rs` | [Printing](/docs/developer/inside/bridging-files-and-apps#printing), without CUPS |
+| `org.a11y.Bus.service` for D-Bus | `desktop/session.rs` | Without Orca, no bus for screen readers: it takes three processes. Firefox prints that it failed |
 | Settings of the portals | `desktop/dbus/` | File dialogs, and [sharing the screen](/docs/developer/inside/bridging-sound-and-camera#sharing-the-screen) |
 
 ## When something fails

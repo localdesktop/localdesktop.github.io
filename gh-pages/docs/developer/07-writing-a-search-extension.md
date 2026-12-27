@@ -99,7 +99,7 @@ fn main() {
 }
 ```
 
-<!-- picture: search-processes.webp, "ps fire" in search, with firefox, its number and End -->
+![Our extension finds Firefox](/img/search-processes.webp#boxed)
 
 Try it without Local Desktop:
 

@@ -48,6 +48,8 @@ description: Keyboard shortcuts of the desktop, Files and the Terminal, Alt+Tab 
 | `Ctrl` while you drag | Copy instead of move |
 | Middle click on a folder | Open it in a new tab |
 
+![Ctrl+L: type a path](/img/files-path.webp#boxed)
+
 | In the Terminal | Do |
 |---|---|
 | `Ctrl+Shift+T`, `Ctrl+Tab` | New tab, next tab |
@@ -69,11 +71,17 @@ description: Keyboard shortcuts of the desktop, Files and the Terminal, Alt+Tab 
 
 In **Settings** > **Keyboard**. **Add** starts an app or a command.
 
+![Add: an app or a command](/img/keys-add.webp#boxed)
+
 ## Alt+Tab and the Super key
+
+![Alt+Tab goes to another window](/img/keys-switcher.webp#boxed)
 
 Before Android 16 QPR2, Android keeps these keys for itself. To use them on the desktop, tap **Connect** in **Settings** > **Keyboard**, then turn on Local Desktop's service in Android:
 
 ![Tap Local Desktop](/img/accessibility-step-1.webp#step) ![Turn on Use Local Desktop](/img/accessibility-step-2.webp#step) ![Tap Allow](/img/accessibility-step-3.webp#step) ![It is on](/img/accessibility-step-4.webp#step)
+
+![The question when you connect a keyboard](/img/keys-alt-tab.webp#boxed)
 
 - **The warning** is the same for every service of this kind. Local Desktop's gets all keys you press on a physical keyboard, and uses them only on the desktop. It doesn't read the screen, and never stores or sends anything. [Its code](https://github.com/localdesktop/localdesktop.github.io/blob/main/src/android/java/io/github/localdesktop/KeyboardAccessibilityService.java) is short.
 - **Volume, brightness and power keys** stay with Android.
@@ -83,9 +91,13 @@ Newer versions of Android give the desktop all keys, and **Settings** has no suc
 
 ## Layout
 
+![Adding a layout](/img/keys-layout.webp#boxed)
+
 On Android 13 and newer, the desktop recognizes many layouts by itself. For any other: **Settings** > **Keyboard**, then **Add** next to **Layouts**. With several, the bar shows which one is on. Click it for the next.
 
 ## Mouse and media keys
+
+![The Mouse page](/img/keys-mouse.webp#boxed)
 
 - **Pointer speed:** in **Settings** > **Mouse**. On the phone's own screen, only Android can change that of a mouse.
 - **Natural scrolling:** the page follows your fingers. There is a switch for the mouse and one for the touchpad.

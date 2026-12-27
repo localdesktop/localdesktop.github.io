@@ -65,7 +65,7 @@ Start at the end of the log.
 | `Java failed at` | A call from Rust to Java failed, in this line of Rust |
 | `Setup:` | A line of the setup |
 | `PRoot support check` | Why this device can't run Linux |
-| `PulseAudio ended` | No sound until you leave the app and come back |
+| `PulseAudio ended` | No sound until you leave the app and come back. If Android killed it, it starts again by itself |
 | `0x300e` | The GPU's driver gave up, and the desktop started it again |
 
 ## When it crashes or hangs

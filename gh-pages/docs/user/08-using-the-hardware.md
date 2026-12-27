@@ -5,26 +5,32 @@ description: Sound, microphone, camera, screen sharing, printing, the pen and th
 
 ## Sound
 
+![Sound output, on the page Phone](/img/phone-settings.webp#boxed)
+
 Linux apps play where Android plays, at the same volume. To choose another speaker or headphones: **Settings** > **Phone** > **Sound output**.
 
 ## Microphone and camera
 
-<!-- picture: calls-call.webp, the camera in Firefox and its symbol in the bar, as #boxed -->
+![A call in Firefox](/img/calls-call.webp#boxed)
 
 Android asks when an app first uses them. Until you allow it, the app gets silence and a gray picture.
+
+![Android asks for the camera](/img/calls-permission.webp#boxed)
 
 - **Android didn't ask, or you said no:** **Settings** > **Phone**, then **Connect** next to **Microphone** or **Camera**.
 - **Who uses them?** Tap their symbol in the bar.
 
 ## Share your screen
 
-<!-- picture: sharing-picker.webp, choosing a screen or a window for a call, as #boxed -->
+![Sharing a window](/img/sharing-picker.webp#boxed)
 
 In a call in Firefox or Chromium, pick a screen or a window. **Notifications** stay out of the picture. To stop, tap the screen symbol in the bar, then **Stop sharing**.
 
+![Stop sharing, in the bar](/img/screen-sharing-stop.webp#boxed)
+
 ## Print
 
-<!-- picture: paper-print.webp, Firefox prints to Android, as #boxed -->
+![Printing from Firefox](/img/paper-print.webp#boxed)
 
 The printer **Android** opens Android's print dialog, which can also save a PDF.
 
@@ -33,7 +39,7 @@ The printer **Android** opens Android's print dialog, which can also save a PDF.
 
 ## Pen
 
-<!-- picture: paper-pen.webp, a pen in Xournal++, as #boxed -->
+![Drawing in Xournal++](/img/paper-pen.webp#boxed)
 
 - **Right click:** hold the pen's button and tap.
 - **Pressure and eraser:** in apps such as Xournal++.
@@ -41,6 +47,8 @@ The printer **Android** opens Android's print dialog, which can also save a PDF.
 ## GPU
 
 Linux apps draw with the GPU on most phones with a Snapdragon chip (Adreno 600 and newer). On all others, the CPU draws: 3D is slow, the rest works.
+
+![A 3D cube, drawn by the GPU](/img/gpu-cube.webp#step)
 
 **Which one draws?** With the GPU, this prints a name like `FD740`. `llvmpipe` is the CPU.
 

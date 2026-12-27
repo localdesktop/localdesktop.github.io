@@ -5,7 +5,11 @@ description: Use Android's files in Linux, drag and drop between both, share, co
 
 ## Connect your Android files
 
+![An SD card in Files](/img/files-sd-card.webp#boxed)
+
 In **Files**, tap **Android**, then allow it. On [another desktop](/docs/user/choosing-a-desktop), turn on **Use Android's files in Linux** in the [settings in Android](/docs/user/changing-settings#settings-in-android).
+
+![Android, in the sidebar of Files](/img/files-android.webp#step)
 
 | In Android | In Linux |
 |---|---|
@@ -18,11 +22,17 @@ In **Files**, tap **Android**, then allow it. On [another desktop](/docs/user/ch
 - **The first USB stick** may need a **Restart**, which closes your Linux apps.
 - **Turn it off:** **Settings** > **Phone** > **Android files** > **Change**. Save your work first: Android then closes Local Desktop.
 
+![A new SD card needs a restart](/img/files-restart.webp#boxed)
+
 ## Drag and drop
 
 Put both apps next to each other, in Android's split screen.
 
-<!-- picture: bridges-drag.webp, first frame of the clip bridges-drag.mp4: a photo dragged from Android into GIMP -->
+<Clip src="/img/bridges-drag.mp4">
+
+![A photo goes from Android into GIMP](/img/bridges-drag.webp)
+
+</Clip>
 
 | From | To | Result |
 |---|---|---|
@@ -32,7 +42,7 @@ Put both apps next to each other, in Android's split screen.
 
 ## Share and open
 
-<!-- picture: bridges-share.webp, Local Desktop in Android's share sheet, as #step -->
+![Android's share menu](/img/bridges-share.webp#step)
 
 | To | Use |
 |---|---|
@@ -45,14 +55,25 @@ Put both apps next to each other, in Android's split screen.
 | Get files from one | **From Android apps**, behind the three dots of **Files** |
 | Start one | **Applications**, below the Linux apps |
 
+![The menu of a file](/img/files-menu.webp#boxed)
+
+![From Android apps, behind the three dots](/img/files-from-android.webp#boxed)
+
+![Local Desktop in Android's file picker](/img/bridges-picker.webp#boxed)
+
 Files arrive as copies in `Downloads`. Text is ready to paste.
+
+![A photo has arrived](/img/bridges-received.webp#boxed)
 
 ## Copy and paste
 
-<!-- picture: clipboard-history.webp, the clipboard with a pinned entry, as #boxed -->
+![The clipboard](/img/clipboard-history.webp#boxed)
+
+![A picture copied in Android](/img/clipboard-android.webp#boxed)
 
 - **Text, pictures and files** work both ways.
 - **What you copied before:** **Clipboard**, in the menu of the bear. Pinned entries survive a restart.
+- **What you copied in Android** is at the top there, such as **Picture from Android**.
 - **Passwords** aren't kept, if the password manager marks them.
 
 ## What doesn't work

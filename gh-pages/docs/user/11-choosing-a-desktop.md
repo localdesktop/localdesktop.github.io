@@ -22,6 +22,8 @@ The others start with 21 to 30 processes, ours with 11. Turn off [Android's limi
 2. Choose one under **Desktop**.
 3. Tap **Restart Local Desktop**. This closes all Linux apps, so save your work first.
 
+![Restart Local Desktop, at the end of the page](/img/settings-restart.webp#boxed)
+
 The first time, it downloads what is missing. Your files and apps are the same in all of them. If a desktop ends in its first minute, Local Desktop's own comes back.
 
 ## What is different in the others

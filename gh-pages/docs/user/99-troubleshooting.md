@@ -5,10 +5,16 @@ description: Fixes for a stuck setup, a black screen, sudden shutdowns, a forgot
 
 ## Something hangs or looks wrong
 
+![Force quit](/img/tools-force-quit.webp#boxed)
+
 - **One app:** **Force quit**, in the menu of the bear. It also shows how much memory and processor each app uses. What you didn't save is lost.
 - **Everything:** **Restart desktop**, in the same menu. If nothing reacts, tap **Restart Local Desktop** in the [settings in Android](/docs/user/changing-settings#settings-in-android). Both close all Linux apps.
 
+![An app isn't responding](/img/app-not-responding.webp#boxed)
+
 ## This device can't run Linux
+
+![The check before the install failed](/img/setup-unsupported.webp#boxed)
 
 The check before the install failed. Usually one of these is in the way:
 
@@ -19,6 +25,8 @@ The check before the install failed. Usually one of these is in the way:
 If [Termux](https://termux.dev) with `proot-distro` works on this phone, please [tell us](https://github.com/localdesktop/localdesktop.github.io/issues).
 
 ## Setup stopped
+
+![Try again, at the bottom](/img/setup-stopped.webp#boxed)
 
 The reason is next to it, and in red under **Log**. Then **Try again**: it continues where it stopped.
 
@@ -52,6 +60,8 @@ sudo rm /etc/resolv.conf
 
 ## An app doesn't start
 
+![Two notifications about Firefox](/img/app-stopped.webp#boxed)
+
 1. Give big apps half a minute the first time.
 2. Update everything: **Settings** > **Apps**, or `sudo pacman -Syu`.
 3. Tap **Details** in the notification that it stopped. The last lines say why. Without one, start it in the **Terminal**, such as `gimp`.
@@ -70,6 +80,8 @@ Change **Size** in [Settings](/docs/user/changing-settings). A few very old apps
 - **Only one app is silent:** it may [need PipeWire or JACK](/docs/user/using-the-hardware#what-doesnt-work).
 
 ## The storage is full
+
+![What Linux uses, in About](/img/settings-about.webp#boxed)
 
 **Settings** > **About** shows what Linux uses. [Delete old packages](/docs/user/installing-apps#free-up-space), then look for big folders:
 

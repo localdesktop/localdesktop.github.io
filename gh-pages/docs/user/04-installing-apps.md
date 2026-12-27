@@ -7,13 +7,17 @@ description: Install, update and remove Linux apps in the settings, with pacman 
 
 In **Settings** > **Apps**.
 
-<!-- picture: apps-page.webp, the page on a tablet while an app installs, as #boxed -->
+![GIMP installs](/img/apps-page.webp#boxed)
 
 - **Search** finds more: every app with a window from Arch Linux ARM.
 - **You can close Local Desktop** while it installs. The next start goes on.
 - **Remove**, in the menu next to **Open**, takes what only this app used with it. Your files stay.
 - **Updates** don't install by themselves, and no notification tells you. Every week or two is enough.
 - **RS Code** isn't updated here. Remove it and install it again.
+
+![Search, on the Apps page](/img/apps-search.webp#boxed)
+
+![Removing an app](/img/apps-remove.webp#boxed)
 
 ## With pacman
 
@@ -31,6 +35,8 @@ For everything else, such as programs without a window:
 - **The apps that came with Local Desktop** can go too. They don't come back.
 - **All packages** are on [archlinuxarm.org](https://archlinuxarm.org/packages). Choose **aarch64**.
 
+![sudo asks for the password](/img/pacman-sudo.webp#boxed)
+
 ## The AUR
 
 Here is what pacman doesn't have, such as Google Chrome. Anyone can add a package, so read its page on [aur.archlinux.org](https://aur.archlinux.org) first. **Architecture** must be `aarch64` or `any`.
@@ -43,9 +49,11 @@ paru -S google-chrome
 
 `paru` alone updates everything, the apps of pacman too. Never put `sudo` in front of it.
 
-**Flatpak and Snap** don't work: Android blocks what they are built on. An **AppImage** for ARM does, with **Run** in its menu in **Files**.
+**Snap** doesn't work, and **Flatpak** is untested. An **AppImage** for ARM works, with **Run** in its menu in **Files**.
 
 ## Choose the app that opens a file
+
+![Open with, in Files](/img/files-open-with.webp#boxed)
 
 - **Once:** **Open with**, in the menu of the file.
 - **Always:** check **Always for this type** there.
@@ -58,6 +66,8 @@ pacman keeps every package you download in the Terminal. This deletes them, afte
 sudo pacman -Scc
 ```
 
+![The two questions of pacman](/img/pacman-cache.webp#boxed)
+
 The 15 biggest packages:
 
 ```bash
@@ -66,6 +76,9 @@ pacman -Qi | awk '/^Name/{n=$3} /^Installed Size/{print $4$5, n}' | sort -h | ta
 
 ## If something goes wrong
 
+![An app that couldn't be installed](/img/apps-failed.webp#boxed)
+
+- **Couldn't install:** the reason is below the app, on [the Apps page](#the-apps-page).
 - **`you cannot perform this operation unless you are root`:** put `sudo` in front.
 - **`failed retrieving file ... 404`:** use `-Syu`.
 - **`unable to lock database`:** another pacman is running, maybe that of the Apps page. If there is none, **Quit** Local Desktop and open it again.

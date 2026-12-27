@@ -11,15 +11,17 @@ Linux apps want a sound server. Android wants samples. So PulseAudio runs in Arc
 Linux app (speaks PulseAudio or ALSA)
   -> /tmp/pulse/native
   -> pulseaudio, with module-pipe-sink
-  -> /tmp/localdesktop-sound (a pipe: 48 kHz, stereo, 16 bit)
+  -> /tmp/localdesktop-sound (a pipe: 48 kHz, stereo, float)
   -> Speaker.java -> AudioTrack
 ```
 
-- **Start:** `sound.rs` starts the server when the desktop comes to the front and none runs. After a crash, leave the app and come back.
+- **Start:** `sound.rs` starts the server when the desktop comes to the front and none runs. After a crash, leave the app and come back. If Android killed it, it starts again by itself.
 - **`auth-anonymous=1`** has to stay. PulseAudio runs in a PRoot of its own, so every app looks like a stranger. Other Android apps can't reach the socket.
 - **The speaker keeps the time.** `AudioTrack.write` blocks, the pipe fills up, and the apps wait.
-- **The pipe's size is the delay:** two memory pages, about 40 ms on most phones. With one page, PulseAudio only writes when it is empty.
-- **Silence after each sound** pushes out short clicks. An `AudioTrack` only starts once its buffer is full.
+- **The pipe's size is the delay:** 16 KB, about 40 ms. With memory pages of 16 KB it is twice that, because it needs two: with one, PulseAudio only writes when it is empty.
+- **Float, although 16 bit would sound the same:** PulseAudio takes 4 KB at a time, which is then 11 ms and not 21. Chromium keeps 64 ms ready and would run dry.
+- **`default-sample-rate=48000`:** Chromium plays at the default, not at the rate of the pipe.
+- **Silence before a sound:** an `AudioTrack` only starts once its buffer is full, so a short click would wait for the next one.
 - **PipeWire** drops samples when a pipe is full. It only runs while someone shares the screen, and without sound.
 
 ## Microphone
