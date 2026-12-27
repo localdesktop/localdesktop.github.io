@@ -4,6 +4,7 @@
 
 - Build with `cargo apk` instead of xbuild and Gradle.
 - Build a debug APK on CI with one command, and show progress when downloading release files.
+- Agent tools refuse to end the Local Desktop they run in or to use its display, and take a `package`.
 
 ## 0.2.1
 

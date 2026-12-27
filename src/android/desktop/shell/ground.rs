@@ -2,21 +2,62 @@
 
 use std::{f32::consts::TAU, time::Duration};
 
-use egui::{pos2, vec2, Color32, Context, LayerId, Painter, Pos2, Rect, TextureHandle, Vec2};
+use egui::{
+    pos2, vec2, Color32, Context, Id, LayerId, Painter, Pos2, Rect, TextureHandle, Theme, Ui,
+    UiBuilder, Vec2,
+};
 
-use super::{icons, theme};
-use crate::android::desktop::server::Server;
+use super::{icons, theme, Shell};
+use crate::android::desktop::{
+    apps::files::Browser,
+    server::{Screen, Server},
+};
+
+impl Shell {
+    /// The files in the folder the user chose for the desktop, on the first screen.
+    pub(super) fn icons(&mut self, ctx: &Context, server: &Server) {
+        let Some(folder) = &self.shared.settings.desktop else {
+            return;
+        };
+        if self.icons.is_none() {
+            self.icons = Browser::for_desktop(ctx, folder);
+        }
+        let focused = server.focus.is_none() && !self.covers_windows();
+        let Some(icons) = &mut self.icons else {
+            return;
+        };
+        let room = server.screens[0].work_area();
+        // Dark, because names are light on any picture.
+        let builder = UiBuilder::new()
+            .max_rect(room.translate(vec2(0.0, -server.pan)))
+            .style(ctx.style_of(Theme::Dark));
+        let mut ui = Ui::new(ctx.clone(), Id::unique("icons"), builder);
+        ui.set_opacity(1.0 - self.switcher.part);
+        if !focused {
+            theme::rest(ui.visuals_mut());
+        }
+        if let Some(text) = icons.icons(&mut ui, &mut self.shared, focused) {
+            self.notices.tell(ctx, text, Vec::new());
+        }
+    }
+}
 
 pub fn show(ctx: &Context, server: &Server) {
-    let screen = server.screen.rect();
-    let painter = Painter::new(ctx.clone(), LayerId::background(), screen);
+    for screen in &server.screens {
+        show_on(ctx, server, screen);
+    }
+}
+
+fn show_on(ctx: &Context, server: &Server, screen: &Screen) {
+    let area = screen.rect();
+    let painter = Painter::new(ctx.clone(), LayerId::background(), area);
     let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    painter.image(glow(ctx).id(), screen, all, Color32::WHITE);
+    painter.image(glow(ctx).id(), area, all, Color32::WHITE);
     // Its picture is a square, in which its feet are this far above the lower edge.
     let feet = 0.19;
-    let size = (screen.width() * 0.6).min(screen.height()).round();
-    let corner = screen.max - vec2(size * 1.05, size * (1.0 - feet));
-    let rect = Rect::from_min_size(server.screen.snap(corner), Vec2::splat(size));
+    let size = (area.width() * 0.6).min(area.height()).round();
+    let corner = area.max - vec2(size * 1.05, size * (1.0 - feet));
+    let rect = Rect::from_min_size(screen.snap(corner), Vec2::splat(size));
     painter.image(
         icons::bear(ctx, size).id(),
         rect,
@@ -25,7 +66,7 @@ pub fn show(ctx: &Context, server: &Server) {
     );
     if server.is_guest && server.focus.is_none() {
         let accent = theme::palette(&ctx.global_style().visuals).accent;
-        waiting(&painter, screen.center(), accent);
+        waiting(&painter, area.center(), accent);
     }
 }
 

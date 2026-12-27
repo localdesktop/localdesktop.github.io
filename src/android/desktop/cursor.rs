@@ -1,10 +1,10 @@
-//! What the mouse pointer looks like. Android draws it on the phone's screen, we do on an external
-//! display.
+//! What the mouse pointer looks like. Android draws that of a mouse on the phone's screen, we do all
+//! others.
 
 use android_activity::AndroidApp;
 use egui::{
     epaint::Primitive, vec2, ClippedPrimitive, Color32, ColorImage, CursorIcon, Mesh, Pos2, Rect,
-    Vec2,
+    TextureId, Vec2,
 };
 use jni::{
     objects::{JObject, JValue},
@@ -31,14 +31,15 @@ pub struct Pointer {
 }
 
 impl Pointer {
-    /// Draw it where it is, on top of everything.
+    /// Draw it where it is on its screen, on top of everything.
     pub fn draw(
         &mut self,
         cursor: &Cursor,
         server: &Server,
         renderer: &mut Renderer,
     ) -> Option<ClippedPrimitive> {
-        let (at, scale) = (server.seat.pointer, server.screen.scale);
+        let screen = server.pointer_screen();
+        let (at, scale) = (server.seat.pointer - screen.origin.to_vec2(), screen.scale);
         let (texture, uv, size, tip) = match cursor {
             Cursor::Hidden => return None,
             Cursor::Picture(surface, tip) => {
@@ -50,17 +51,14 @@ impl Pointer {
                     renderer.load(CURSOR, &shape(*icon, scale)?);
                     self.loaded = Some((*icon, scale));
                 }
-                let all = Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0));
-                (CURSOR, all, Vec2::splat(SIZE), lines(*icon).0)
+                (CURSOR, whole(), Vec2::splat(SIZE), lines(*icon).0)
             }
         };
-        let mut mesh = Mesh::with_texture(texture);
-        let rect = Rect::from_min_size(at - tip, size);
-        mesh.add_rect_with_uv(server.screen.snap_rect(rect), uv, Color32::WHITE);
-        Some(ClippedPrimitive {
-            clip_rect: server.screen.rect(),
-            primitive: Primitive::Mesh(mesh),
-        })
+        let all = Rect::from_min_size(Pos2::ZERO, screen.size());
+        // Some of it is in sight at the edges, too.
+        let corner = (at - tip).min(all.max - Vec2::splat(10.0));
+        let rect = screen.snap_rect(Rect::from_min_size(corner, size));
+        Some(quad(texture, rect, uv, all))
     }
 
     /// Have Android draw it like this. `redrawn`: the client changed the picture.
@@ -70,9 +68,9 @@ impl Pointer {
         cursor: Cursor,
         redrawn: bool,
         server: &Server,
-        renderer: &Renderer,
+        renderer: &mut Renderer,
     ) {
-        let scale = server.screen.scale;
+        let scale = server.pointer_screen().scale;
         let now = Some((cursor, scale));
         if self.told == now && !redrawn {
             return;
@@ -84,8 +82,15 @@ impl Pointer {
             Some((Cursor::Picture(surface, tip), _)) => {
                 let surface = server.surfaces.get(&surface.id());
                 let surface = surface.filter(|it| it.has_pixels());
-                let picture = surface.and_then(|it| Some((renderer.read(it.picture?), it.size)));
-                picture.map(|(image, size)| (image, size, *tip))
+                let picture = surface.and_then(|it| Some((it.picture?, it.size)));
+                picture.map(|(picture, size)| {
+                    let (width, height) = picture.size;
+                    let all = Rect::from_min_size(Pos2::ZERO, vec2(width as f32, height as f32));
+                    let shape = [quad(picture.texture, all, whole(), all)];
+                    let pixels = [width as u32, height as u32];
+                    let shot = renderer.shoot(&shape, None, pixels, 1.0);
+                    (renderer.develop_now(shot), size, *tip)
+                })
             }
             _ => None,
         };
@@ -94,6 +99,21 @@ impl Pointer {
         with_activity(android_app, |env, activity| {
             set_icon(env, activity, picture)
         });
+    }
+}
+
+/// All of a texture.
+fn whole() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, Vec2::splat(1.0))
+}
+
+/// A part of a texture in this rectangle, for the GPU.
+pub fn quad(texture: TextureId, rect: Rect, uv: Rect, clip_rect: Rect) -> ClippedPrimitive {
+    let mut mesh = Mesh::with_texture(texture);
+    mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
+    ClippedPrimitive {
+        clip_rect,
+        primitive: Primitive::Mesh(mesh),
     }
 }
 

@@ -20,8 +20,8 @@
 <rect x="162.8" y="282.7" width="394.4" height="18.2" rx="0" fill="#e4e6ee"/>
 <text x="360" y="296" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_registry#2.global(2, &quot;wl_subcompositor&quot;, 1)</text>
 <path d="M587 348L134 358" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
-<rect x="303.5" y="328.7" width="113" height="18.2" rx="0" fill="#e4e6ee"/>
-<text x="360" y="342" font-size="14" fill="#0f1c14" text-anchor="middle">... 18 more ...</text>
+<rect x="290" y="328.7" width="140" height="18.2" rx="0" fill="#e4e6ee"/>
+<text x="360" y="342" font-size="14" fill="#0f1c14" text-anchor="middle">... and the rest ...</text>
 <path d="M587 394L134 404" fill="none" stroke="#0f1c14" stroke-width="2" marker-end="url(#i)"/>
 <rect x="267.8" y="374.7" width="184.4" height="18.2" rx="0" fill="#e4e6ee"/>
 <text x="360" y="388" font-size="14" fill="#0f1c14" text-anchor="middle" font-family="ui-monospace, Menlo, Consolas, DejaVu Sans Mono, monospace">wl_callback#3.done(0)</text>

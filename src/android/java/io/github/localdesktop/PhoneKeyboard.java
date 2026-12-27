@@ -236,7 +236,9 @@ final class PhoneKeyboard {
                 }
                 return true;
             }
-            TrackpadControls.forwardKey(event);
+            if (!TrackpadControls.forwardKey(event)) {
+                return super.sendKeyEvent(event);
+            }
             if (!pressed && !text.isEmpty()) {
                 // The cursor may be anywhere now.
                 manager(view).restartInput(view);

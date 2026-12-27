@@ -91,8 +91,10 @@ pub struct Tracee {
     pub sites: Rc<RefCell<Sites>>,
     /// Signals to deliver once [`crate::fast`] is done.
     pub held: Vec<libc::siginfo_t>,
-    /// The rootfs and binds after a `chroot` into a guest directory (inherited by children).
+    /// The rootfs and binds after a `chroot` or a mount (inherited by children).
     pub root: Option<Rc<Config>>,
+    /// The same for all that share their root and working directory (`CLONE_FS`).
+    pub fs: Rc<()>,
     /// Per-thread extension state (fake ids, attached SysV shm segments...).
     pub ext: ext::PerTracee,
     /// Exited or detached; the supervisor drops it.
@@ -123,7 +125,12 @@ impl Tracee {
                 Rc::new(RefCell::new(parent.sites.borrow().clone()))
             },
             root: parent.root.clone(),
-            ext: parent.ext.child(clone_flags),
+            fs: if clone_flags & libc::CLONE_FS as u64 != 0 {
+                parent.fs.clone()
+            } else {
+                Rc::default()
+            },
+            ext: parent.ext.child(pid, clone_flags),
             ..Default::default()
         }
     }

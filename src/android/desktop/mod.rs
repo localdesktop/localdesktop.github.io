@@ -1,27 +1,39 @@
 //! The desktop: shows the windows of Linux apps next to our own, and hands them the input.
 
+mod agents;
+pub mod android_apps;
 mod apps;
+mod capture;
 mod cursor;
 pub mod dbus;
 mod entries;
 mod frame_clock;
 mod gestures;
 pub mod gpu;
+mod history;
 mod keys;
+mod language;
 mod menus;
 mod pictures;
+mod places;
+mod processes;
 mod render;
+mod search;
 mod server;
-mod session;
+pub mod session;
 pub mod settings;
 pub mod shell;
 pub mod system;
 mod typing;
 mod windows;
+mod xdg;
 
-pub use apps::files::for_android;
+pub use agents::Ask;
+pub use apps::files::{for_android, receive};
 pub use keys::scancode;
-pub use server::{paths, Received, Selection, UDMABUF, URI_LIST};
+pub use server::{
+    mime_types, paths, Content, CopiedPicture, Received, Selection, HTML, PHONE, UDMABUF, URI_LIST,
+};
 
 use std::{
     os::fd::{AsFd, AsRawFd, BorrowedFd},
@@ -44,37 +56,47 @@ use wayland_server::{
 };
 
 use self::{
+    agents::Hands,
+    capture::View,
     cursor::Pointer,
     frame_clock::FrameClock,
     gestures::{Gesture, TouchMode, Touches},
-    keys::{Keyboard, ESCAPE},
+    keys::ESCAPE,
     render::Renderer,
-    server::{Cursor, Drag, Program, Screen, Seat, Server, REPEAT},
+    server::{Cursor, Drag, Program, Screen, Seat, Server},
     settings::Settings,
-    shell::Shell,
+    shell::{in_use, Shell},
     typing::Typing,
-    windows::{Target, WindowId},
+    windows::{Edges, Placement, Target, WindowId},
 };
 use crate::{
     android::{
         app::event_loop::{
             Touch, WindowEvent, BTN_EXTRA, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT, BTN_SIDE,
         },
-        clipboard,
+        clipboard, controllers, device_lock,
         external_display::{self, PointerEvent},
+        printing,
         proot::{account, desktops},
-        utils::ndk::{Look, BASELINE_DPI},
+        utils::ndk::{call_java, Look, BASELINE_DPI},
     },
     core::config,
 };
 
-/// Points the cursor of an external display moves per phone pixel the finger moves.
+/// Pixels the pointer moves for each that the finger moves.
 const TRACKPAD_SPEED: f32 = 1.5;
+/// How much farther Linux apps scroll than they are told: Firefox does by 4, GTK 3 by 7, Qt by 5
+/// and Chromium by 12.
+const APP_SPEED: f32 = 4.0;
+/// Android says that a pen is gone right before it touches the screen. This much later it is.
+const PEN_TOUCHES: Duration = Duration::from_millis(100);
 /// How far outside of a window its edges can be grabbed, by a mouse and by a finger.
 const REACH: f32 = 7.0;
 const TOUCH_REACH: f32 = 14.0;
 /// Bytes of events that wait for an app.
 const EVENTS: usize = 1 << 20;
+/// After this time with nobody there Android may turn the screen off.
+const AWAY: Duration = Duration::from_secs(600);
 /// How often apps that can't be seen may draw.
 const HIDDEN_FRAME: Duration = Duration::from_secs(1);
 
@@ -94,8 +116,6 @@ pub struct Desktop {
     shell: Shell,
     renderer: Renderer,
     frame_clock: FrameClock,
-    /// How large the desktop was when it was drawn last.
-    painted: Screen,
     /// Android waits for a frame, until this is gone.
     drawn: Option<Sender<()>>,
     /// A frame was already drawn for the upcoming refresh, so the next one waits for it.
@@ -115,12 +135,20 @@ pub struct Desktop {
     tap: Option<(Pos2, Option<WindowId>)>,
     /// What the mouse holds (`MotionEvent.getButtonState()`).
     mouse_buttons: i32,
+    /// When the pen is gone unless it touches the screen before.
+    pen_gone_at: Option<Instant>,
     /// With a real keyboard Android only shows a low toolbar, which stays. This is its height in
     /// pixels.
     toolbar: i32,
     /// The key that is held over something of ours, and when it repeats.
     repeat: Option<(u32, Instant)>,
+    /// Something of ours has the keys.
+    takes_keys: bool,
     typing: Typing,
+    /// When someone did something last.
+    used_at: Instant,
+    /// The screen stays on.
+    is_awake: bool,
 }
 
 impl Desktop {
@@ -137,11 +165,16 @@ impl Desktop {
         };
         let socket = format!("{}/run/user/{uid}/{name}", config::arch_fs_root());
         let settings = Settings::load();
-        let seat = Seat::new(Keyboard::new(&settings.layout));
+        let seat = Seat::new(&settings);
         let waker = android_app.create_waker();
         // An app that is busy for a while would be disconnected once its events no longer fit.
         display.handle().set_default_max_buffer_size(EVENTS);
-        let server = Server::new(display.handle(), seat, is_guest);
+        let server = Server::new(display.handle(), seat, is_guest, false);
+        printing::start(&android_app);
+        device_lock::serve_sudo(&android_app);
+        if let Some(linux) = apps::files::Linux::new() {
+            xdg::set_up(&linux);
+        }
         Self {
             listener: ListeningSocket::bind_absolute(socket.into())
                 .expect("Failed to open the Wayland socket"),
@@ -150,7 +183,6 @@ impl Desktop {
             shell: Shell::new(android_app.clone(), settings, move || waker.wake()),
             renderer: Renderer::new().expect("Failed to start the GPU"),
             frame_clock: FrameClock::default(),
-            painted: Screen::default(),
             drawn: None,
             drawn_since_refresh: false,
             hidden_frame_at: Instant::now(),
@@ -162,9 +194,13 @@ impl Desktop {
             shell_fingers: Vec::new(),
             tap: None,
             mouse_buttons: 0,
+            pen_gone_at: None,
             toolbar: 0,
             repeat: None,
+            takes_keys: false,
             typing: Typing::default(),
+            used_at: Instant::now(),
+            is_awake: false,
             android_app,
         }
     }
@@ -174,7 +210,18 @@ impl Desktop {
         self.trackpad
     }
 
+    /// Whether fingers on the phone move the pointer, which we draw then. Until a mouse does.
+    fn has_pad(&self) -> bool {
+        self.trackpad || self.shell.shared.settings.trackpad && !self.shell.has_mouse()
+    }
+
     pub fn handle(&mut self, event: WindowEvent) {
+        if !matches!(event, WindowEvent::Resized | WindowEvent::Focused(false)) {
+            self.used();
+        }
+        if self.interrupt_agent(&event) {
+            return;
+        }
         match event {
             WindowEvent::Key { scancode, pressed } => self.key(scancode, pressed),
             WindowEvent::Back => {
@@ -185,19 +232,23 @@ impl Desktop {
             }
             WindowEvent::Pointer(event) => self.on_pointer(event),
             WindowEvent::PenLifted => self.tapped(self.over),
+            WindowEvent::PenGone => self.pen_gone_at = Some(Instant::now() + PEN_TOUCHES),
             WindowEvent::Resized => self.resize(),
-            WindowEvent::Focused(true) => {}
+            WindowEvent::Focused(true) => self.look_again(),
             WindowEvent::Focused(false) => self.release_input(),
             WindowEvent::Touch(touch) => {
                 self.shell.set_has_mouse(false);
+                self.server.pens.pen = None;
                 self.touch(touch);
             }
             WindowEvent::Touchpad(Touch { phase, id, at }) => {
+                self.server.pens.pen = None;
                 let gesture = self.touches.resolve(phase, id, at, true);
                 if phase == TouchPhase::Start {
                     self.touches.mode = match id {
                         0 => TouchMode::Scroll,
-                        _ => TouchMode::Pinch,
+                        1 => TouchMode::Pinch,
+                        _ => TouchMode::Undecided,
                     };
                 }
                 if let Some(gesture) = gesture {
@@ -207,77 +258,139 @@ impl Desktop {
         }
     }
 
-    /// The phone's window is there to draw to.
-    pub fn resume(&mut self) {
-        self.on_external_display();
-        session::start(&self.android_app, self.server.screen.scale);
+    /// Someone is there.
+    pub fn used(&mut self) {
+        self.used_at = Instant::now();
+        self.set_awake(true);
     }
 
-    /// Size the desktop to the external display or to the phone's window, and draw it again.
+    fn set_awake(&mut self, awake: bool) {
+        if std::mem::replace(&mut self.is_awake, awake) != awake {
+            call_java(&self.android_app, "FullScreen", "setAwake", |_| {
+                Ok(vec![awake.into()])
+            });
+        }
+    }
+
+    /// Returns when to look next whether someone is still there.
+    fn poll_away(&mut self) -> Option<Instant> {
+        if controllers::was_used() {
+            self.used();
+        }
+        if self.used_at.elapsed() >= AWAY {
+            let plays = self.shell.notices.bus.players.any_plays();
+            match plays || in_use::any() || self.trackpad || self.server.stays_awake() {
+                true => self.used_at = Instant::now(),
+                false => self.set_awake(false),
+            }
+        }
+        self.is_awake.then_some(self.used_at + AWAY)
+    }
+
+    /// The phone's window is there to draw to.
+    pub fn resume(&mut self) {
+        self.used();
+        self.on_external_display();
+        session::start(&self.android_app, self.server.scale());
+    }
+
+    /// Size the desktop to the external displays or to the phone's window, and draw it again.
     pub fn resize(&mut self) {
         let look = Look::read(&self.android_app);
-        self.shell.shared.settings.android_is_dark = look.is_dark;
-        let external = external_display::with_surface(|surface| {
-            surface.map(|surface| (surface.size, surface.density_dpi))
-        });
-        let window = || {
-            let window = self.android_app.native_window()?;
-            let size = (window.width(), window.height());
-            Some((size, look.density_dpi))
-        };
-        if let Some((size, density_dpi)) = external.or_else(window) {
+        let settings = &mut self.shell.shared.settings;
+        settings.android_is_dark = look.is_dark;
+        settings.android_accent = look.accent;
+        let screen = |id, name: String, size: (i32, i32), density_dpi: i32, extra: f32| {
             // As large as Android's own apps, unless that leaves too little room for windows.
             let density = density_dpi as f32 / BASELINE_DPI as f32 * look.font_scale;
             let fits = density.min(size.0.min(size.1) as f32 / 480.0);
-            let extra = self.shell.shared.settings.extra_scale;
             // In quarters: many apps can't draw sharply in between.
             let scale = ((fits + extra) * 4.0).round() / 4.0;
-            let scale = scale.max(0.75);
-            let resized = self.server.resize(Screen {
-                width: size.0,
-                height: (size.1 - self.toolbar).max(1),
-                scale,
+            Screen::new(id, name, size, scale.max(0.75))
+        };
+        let mut screens = external_display::with_surfaces(|surfaces| {
+            let mut all: Vec<_> = surfaces.iter().collect();
+            // Monitors come before the wireless display, unless the user moves them.
+            all.sort_by_key(|(_, it)| it.is_wireless);
+            for (_, surface) in &all {
+                if !settings.displays.iter().any(|it| it.0 == surface.name) {
+                    settings.displays.push((surface.name.clone(), 0.0));
+                }
+            }
+            let place = |name: &str| settings.displays.iter().position(|it| it.0 == name);
+            all.sort_by_key(|(_, it)| place(&it.name));
+            let screens = all.into_iter().map(|(id, it)| {
+                let extra = *settings.extra_scale(&it.name);
+                screen(*id, it.name.clone(), it.size, it.density_dpi, extra)
             });
+            screens.collect::<Vec<_>>()
+        });
+        if self.server.is_guest {
+            screens.truncate(1);
+        }
+        if let (true, Some(window)) = (screens.is_empty(), self.android_app.native_window()) {
+            let size = (window.width(), window.height());
+            let extra = *settings.extra_scale("Phone");
+            let mut phone = screen(PHONE, "Phone".into(), size, look.density_dpi, extra);
+            phone.height = (size.1 - self.toolbar).max(1);
+            screens.push(phone);
+        }
+        if !screens.is_empty() {
+            let is_there = |old: &Screen| screens.iter().any(|it| it.id == old.id);
+            let gone = !self.server.screens.iter().all(is_there);
+            let resized = self.server.set_screens(screens);
             self.shell.measure(&mut self.server);
-            self.server.arrange(resized);
+            self.server.arrange(&resized);
+            if gone && self.server.focus.is_none() {
+                // It may have shown an empty virtual desktop.
+                self.server.focus_top();
+            }
         }
         self.redraw();
     }
 
-    /// Draw to the external display if one is connected, otherwise back to the phone's screen.
+    /// Draw to the external displays if some are connected, otherwise back to the phone's screen.
     pub fn on_external_display(&mut self) {
-        let connected = external_display::with_surface(|surface| surface.is_some());
+        let mut windows = external_display::with_surfaces(|surfaces| {
+            let windows = surfaces.iter().map(|(id, it)| (*id, it.window.clone()));
+            windows.collect::<Vec<_>>()
+        });
+        let connected = !windows.is_empty();
+        self.user_came(false);
         let switched = connected != self.trackpad;
         // What was held can't be released from the other screen.
         self.trackpad = false;
         self.release_input();
         self.trackpad = connected;
         let phone = self.android_app.native_window();
+        windows.extend(phone.map(|it| (PHONE, it)));
+        self.renderer.show_on(&windows);
         if connected {
             // Android's keyboard covers nothing there.
             (self.shell.keyboard, self.toolbar) = (0.0, 0);
             // The phone's screen is a blank trackpad; `TrackpadControls` draws its outline on top.
-            if let Some(phone) = &phone {
-                self.renderer.show_on(Some(phone));
-                self.renderer.paint(Screen::default(), &[], None);
-            }
-            external_display::with_surface(|surface| {
-                self.renderer.show_on(surface.map(|it| &it.window));
-            });
-        } else {
-            self.renderer.show_on(phone.as_ref());
+            let phone = Screen::new(PHONE, String::new(), (1, 1), 1.0);
+            self.renderer.paint(&phone, &[], None);
+            windows.retain(|it| it.0 != PHONE);
+            self.renderer.show_on(&windows);
         }
         self.resize();
-        if connected && switched {
-            self.move_to(self.server.screen.rect().center());
+        if self.has_pad() {
+            let pointer = self.server.seat.pointer;
+            self.move_to(match switched || pointer == Pos2::ZERO {
+                true => self.server.screens[0].rect().center(),
+                // Its screen may be gone.
+                false => self.server.reach(pointer),
+            });
         }
     }
 
     /// The phone's window is about to go away.
     pub fn suspend(&mut self) {
         self.release_input();
+        self.shell.keep_open(&mut self.server, true);
         if !self.trackpad {
-            self.renderer.show_on(None);
+            self.renderer.show_on(&[]);
         }
     }
 
@@ -290,20 +403,23 @@ impl Desktop {
     /// Draw a frame even if nothing changed.
     pub fn redraw(&mut self) {
         self.shell.repaint();
-        self.server.stale_pictures = true;
         self.drawn_since_refresh = false;
     }
 
     /// A mouse or a pen: it moves the cursor, and its buttons and wheel go straight to the desktop.
     fn on_pointer(&mut self, event: PointerEvent) {
         self.shell.set_has_mouse(true);
-        let at = event.at;
-        if event.relative {
-            // Mouse counts, scaled up on monitors larger than 1080p so crossing them is no chore.
-            let speed = (self.server.screen.width as f32 / 1920.0).max(1.0);
-            self.move_by(at * speed / self.server.screen.scale);
+        self.server.pens.pen = event.pen;
+        self.pen_gone_at = None;
+        if let Some(id) = event.screen {
+            let screen = self.server.screen(id);
+            self.move_to(screen.origin + event.at / screen.scale);
         } else {
-            self.move_to(at.to_pos2() / self.server.screen.scale);
+            // Mouse counts, scaled up on monitors larger than 1080p so crossing them is no chore.
+            let screen = self.server.pointer_screen();
+            let speed = (screen.width as f32 / 1920.0).max(1.0);
+            let speed = speed * self.shell.shared.settings.pointer_speed();
+            self.move_by(event.at * speed / screen.scale);
         }
 
         // `MotionEvent.BUTTON_PRIMARY` and those that follow.
@@ -317,7 +433,10 @@ impl Desktop {
         self.mouse_buttons = event.buttons;
 
         // Android scrolls up with positive values, Wayland down.
-        let by = vec2(event.scroll.x, -event.scroll.y);
+        let mut by = vec2(event.scroll.x, -event.scroll.y);
+        if self.shell.shared.settings.natural_mouse {
+            by = -by;
+        }
         if by != Vec2::ZERO {
             self.scroll(AxisSource::Wheel, by);
         }
@@ -329,27 +448,41 @@ impl Desktop {
     }
 
     fn move_by(&mut self, by: Vec2) {
-        self.move_pointer(self.server.seat.pointer + by, by);
+        let mut to = self.server.seat.pointer + by;
+        if self.shell.keyboard > 0.0 {
+            // It would be behind that.
+            let bottom = self.server.screens[0].rect().bottom();
+            to.y = to.y.min(bottom - self.shell.keyboard - 10.0);
+        }
+        self.move_pointer(to, by);
     }
 
     fn move_pointer(&mut self, to: Pos2, by: Vec2) {
         if self.server.seat.is_locked() {
             return self.server.send_motion(by);
         }
-        let screen = self.server.screen.rect();
-        if !self.trackpad && !screen.contains(to) {
+        if !self.has_pad() && !self.server.screens[0].rect().contains(to) {
             if let Some((what, mime_type)) = self.server.hand_over() {
                 clipboard::drag(&self.android_app, &what, mime_type);
             }
         }
-        let last = screen.max - Vec2::splat(1.0 / self.server.screen.scale);
-        self.server.seat.pointer = to.clamp(screen.min, last);
-        let slop = self.touches.slop / self.server.screen.scale;
+        // We draw it there, and no longer where it was.
+        if self.has_pad() {
+            self.server.mark_stale(None);
+        }
+        self.server.seat.pointer = self.server.reach(to);
+        if self.has_pad() {
+            self.server.mark_stale(None);
+        }
+        let slop = self.touches.slop / self.scale();
         self.tap.take_if(|(it, _)| it.distance(to) > slop);
         self.over = self.hover();
         self.moved(by);
-        // We draw it there.
-        self.server.stale_pictures |= self.trackpad;
+    }
+
+    /// Of the screen with the pointer.
+    fn scale(&self) -> f32 {
+        self.server.pointer_screen().scale
     }
 
     /// Tell what is under the pointer that it moved.
@@ -370,9 +503,11 @@ impl Desktop {
     fn target(&self, reach: f32) -> Target {
         let at = self.server.seat.pointer;
         if self.shell.covers(at) {
-            Target::Nothing
-        } else {
-            self.server.target_at(at, reach)
+            return Target::Nothing;
+        }
+        match self.server.target_at(at, reach) {
+            Target::Nothing if self.shell.has_icons() => Target::Ground,
+            target => target,
         }
     }
 
@@ -432,12 +567,18 @@ impl Desktop {
             self.server.end_drag(false);
             self.tap = Some((self.server.seat.pointer, self.server.focus));
             self.typing.clicked = true;
-            self.shell.press();
+            self.shell.press(&mut self.server);
         } else {
             held.retain(|it| *it != button);
         }
         if pressed && self.server.seat.buttons.len() == 1 {
-            self.press_window();
+            let window = self.press_window();
+            if window.is_some_and(|it| self.hold_window(it, button)) {
+                self.server.hover(None);
+                // As if its app had asked for it.
+                self.over = Over::Client;
+                return;
+            }
         }
         let grabbed = !pressed && self.server.grab.is_some();
         if grabbed {
@@ -471,8 +612,34 @@ impl Desktop {
         self.hover_again();
     }
 
+    /// While Super is held, a window can be moved and resized anywhere, and hears nothing of it.
+    fn hold_window(&mut self, id: WindowId, button: u32) -> bool {
+        let Some(window) = self.server.find(id) else {
+            return false;
+        };
+        let is_free = window.placement != Placement::Fullscreen && !self.server.is_guest;
+        if !is_free || !self.server.seat.holds_super() {
+            return false;
+        }
+        let by = self.server.seat.pointer - window.frame_rect(&self.server).center();
+        match button {
+            BTN_LEFT => self.server.start_move(id),
+            BTN_RIGHT => {
+                let edges = Edges {
+                    left: by.x < 0.0,
+                    top: by.y < 0.0,
+                    right: by.x >= 0.0,
+                    bottom: by.y >= 0.0,
+                };
+                self.server.start_resize(id, edges);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// A click brings a window to the front, and closes menus it isn't on.
-    fn press_window(&mut self) {
+    fn press_window(&mut self) -> Option<WindowId> {
         let window = match self.target(self.reach()) {
             Target::Client(window, surface, _) => {
                 self.server.close_popups(Some(&surface));
@@ -483,11 +650,20 @@ impl Desktop {
                 self.server.close_popups(None);
                 window
             }
-            Target::Nothing => return self.server.close_popups(None),
+            Target::Ground => {
+                self.server.close_popups(None);
+                self.server.set_focus(None);
+                return None;
+            }
+            Target::Nothing => {
+                self.server.close_popups(None);
+                return None;
+            }
         };
         if self.server.focus != Some(window) {
             self.server.raise(window);
         }
+        Some(window)
     }
 
     fn click(&mut self, button: u32) {
@@ -497,10 +673,10 @@ impl Desktop {
 
     fn touch(&mut self, Touch { phase, id, at }: Touch) {
         if !self.trackpad {
-            let at = at / self.server.screen.scale;
+            let at = at / self.scale();
             if phase == TouchPhase::Start && !self.shell_fingers.is_empty() {
                 self.shell_fingers.push(id);
-            } else if phase == TouchPhase::Start && self.touches.is_empty() {
+            } else if phase == TouchPhase::Start && self.touches.is_empty() && !self.has_pad() {
                 self.server.seat.pointer = at;
                 let ours = match self.target(TOUCH_REACH) {
                     Target::Client(id, surface, _) => self.server.is_handle(id, &surface, at),
@@ -514,7 +690,7 @@ impl Desktop {
                 return self.touch_shell(phase, id, at);
             }
         }
-        if let Some(gesture) = self.touches.resolve(phase, id, at, self.trackpad) {
+        if let Some(gesture) = self.touches.resolve(phase, id, at, self.has_pad()) {
             self.gesture(gesture);
         }
     }
@@ -557,8 +733,8 @@ impl Desktop {
     }
 
     fn gesture(&mut self, gesture: Gesture) {
-        let scale = self.server.screen.scale;
-        let trackpad = self.trackpad;
+        let scale = self.scale();
+        let trackpad = self.has_pad();
         match gesture {
             // Which button (if any) this presses is only known once the finger moves, lifts, or
             // sits still long enough to be a long press.
@@ -568,16 +744,24 @@ impl Desktop {
                 self.move_to(at / scale);
             }
             Gesture::Motion(by) => {
-                if self.touches.mode == TouchMode::Drag {
-                    self.button(BTN_LEFT, true);
+                let is_held = self.server.seat.buttons.contains(&BTN_LEFT);
+                if self.touches.mode == TouchMode::Drag && !is_held {
+                    // Ours only look where the pointer is when they draw, so it moves after that.
+                    return self.button(BTN_LEFT, true);
                 }
-                self.move_by(by * TRACKPAD_SPEED / scale);
+                let speed = TRACKPAD_SPEED * self.shell.shared.settings.pointer_speed();
+                self.move_by(by * speed / scale);
             }
-            Gesture::Scroll(by) => {
+            Gesture::Scroll { by, on_pad } => {
                 // A second finger can turn a drag into a scroll.
                 self.interrupt();
-                // The content follows the finger, the way Android does.
-                self.scroll(AxisSource::Finger, -by / scale);
+                // On the screen the content follows the finger, the way Android does.
+                let by = match on_pad {
+                    false => -by / APP_SPEED,
+                    true if self.shell.shared.settings.natural_touchpad => -by,
+                    true => by,
+                };
+                self.scroll(AxisSource::Finger, by / scale);
             }
             Gesture::Pinch(by) => {
                 self.interrupt();
@@ -585,6 +769,12 @@ impl Desktop {
                     Over::Client => self.server.send_pinch(by),
                     Over::Shell => self.shell.events.push(Event::Zoom(by)),
                     Over::Nothing => {}
+                }
+            }
+            Gesture::Swipe(by) => {
+                self.interrupt();
+                if !self.server.is_guest {
+                    self.server.step_space(by);
                 }
             }
             Gesture::Up { mode, at, fingers } => {
@@ -655,9 +845,9 @@ impl Desktop {
             return;
         };
         self.touches.mode = TouchMode::LongPress;
-        if !self.trackpad {
+        if !self.has_pad() {
             // Anchor the pointer where the finger landed, so a drag selects from there.
-            self.move_to(at / self.server.screen.scale);
+            self.move_to(at / self.scale());
         }
     }
 
@@ -672,7 +862,6 @@ impl Desktop {
             seat.keys.retain(|it| *it != scancode);
             self.repeat.take_if(|(key, _)| *key == scancode);
         }
-        let name = seat.keyboard.name(scancode);
         let modified = seat.keyboard.press(scancode, pressed);
         if modified {
             let modifiers = seat.keyboard.modifiers();
@@ -685,10 +874,7 @@ impl Desktop {
         let held_back = &self.server.seat.held_back;
         let ours = !pressed && held_back.contains(&scancode);
         let shortcut = dropped
-            || !self.server.is_guest
-                && self
-                    .shell
-                    .shortcut(&mut self.server, scancode, name, pressed);
+            || !self.server.is_guest && self.shell.shortcut(&mut self.server, scancode, pressed);
         let held_back = &mut self.server.seat.held_back;
         if pressed && shortcut {
             held_back.push(scancode);
@@ -701,7 +887,7 @@ impl Desktop {
         } else if self.shell.takes_keys(&self.server) {
             self.type_key(scancode, pressed, false);
             if pressed && self.server.seat.keyboard.repeats(scancode) {
-                let delay = Duration::from_millis(REPEAT.1 as u64);
+                let delay = Duration::from_millis(self.server.seat.repeat.0 as u64);
                 self.repeat = Some((scancode, Instant::now() + delay));
             }
         } else {
@@ -712,11 +898,21 @@ impl Desktop {
         }
     }
 
-    /// Take the keys away from Linux apps while something of ours needs them.
+    /// Linux apps hear of no keys while something of ours needs them. They aren't told, because
+    /// Qt misses a shortcut that comes right after an app got the keys back.
     fn route_keys(&mut self) {
         let ours = self.shell.takes_keys(&self.server);
-        if std::mem::replace(&mut self.server.seat.takes_keys, !ours) == ours {
-            self.server.focus_keyboard();
+        let window = self
+            .server
+            .focused_window()
+            .filter(|_| !self.shell.is_open());
+        controllers::set_heard(!ours || window.is_some_and(|it| it.app_id == "terminal"));
+        if std::mem::replace(&mut self.takes_keys, ours) != ours {
+            if ours {
+                let held: Vec<_> = self.server.seat.held().collect();
+                held.into_iter()
+                    .for_each(|it| self.server.send_key(it, false));
+            }
             self.shell.events.push(Event::WindowFocused(ours));
             self.repeat = None;
         }
@@ -757,7 +953,8 @@ impl Desktop {
     fn poll_repeat(&mut self) {
         let now = Instant::now();
         if let Some((key, _)) = self.repeat.filter(|(_, at)| *at <= now) {
-            self.repeat = Some((key, now + Duration::from_secs(1) / REPEAT.0 as u32));
+            let rate = self.server.seat.repeat.1 as u32;
+            self.repeat = Some((key, now + Duration::from_secs(1) / rate.max(1)));
             self.type_key(key, true, true);
         }
     }
@@ -779,39 +976,56 @@ impl Desktop {
 
     pub fn release_held(&mut self) {
         self.server.cancel_drag();
+        self.server.pens.pen = None;
         self.mouse_buttons = 0;
         for button in self.server.seat.buttons.clone() {
             self.button(button, false);
         }
         // Super wasn't let go to open the apps.
-        self.shell.press();
+        self.shell.press(&mut self.server);
         for key in self.server.seat.keys.clone() {
             self.key(key, false);
         }
+        controllers::let_go();
     }
 
     /// All events are handled: answer clients, draw what they changed, and return when something
     /// next needs attention, if nothing else happens.
     pub fn idle(&mut self) -> Option<Instant> {
-        self.accept_clients();
+        accept(&self.listener, &self.display);
         if let Err(error) = self.display.dispatch_clients(&mut self.server) {
             log::error!("Failed to dispatch Wayland clients: {error}");
         }
         if std::mem::take(&mut self.server.data.is_new) {
-            if let Some(selection) = &self.server.data.selection {
-                clipboard::copy(&self.android_app, selection);
-            }
+            clipboard::copy(&self.android_app, self.server.data.selection.as_ref());
         }
         self.poll_long_press();
+        let now = Instant::now();
+        if self.pen_gone_at.take_if(|at| *at <= now).is_some() {
+            self.server.pens.pen = None;
+        }
+        if self.server.has_lost_pen() {
+            self.server.hover(None);
+            self.over = Over::Nothing;
+        }
         self.route_keys();
         self.poll_repeat();
         if self.server.stale_layout {
             self.hover_again();
         }
 
+        let agents = self.serve_agents();
+        let hang = self.server.check_pings();
+
         let refreshed = self.frame_clock.tick();
         // While there is nothing to draw to, clients get no frame callbacks and stop drawing.
         let showing = self.renderer.is_showing();
+        if !showing {
+            self.shell.hidden();
+            // Agents go on.
+            let dropped = self.server.dropped_pictures.drain(..);
+            self.renderer.free_textures(dropped);
+        }
         if showing {
             if refreshed {
                 self.drawn_since_refresh = false;
@@ -823,9 +1037,11 @@ impl Desktop {
                 self.frame_done();
             }
             if self.server.new_callbacks || self.drawn_since_refresh {
-                if self.trackpad && self.android_app.native_window().is_none() {
-                    let time =
-                        external_display::with_surface(|surface| surface.map(|it| it.frame_time));
+                let several = self.server.screens.len() > 1;
+                if self.trackpad && (several || self.android_app.native_window().is_none()) {
+                    let time = external_display::with_surfaces(|surfaces| {
+                        surfaces.values().map(|it| it.frame_time).min()
+                    });
                     self.frame_clock.request_after(time.unwrap_or_default());
                 } else {
                     self.frame_clock.request();
@@ -835,6 +1051,8 @@ impl Desktop {
 
         let keyboard = self.poll_keyboard();
 
+        self.share(showing);
+        self.renderer.develop_shots(wake_for);
         self.renderer.give_back_read(wake_for);
         if let Err(error) = self.display.flush_clients() {
             log::warn!("Failed to flush Wayland clients: {error}");
@@ -842,17 +1060,24 @@ impl Desktop {
         wake_for(self.listener.as_fd());
         wake_for(self.display.backend().poll_fd());
 
+        let away = self.poll_away();
         let long_press = self.touches.long_press_at().map(|(_, at)| at);
         let repeat = self.repeat.map(|(_, at)| at);
-        let repaint = self.shell.repaint_at();
+        let held = self.server.screens.iter().map(|it| self.held_until(it));
+        let held: Vec<_> = held.collect();
+        let repaint = self.shell.repaint_at().filter(|_| held.contains(&None));
         // The next refresh wakes us for one that is already due.
-        let repaint = self.held_until().or(repaint);
+        let repaint = held.into_iter().flatten().chain(repaint).min();
         let repaint = repaint.filter(|_| showing && !self.drawn_since_refresh);
         [
             long_press,
+            self.pen_gone_at,
             repeat,
             repaint,
+            agents,
+            hang,
             keyboard,
+            away,
             self.hidden_frame().filter(|_| showing),
             self.frame_clock.deadline(),
         ]
@@ -863,6 +1088,8 @@ impl Desktop {
 
     fn cursor(&self) -> Cursor {
         match self.over {
+            // The agent has its own.
+            _ if self.shell.shared.agents.turn.is_some() => Cursor::Hidden,
             Over::Client if self.server.grab.is_none() => self.server.seat.cursor.clone(),
             _ => Cursor::Icon(self.shell.output.cursor_icon),
         }
@@ -877,21 +1104,30 @@ impl Desktop {
             _ => false,
         };
         if self.renderer.recover(&self.shell.ctx) {
-            self.server.dropped_pictures.clear();
-            for surface in self.server.surfaces.values_mut() {
-                surface.picture = None;
+            self.server.draw_again();
+            for agent in &self.shell.shared.agents.all {
+                if let Some(screen) = &agent.screen {
+                    screen.borrow_mut().server.draw_again();
+                }
             }
-            // Apps draw everything again when the scale changes.
-            let screen = self.server.screen;
-            let scale = screen.scale + 1.0;
-            self.server.resize(Screen { scale, ..screen });
-            self.server.resize(screen);
         }
         for id in self.server.new_pictures(wake_for) {
-            self.server.stale_pictures = true;
-            if let Some(surface) = self.server.surfaces.get_mut(&id) {
-                self.renderer.upload(surface);
+            let Some(surface) = self.server.surfaces.get_mut(&id) else {
+                continue;
+            };
+            self.renderer.upload(surface);
+            let surface = surface.id.clone();
+            let window = self.server.window_of_surface(&surface);
+            let shown = window.and_then(|it| self.server.find(it));
+            if shown.is_none_or(|it| it.is_shown(&self.server)) || self.shell.shows_all_windows() {
+                self.server.mark_stale(window);
             }
+            if self.shell.picker.is_some() {
+                // It shows those of all screens.
+                self.server.mark_stale(None);
+            }
+            self.server
+                .changed(|it| window.map(View::Window) == Some(it));
         }
         self.draw_changes();
         if self.shell.has_mouse() && !self.trackpad {
@@ -901,60 +1137,87 @@ impl Desktop {
                 cursor,
                 redrawn,
                 &self.server,
-                &self.renderer,
+                &mut self.renderer,
             );
         }
     }
 
     fn draw_changes(&mut self) {
-        let extra_scale = self.shell.shared.settings.extra_scale;
         let due = self
             .shell
             .repaint_at()
             .is_some_and(|at| at <= Instant::now());
         let due = due || self.server.stale_layout;
-        if !due && !self.server.stale_pictures {
+        if !due && !self.server.screens.iter().any(|it| it.is_stale) {
             return;
         }
         let phone = self.android_app.native_window();
         let phone = phone.filter(|_| !self.trackpad);
-        if let Some(window) = phone.filter(|it| self.renderer.size != (it.width(), it.height())) {
-            self.renderer.show_on(Some(&window));
+        if let Some(window) = phone.filter(|it| !self.renderer.fits(PHONE, it)) {
+            self.renderer.show_on(&[(PHONE, window)]);
             return self.resize();
         }
-        if self.held_until().is_some() {
+        let mut screens = self.server.screens.iter();
+        if screens.all(|it| self.held_until(it).is_some()) {
             return;
         }
         if due {
+            let picture = self.shell.asked_picture(&self.server);
+            // Or an app closed a menu.
+            let moves = self.server.stale_layout;
             self.shell.draw(&mut self.server, &mut self.renderer);
-            self.run_commands();
-        }
-        self.server.stale_pictures = false;
-        self.drawn_since_refresh = true;
-        let screen = self.server.screen;
-        if self.trackpad {
-            let cursor = self.cursor();
-            let cursor = self.pointer.draw(&cursor, &self.server, &mut self.renderer);
-            external_display::with_surface(|surface| {
-                if surface.is_some() {
-                    self.renderer.paint(screen, &self.shell.shapes, cursor);
-                }
+            let ours = &self.shell.pictures;
+            self.server.changed(|it| match it {
+                View::Window(id) => moves || ours.contains_key(&id),
+                View::Screen(_) => false,
             });
-        } else {
-            self.renderer.paint(screen, &self.shell.shapes, None);
+            self.run_commands();
+            if let Some(view) = picture {
+                self.take_picture(view);
+            }
         }
-        self.painted = screen;
+        self.drawn_since_refresh = true;
+        let cursor = self.cursor();
+        let pointer = self.server.pointer_screen().id;
+        let several = self.server.screens.len() > 1;
+        let has_pad = self.has_pad();
+        external_display::with_surfaces(|surfaces| {
+            for index in 0..self.server.screens.len() {
+                let screen = &self.server.screens[index];
+                let external = surfaces.get(&screen.id);
+                // One that refreshes less often than others waits for its turn.
+                let waits = external.filter(|_| several).is_some_and(|it| {
+                    let last = self.renderer.painted(screen.id);
+                    last.is_some_and(|(_, at)| at.elapsed() < it.frame_time.mul_f32(0.8))
+                });
+                let is_gone = self.trackpad && external.is_none();
+                if !screen.is_stale || waits || is_gone || self.held_until(screen).is_some() {
+                    continue;
+                }
+                let cursor = match has_pad && screen.id == pointer {
+                    true => self.pointer.draw(&cursor, &self.server, &mut self.renderer),
+                    false => None,
+                };
+                let shapes = &self.shell.shapes[index];
+                self.renderer
+                    .paint(&self.server.screens[index], shapes, cursor);
+                self.server.screens[index].is_stale = false;
+                let shown = View::Screen(self.server.screens[index].id);
+                self.server.changed(|it| it == shown);
+            }
+        });
         self.drawn = None;
-        if self.shell.shared.settings.extra_scale != extra_scale {
+        if std::mem::take(&mut self.shell.resizes) {
             self.resize();
         }
     }
 
-    /// Until when the screen stays as it was before it changed its size, for the windows on it to
+    /// Until when a screen stays as it was before it changed its size, for the windows on it to
     /// draw at theirs.
-    fn held_until(&self) -> Option<Instant> {
+    fn held_until(&self, screen: &Screen) -> Option<Instant> {
+        let painted = self.renderer.painted(screen.id).map(|(mode, _)| mode);
         let windows = self.server.shown_windows();
-        let windows = windows.filter(|_| self.painted != self.server.screen);
+        let windows = windows.filter(|it| it.screen == screen.id && painted != Some(screen.mode()));
         windows.filter_map(|it| self.server.waits_until(it)).max()
     }
 
@@ -977,23 +1240,24 @@ impl Desktop {
         self.server
             .frame_done(|server: &Server, surface: &WlSurface| {
                 let window = server.window_of_surface(surface);
-                all || window.is_none_or(|it| shown.contains(&it))
+                all || window
+                    .is_none_or(|it| shown.contains(&it) || server.is_watched(View::Window(it)))
             });
     }
+}
 
-    fn accept_clients(&mut self) {
-        loop {
-            let client = match self.listener.accept() {
-                Ok(Some(stream)) => {
-                    let program = Arc::new(Program::behind(&stream));
-                    self.display.handle().insert_client(stream, program)
-                }
-                Ok(None) => return,
-                Err(error) => Err(error),
-            };
-            if let Err(error) = client {
-                return log::error!("Failed to accept a Wayland client: {error}");
+fn accept(listener: &ListeningSocket, display: &Display<Server>) {
+    loop {
+        let client = match listener.accept() {
+            Ok(Some(stream)) => {
+                let program = Arc::new(Program::behind(&stream));
+                display.handle().insert_client(stream, program)
             }
+            Ok(None) => return,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = client {
+            return log::error!("Failed to accept a Wayland client: {error}");
         }
     }
 }

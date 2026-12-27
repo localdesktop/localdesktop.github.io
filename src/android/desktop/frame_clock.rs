@@ -24,6 +24,7 @@ pub struct FrameClock {
     requested_at: Option<Instant>,
     /// When to tick without the phone's screen.
     deadline: Option<Instant>,
+    ticked_at: Option<Instant>,
 }
 
 /// A callback that hasn't fired by then was lost (e.g. the window went away), so post another.
@@ -47,10 +48,12 @@ impl FrameClock {
         }
     }
 
-    /// Ask for a tick after `period` instead: Android may stop the refreshes of an app that is in
-    /// the background.
+    /// Ask for a tick `period` after the last one instead: Android may stop the refreshes of an app
+    /// that is in the background.
     pub fn request_after(&mut self, period: Duration) {
-        self.deadline.get_or_insert_with(|| Instant::now() + period);
+        let next = self.ticked_at.map(|it| it + period);
+        let now = Instant::now();
+        self.deadline.get_or_insert(next.unwrap_or(now).max(now));
     }
 
     /// Whether the display refreshed since the last call.
@@ -58,7 +61,10 @@ impl FrameClock {
         let timer = self.deadline.is_some_and(|at| at <= Instant::now());
         let tick = REFRESHED.swap(false, Ordering::Relaxed) || timer;
         if tick {
-            *self = Self::default();
+            *self = Self {
+                ticked_at: Some(Instant::now()),
+                ..Self::default()
+            };
         }
         tick
     }

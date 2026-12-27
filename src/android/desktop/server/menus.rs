@@ -34,15 +34,24 @@ mod protocol {
     wayland_scanner::generate_server_code!("src/android/desktop/server/menus.xml");
 }
 
-/// The name of the program a client is. The client itself can't be asked while it looks at the
-/// globals.
-pub struct Program(String);
+/// The name of the program a client is, and the id of its process. The client itself can't be asked
+/// while it looks at the globals.
+pub struct Program(String, Option<i32>);
 
 impl Program {
     pub fn behind(stream: &UnixStream) -> Self {
-        let id = get_socket_peercred(stream).map(|it| it.pid.as_raw_nonzero());
+        let id = get_socket_peercred(stream).map(|it| it.pid.as_raw_nonzero().get());
         let name = id.map(|id| read_to_string(format!("/proc/{id}/comm")));
-        Self(name.ok().and_then(Result::ok).unwrap_or_default())
+        let name = name.ok().and_then(Result::ok).unwrap_or_default();
+        Self(name, id.ok())
+    }
+
+    /// The process that a surface belongs to. Those of X11 apps belong to all of these together.
+    pub fn of(surface: &WlSurface) -> Option<i32> {
+        let client = surface.client()?;
+        let Self(name, id) = client.get_data()?;
+        // The system cuts its name off.
+        id.filter(|_| !name.starts_with("xwayland-satel"))
     }
 }
 
@@ -52,8 +61,12 @@ impl ClientData for Program {}
 /// `appmenu-gtk-module`, which tells the menus of GTK 3 apps, may not try both. It has none for
 /// LibreOffice, and with `GtkShell1` GTK would tell of a window before the module does.
 fn is_libreoffice(client: &Client) -> bool {
+    is_program(client, "soffice.bin")
+}
+
+pub(super) fn is_program(client: &Client, name: &str) -> bool {
     let program = client.get_data::<Program>();
-    program.is_some_and(|Program(name)| name.trim_end() == "soffice.bin")
+    program.is_some_and(|it| it.0.trim_end() == name)
 }
 
 /// `global_menu_bar`: apps hide their own.

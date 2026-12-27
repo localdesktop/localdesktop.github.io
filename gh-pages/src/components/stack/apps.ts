@@ -1,67 +1,64 @@
+import type { CSSProperties } from "react";
+
 type App = {
-  title: string;
-  src?: string;
+  name: string;
+  title?: string;
+  menus: string[];
   alt?: string;
   at?: string;
-  shape: string;
-  fill: string;
-  mark: string;
-  stroke: string;
+  look?: CSSProperties;
 };
 
-const SQUARE = "M4 6h38v34h-38z";
-
 export const APPS: Record<string, App> = {
-  terminal: { title: "Terminal", shape: SQUARE, fill: "#1b2226", mark: "M12 17l7 6l-7 6M24 30h9", stroke: "#fff" },
-  firefox: {
-    title: "Firefox",
-    src: "/img/windows/firefox.webp",
-    alt: "The Wikipedia article about polar bears in Firefox",
-    at: "0 0",
-    shape: "M23 3a20 20 0 1 0 .1 0z",
-    fill: "#ff9a3d",
-    mark: "M33 17a12 12 0 1 1 -17 -3",
-    stroke: "#6a1b8f",
+  files: {
+    name: "Files",
+    menus: ["File", "Edit", "View", "Go"],
+    alt: "The home folder in Files",
   },
-  office: {
-    title: "LibreOffice",
-    src: "/img/windows/office.webp",
-    alt: "A travel plan open in LibreOffice Writer",
-    at: "50% 0",
-    shape: "M8 3h21l9 9v31h-30z",
-    fill: "#fff",
-    mark: "M15 18h16M15 26h16M15 34h9",
-    stroke: "#1f7a3b",
+  firefox: {
+    name: "Firefox",
+    title: "Polar bear - Wikipedia",
+    menus: ["File", "Edit", "View", "History", "Bookmarks", "Profiles", "Tools", "Help"],
+    alt: "The Wikipedia article about polar bears in Firefox",
+    look: { background: "#dddad6" },
   },
   gimp: {
-    title: "GIMP",
-    src: "/img/windows/gimp.webp",
-    alt: "GIMP editing a photo of a polar bear",
+    name: "GIMP",
+    title: "Mountains.jpg - GIMP",
+    menus: ["File", "Edit", "Select", "View", "Image", "Layer", "Colors", "Tools", "Filters", "Help"],
+    alt: "GIMP editing a picture of mountains",
     at: "50% 46%",
-    shape: SQUARE,
-    fill: "#c9b79a",
-    mark: "M12 32l16 -18l6 6l-16 14zM10 13h8",
-    stroke: "#4a3818",
+  },
+  office: {
+    name: "LibreOffice Writer",
+    title: "Trip.odt - LibreOffice Writer",
+    menus: ["File", "Edit", "View", "Insert", "Format", "Styles", "Table", "Form", "Tools", "Help"],
+    alt: "A travel plan open in LibreOffice Writer",
   },
   mpv: {
-    title: "mpv",
-    src: "/img/windows/mpv.webp",
-    alt: "mpv playing a Mandelbrot zoom",
+    name: "mpv Media Player",
+    title: "Sunrise.mp4 - mpv",
+    menus: ["Edit", "View"],
+    alt: "mpv playing a sunrise",
     at: "50% 100%",
-    shape: "M23 3a20 20 0 1 0 .1 0z",
-    fill: "#d9a8f0",
-    mark: "M18 14l14 9l-14 9z",
-    stroke: "#4b1468",
   },
   code: {
-    title: "VS Code",
-    src: "/img/windows/code.webp",
-    alt: "Visual Studio Code on its welcome page",
-    at: "50% 0",
-    shape: SQUARE,
-    fill: "#8cc8ff",
-    mark: "M17 15l-8 8l8 8M29 15l8 8l-8 8",
-    stroke: "#0a3f73",
+    name: "RS Code",
+    title: "File   Edit   Selection   View   Go   Run   …",
+    menus: ["Edit", "View"],
+    alt: "The source code of Local Desktop in RS Code",
+    look: { background: "url(/img/dock/code.svg) 11px 9px / 18px no-repeat #191a1b", color: "#ccc" },
+  },
+  settings: {
+    name: "Settings",
+    menus: [],
+    alt: "The settings of Local Desktop",
+  },
+  terminal: {
+    name: "Terminal",
+    title: "you@localhost:~",
+    menus: ["Tab", "Edit", "View"],
+    look: { background: "#18191b", color: "#fff" },
   },
 };
 
@@ -70,11 +67,11 @@ export const PACKAGES: Record<string, string> = {
   gimp: "gimp",
   "libreoffice-fresh": "office",
   mpv: "mpv",
-  "visual-studio-code-bin": "code",
+  rscode: "code",
 };
 
 export const FETCH = [
-  "      /\\        \tyou@localdesktop",
+  "      /\\        \tyou@localhost",
   "     /  \\       \tOS\t: Arch Linux ARM aarch64",
   "    /    \\      \tHost\t: Google Pixel 9",
   "   /      \\     \tKernel\t: Linux 6.1.99-android14",
@@ -87,5 +84,5 @@ export const ANSWERS: Record<string, string> = {
   "uname -m": "aarch64",
   uname: "Linux",
   whoami: "you",
-  ls: "Desktop  Documents  Downloads  Pictures",
+  ls: "Desktop  Documents  Downloads  Music  Pictures  Public  Templates  Videos",
 };

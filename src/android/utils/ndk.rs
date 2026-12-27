@@ -1,4 +1,5 @@
 use android_activity::AndroidApp;
+use egui::Color32;
 use jni::{
     errors::Result,
     objects::{JClass, JObject, JString, JValue, JValueOwned},
@@ -63,7 +64,7 @@ pub fn java_class<'local>(
 }
 
 /// Call `class.method(activity, args...)`, one of our static Java methods. `args` may be ints,
-/// booleans and strings.
+/// longs, booleans and strings.
 #[track_caller]
 pub fn call_java(
     android_app: &AndroidApp,
@@ -72,22 +73,47 @@ pub fn call_java(
     args: impl for<'local> FnOnce(&mut JNIEnv<'local>) -> Result<Vec<JValueOwned<'local>>>,
 ) {
     with_activity(android_app, |env, activity| {
-        let args = args(env)?;
-        let mut signature = String::from("(Landroid/app/Activity;");
-        for arg in &args {
-            signature.push_str(match arg {
-                JValueOwned::Int(_) => "I",
-                JValueOwned::Bool(_) => "Z",
-                _ => "Ljava/lang/String;",
-            });
-        }
-        signature.push_str(")V");
-        let mut values = vec![JValue::from(activity)];
-        values.extend(args.iter().map(|arg| arg.borrow()));
-        let class = java_class(env, activity, class)?;
-        env.call_static_method(class, method, signature, &values)
-            .map(drop)
+        invoke(env, activity, class, method, "V", args).map(drop)
     });
+}
+
+/// The same for a method that returns a string.
+#[track_caller]
+pub fn ask_java(
+    android_app: &AndroidApp,
+    class: &str,
+    method: &str,
+    args: impl for<'local> FnOnce(&mut JNIEnv<'local>) -> Result<Vec<JValueOwned<'local>>>,
+) -> Option<String> {
+    with_activity(android_app, |env, activity| {
+        let answer = invoke(env, activity, class, method, "Ljava/lang/String;", args)?;
+        string(env, answer.l()?)
+    })
+}
+
+fn invoke<'local>(
+    env: &mut JNIEnv<'local>,
+    activity: &JObject,
+    class: &str,
+    method: &str,
+    returns: &str,
+    args: impl FnOnce(&mut JNIEnv<'local>) -> Result<Vec<JValueOwned<'local>>>,
+) -> Result<JValueOwned<'local>> {
+    let args = args(env)?;
+    let mut signature = String::from("(Landroid/app/Activity;");
+    for arg in &args {
+        signature.push_str(match arg {
+            JValueOwned::Int(_) => "I",
+            JValueOwned::Long(_) => "J",
+            JValueOwned::Bool(_) => "Z",
+            _ => "Ljava/lang/String;",
+        });
+    }
+    signature += &format!("){returns}");
+    let mut values = vec![JValue::from(activity)];
+    values.extend(args.iter().map(|arg| arg.borrow()));
+    let class = java_class(env, activity, class)?;
+    env.call_static_method(class, method, signature, &values)
 }
 
 /// What the user chose in Android's display settings.
@@ -95,6 +121,8 @@ pub struct Look {
     pub density_dpi: i32,
     pub font_scale: f32,
     pub is_dark: bool,
+    /// Since Android 12.
+    pub accent: Option<Color32>,
 }
 
 impl Look {
@@ -106,9 +134,23 @@ impl Look {
             let class = "()Landroid/content/res/Resources;";
             let resources = env.call_method(activity, "getResources", class, &[])?.l()?;
             let class = "()Landroid/content/res/Configuration;";
-            let config = env.call_method(resources, "getConfiguration", class, &[])?;
+            let config = env.call_method(&resources, "getConfiguration", class, &[])?;
             let config = config.l()?;
+            let name = env.new_string("android:color/system_accent1_600")?;
+            let signature = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I";
+            let nothing = JObject::null();
+            let args = [(&name).into(), (&nothing).into(), (&nothing).into()];
+            let color = env.call_method(&resources, "getIdentifier", signature, &args)?;
+            let accent = match color.i()? {
+                0 => None,
+                id => {
+                    let color = env.call_method(&resources, "getColor", "(I)I", &[id.into()])?;
+                    let [_, r, g, b] = color.i()?.to_be_bytes();
+                    Some(Color32::from_rgb(r, g, b))
+                }
+            };
             Ok(Self {
+                accent,
                 density_dpi: env.get_field(&config, "densityDpi", "I")?.i()?,
                 font_scale: env.get_field(&config, "fontScale", "F")?.f()?,
                 // `UI_MODE_NIGHT_MASK` and `UI_MODE_NIGHT_YES`
@@ -119,6 +161,7 @@ impl Look {
             density_dpi: BASELINE_DPI,
             font_scale: 1.0,
             is_dark: false,
+            accent: None,
         })
     }
 }

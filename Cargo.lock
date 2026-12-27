@@ -2560,12 +2560,13 @@ dependencies = [
 
 [[package]]
 name = "localdesktop"
-version = "4.1.1"
+version = "4.2.0"
 dependencies = [
  "alacritty_terminal",
  "android-activity",
  "android_logger",
  "anyhow",
+ "base64",
  "egui",
  "egui_glow",
  "epaint",
@@ -2585,6 +2586,7 @@ dependencies = [
  "sentry",
  "serde",
  "serde_json",
+ "sha2",
  "skrifa 0.49.0",
  "str0m",
  "tar",
@@ -4074,6 +4076,7 @@ version = "1.0.138"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d434192e7da787e94a6ea7e9670b26a036d0ca41e0b7efb2676dd32bae872949"
 dependencies = [
+ "indexmap",
  "itoa",
  "memchr",
  "ryu",

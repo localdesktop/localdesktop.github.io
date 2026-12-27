@@ -1,0 +1,493 @@
+/* The parts of the manuals that move: dark like the title bars and the code, on light paper. */
+
+.box,
+.clip,
+.filter {
+  margin-bottom: var(--ifm-leading);
+}
+
+.box,
+.board > div {
+  border: 2px solid var(--ld-green);
+  border-radius: 8px;
+  background: var(--ifm-pre-background);
+  color: #d6deeb;
+}
+
+.box ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.box code {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
+.box button {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--ld-green);
+  cursor: pointer;
+}
+
+.box button:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.box button[aria-disabled="true"] {
+  background: none;
+  color: #6b7a73;
+  cursor: default;
+}
+
+.box :focus-visible {
+  outline-color: #fff;
+}
+
+.spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* A message: its text, and below it an arrow across the box */
+
+.box li[data-from] {
+  --tone: var(--ld-green);
+  position: relative;
+  padding: 0.3rem 2.25rem 0.55rem 0.875rem;
+  color: #fff;
+  line-height: 1.4;
+}
+
+.box li[data-from="right"] {
+  --tone: #82aaff;
+  padding-inline: 2.25rem 0.875rem;
+}
+
+.box li[data-from] b {
+  color: var(--tone);
+}
+
+.box li[data-from]::before,
+.box li[data-from]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  background: var(--tone);
+}
+
+.box li[data-from]::before {
+  inset-inline: 0;
+  height: 2px;
+}
+
+.box li[data-from]::after {
+  right: 0;
+  bottom: -4px;
+  width: 10px;
+  height: 10px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.box li[data-from="right"]::after {
+  right: auto;
+  left: 0;
+  transform: scaleX(-1);
+}
+
+/* Talk */
+
+.bar {
+  position: sticky;
+  z-index: 1;
+  top: var(--under);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-height: 2.875rem;
+  padding: 0 0.875rem;
+  border-bottom: 2px solid var(--ld-green);
+  border-radius: 6px 6px 0 0;
+  background: var(--ld-dark);
+  color: #f4fff6;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.bar > :last-child {
+  grid-column: 3;
+  text-align: right;
+}
+
+.steps {
+  display: flex;
+  align-items: center;
+}
+
+.steps [role="status"] {
+  min-width: 2.75rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.talk ol {
+  padding: 0.5rem 0 1rem;
+}
+
+.talk ol li:not([data-from]) {
+  text-align: center;
+}
+
+.talk ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0 0.875rem 1rem;
+  list-style: none;
+}
+
+.talk ul::before {
+  content: attr(aria-label);
+  color: #a5b3ba;
+  font-size: 0.875rem;
+}
+
+.talk ul li {
+  margin: 0;
+  padding: 0.125rem 0.5rem;
+  border-radius: 5px;
+  background: #26343a;
+  font: 0.75rem/1.5 var(--ifm-font-family-monospace);
+}
+
+.talk li[data-is="new"] {
+  background: var(--ld-green);
+  color: #06140c;
+}
+
+.talk li[data-is="gone"] {
+  background: none;
+  color: #a5b3ba;
+}
+
+.note {
+  padding: 1rem 0.875rem;
+  border-radius: 0 0 6px 6px;
+  background: var(--ld-soft);
+  color: var(--ld-ink);
+}
+
+.note > :last-child {
+  margin-bottom: 0;
+}
+
+/* Clip */
+
+.clip {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  overflow: hidden;
+  border: 2px solid var(--ld-ink);
+  border-radius: 6px;
+}
+
+.clip p {
+  display: block;
+  margin: 0;
+}
+
+.clip p > img {
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.clip:has(img[src$="#step"]) {
+  width: 16.25rem;
+  border-width: clamp(4px, 0.6vw, 7px);
+  border-radius: clamp(0.875rem, 2vw, 1.375rem);
+}
+
+.clip p > img[src$="#step"] {
+  width: 100%;
+}
+
+.clip video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.clip button {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.clip button span {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  display: grid;
+  padding: 0.5rem;
+  border-radius: 50%;
+  background: rgb(20 32 26 / 0.85);
+  color: #fff;
+}
+
+.clip button:focus-visible {
+  outline-offset: -5px;
+}
+
+/* Keys */
+
+.keys {
+  container-type: inline-size;
+}
+
+.board {
+  position: sticky;
+  z-index: 1;
+  top: var(--under);
+  margin: 0 calc(var(--bleed, 0px) / -2) 0.75rem;
+  padding-block: 0.5rem;
+  background: var(--ld-paper);
+}
+
+.board > div {
+  --wide: min(100cqi + var(--bleed, 0px), 42rem, 110svh);
+  --u: calc((var(--wide) - 16px) / 16);
+  display: flex;
+  flex-wrap: wrap;
+  width: var(--wide);
+  margin-inline: auto;
+  padding: 6px;
+}
+
+.board i {
+  display: grid;
+  place-items: center;
+  width: calc(var(--w) * var(--u) - 2px);
+  height: calc(var(--u) - 2px);
+  margin: 1px;
+  border-radius: 3px;
+  background: #26343a;
+  color: #a5b3ba;
+  font-size: min(max(7px, 0.36 * var(--u)), var(--w) * var(--u) / var(--n) / 0.8);
+  font-style: normal;
+  line-height: 1;
+}
+
+.board i[data-on] {
+  background: var(--ld-green);
+  color: #06140c;
+  font-weight: 700;
+}
+
+.keys tbody tr {
+  scroll-margin-block: calc(var(--under) + 18rem) 9rem;
+}
+
+.keys tbody tr[data-on] {
+  background: rgb(85 224 108 / 0.3);
+}
+
+.keys tr:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Filter */
+
+.filter label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.75rem;
+  margin-bottom: 0.75rem;
+  font-weight: 600;
+}
+
+.filter input {
+  flex: 0 1 18rem;
+  min-width: 0;
+  height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 2px solid var(--ld-muted);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--ld-ink);
+  font: inherit;
+  font-weight: 400;
+}
+
+.filter [role="status"] {
+  color: var(--ld-muted);
+  font-weight: 400;
+}
+
+/* Place */
+
+.place {
+  max-width: 36rem;
+}
+
+.screen {
+  --u: calc(100cqi / 360);
+  position: relative;
+  aspect-ratio: 360 / 220;
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.window,
+.window span,
+.menu,
+.screen > i {
+  position: absolute;
+  left: calc(var(--x) * var(--u));
+  top: calc(var(--y) * var(--u));
+  width: calc(var(--w) * var(--u));
+  height: calc(var(--h) * var(--u));
+  color: var(--ld-ink);
+  font-size: max(11px, calc(12 * var(--u)));
+  line-height: calc(24 * var(--u));
+}
+
+.window {
+  border-radius: 5px;
+  background: #fff;
+  text-align: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.window:active {
+  cursor: grabbing;
+}
+
+.window span {
+  border-radius: 4px;
+  background: var(--ld-green);
+}
+
+.menu {
+  overflow: hidden;
+  border: 2px solid var(--ld-link);
+  background: var(--ld-paper);
+  text-align: center;
+  pointer-events: none;
+}
+
+.screen > i {
+  width: 10px;
+  height: 10px;
+  margin: -5px;
+  border-radius: 50%;
+  background: var(--ld-link);
+  pointer-events: none;
+}
+
+.rules {
+  display: flex;
+  justify-content: space-around;
+  border-block: 2px solid var(--ld-green);
+  background: var(--ld-dark);
+}
+
+.rules label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 0.5rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rules input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--ld-green);
+}
+
+.place ol {
+  padding: 0.5rem 0 1rem;
+}
+
+.plain {
+  display: none;
+}
+
+/* How far down the header of the page goes */
+
+.talk,
+.keys {
+  --under: var(--ifm-navbar-height);
+}
+
+@media (max-width: 996px) {
+  .talk,
+  .keys {
+    --under: calc(var(--ifm-navbar-height) + 2.625rem + 16px);
+    --bleed: 1.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .talk[data-moved] ol li {
+    animation: say 0.35s calc(var(--i) * 0.1s) backwards;
+  }
+
+  .talk[data-moved] li[data-from="right"] {
+    --hide: 0 -5px 100%;
+  }
+}
+
+@keyframes say {
+  from {
+    clip-path: inset(0 var(--hide, 100% -5px 0));
+  }
+
+  to {
+    clip-path: inset(0 0 -5px);
+  }
+}
+
+/* On paper and without JavaScript: everything, and nothing to press */
+
+@media print, (scripting: none) {
+  .step[hidden],
+  .plain {
+    display: block;
+  }
+
+  .steps,
+  .clip :is(video, button),
+  .board,
+  .filter label,
+  .place .box {
+    display: none;
+  }
+}

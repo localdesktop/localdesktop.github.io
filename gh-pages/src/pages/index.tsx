@@ -67,14 +67,17 @@ export default function Home() {
         Developer manual
       </Heading>
       <div className="ld-links">
-        {developer.map(
-          (page) =>
+        {developer.map((item) => {
+          const page = item.type === "category" ? item.items[0] : item;
+          return (
+            item.type !== "html" &&
             page.type === "link" && (
               <Link key={page.href} to={page.href}>
-                {page.label}
+                {item.label}
               </Link>
-            ),
-        )}
+            )
+          );
+        })}
       </div>
     </div>,
     <div className="container">
@@ -93,7 +96,7 @@ export default function Home() {
       <ul>
         <li>Android 7 or newer</li>
         <li>64-bit ARM chip (arm64)</li>
-        <li>4 GB of free storage</li>
+        <li>5 GB of free storage</li>
       </ul>
       <Link className="ld-get" to={downloadUrl}>
         Download the APK

@@ -1,4 +1,4 @@
-mod pacman;
+pub mod pacman;
 mod progress;
 
 pub use progress::Reporter;
@@ -15,29 +15,26 @@ use crate::{
             event_loop::{send_event, AppUserEvent},
         },
         desktop::{gpu::has_gpu, settings::Settings, shell::theme::text_on, Desktop},
-        utils::{application_context::get_application_context, ndk::SystemFont},
+        utils::{
+            application_context::get_application_context,
+            ndk::{call_java, SystemFont},
+        },
     },
     core::config::{self, arch_fs_root, ARCH_FS_ARCHIVE},
 };
 use android_activity::AndroidApp;
 use egui::Color32;
-use ndk::asset::Asset;
-use pacman::{cache_size, Pacman};
+use pacman::{Pacman, IN_BACKGROUND, UNTOUCHED};
 use progress::{megabytes, Meter};
 use std::{
     cell::LazyCell,
     collections::HashSet,
-    ffi::CString,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
     panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
     thread,
     time::Duration,
 };
@@ -65,6 +62,10 @@ const PACKAGES: &[&str] = &[
 
 /// Vulkan for the phone's GPU, if there is one for Linux. OpenGL comes with Mesa.
 const GPU_PACKAGE: &str = "vulkan-freedreno";
+
+/// Only sharing the screen on our desktop needs these. An older installation gets them in the
+/// background.
+const LATER: [&str; 2] = ["wireplumber", "xdg-desktop-portal-wlr"];
 
 /// Of the packages, the ones that don't come back when the user removes them.
 const REMOVABLE: &[&str] = &[
@@ -143,12 +144,12 @@ fn rootfs_archive() -> PathBuf {
         .join("archlinux-fs.tar.xz")
 }
 
-fn package_records() -> PathBuf {
+pub fn package_records() -> PathBuf {
     Path::new(arch_fs_root()).join("var/lib/pacman/local")
 }
 
 /// The name in a record's `name-version-release`.
-fn package_name(record: &str) -> Option<&str> {
+pub fn package_name(record: &str) -> Option<&str> {
     record.rsplitn(3, '-').nth(2)
 }
 
@@ -156,7 +157,7 @@ fn package_name(record: &str) -> Option<&str> {
 const CUT_SHORT: &str = "0-0";
 
 /// The installed packages, from pacman's own records: asking pacman takes a start of PRoot.
-fn installed() -> HashSet<String> {
+pub fn installed() -> HashSet<String> {
     let records = fs::read_dir(package_records()).into_iter().flatten();
     records
         .flatten()
@@ -168,7 +169,7 @@ fn installed() -> HashSet<String> {
 
 /// The packages that the desktop needs and doesn't have. What the user removed isn't missing:
 /// pacman wrote down that it was there.
-fn missing_packages() -> Vec<&'static str> {
+pub fn missing_packages() -> Vec<&'static str> {
     let installed = installed();
     let log = LazyCell::new(|| {
         let log = fs::read(Path::new(arch_fs_root()).join("var/log/pacman.log"));
@@ -182,8 +183,23 @@ fn missing_packages() -> Vec<&'static str> {
         .collect()
 }
 
+/// Without these the desktop doesn't start, or they would come back.
+pub fn is_needed(package: &str) -> bool {
+    let all = PACKAGES.iter().chain(desktops::chosen().packages);
+    let mut all = all.chain(&["base", GPU_PACKAGE]);
+    all.any(|it| *it == package) && !REMOVABLE.contains(&package)
+}
+
+/// Whether an install was cut short.
+pub fn is_unfinished() -> bool {
+    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
+    copy.exists() && !copy.join(UNTOUCHED).exists()
+}
+
 fn desktop_installed() -> bool {
-    !Path::new(arch_fs_root()).join(PACMAN_COPY).exists() && missing_packages().is_empty()
+    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
+    let can_wait = |it: &&str| desktops::chosen().command.is_none() && LATER.contains(it);
+    (!copy.exists() || copy.join(IN_BACKGROUND).exists()) && missing_packages().iter().all(can_wait)
 }
 
 fn download_rootfs(r: &Reporter, step: usize) -> Result<(), String> {
@@ -348,99 +364,31 @@ pub fn replace_known_key() {
 }
 
 fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
+    // For the name servers.
+    call_java(&r.android_app(), "Bridges", "watchNetwork", |_| Ok(vec![]));
     replace_known_key();
-    let cache = Path::new(arch_fs_root()).join("var/cache/pacman/pkg");
-    let copy = Path::new(arch_fs_root()).join(PACMAN_COPY);
-
     const ATTEMPTS: u32 = 3;
     let mut problem = String::new();
     for attempt in 1..=ATTEMPTS {
-        mend_package_records();
-        let cut_short = copy.exists();
-        // --ask 4 says yes to replacing pipewire-pulse, which PulseAudio can't be next to. An empty
-        // package that needs it would stop that, so it goes first.
-        //
-        // pacman downloads into a new folder every time, and only finds what is outside of those.
-        //
-        // The hooks of an install that was cut short never ran: installing the packages they
-        // come from again runs them.
-        //
-        // Older versions held PipeWire back, which breaks an upgrade.
-        let command = format!(
-            "exec 2>&1
-            copy=/{PACMAN_COPY}
-            run() {{
-                stdbuf -oL $copy/ld-linux-aarch64.so.1 --library-path $copy $copy/pacman --noconfirm \"$@\"
-            }}
-            run -V > /dev/null 2>&1 || {{
-                rm -rf $copy
-                mkdir -p $copy
-                cp -L /usr/bin/pacman $(ldd /usr/bin/pacman | sed -n 's/.*=> \\(.*\\) (.*/\\1/p') $copy || exit
-            }}
-            sed -i -E -e 's|^#NoExtract .*|NoExtract = {NO_EXTRACT}|' \
-                -e '/^IgnorePkg/s/ [^ ]*(pipewire|wireplumber)[^ ]*//g' /etc/pacman.conf
-            run -Rdd pulse-native-provider > /dev/null 2>&1
-            cd /var/cache/pacman/pkg
-            rm -f download-*/*.part
-            mv download-*/* . 2> /dev/null
-            run -Syu --needed --noprogressbar --overwrite '*' --ask 4 --assume-installed qt6-webengine {} || exit
-            {cut_short} && run -S $(run -Qqo /usr/share/libalpm/hooks/*) > /dev/null 2>&1
-            sync
-            rm -rf /var/cache/pacman/pkg/* $copy",
-            missing_packages().join(" ")
-        );
-        let pacman = Mutex::new(Pacman::default());
+        let log = |line: &str| match line.starts_with("error:") {
+            true => r.error(line),
+            false => r.log(line),
+        };
         let report = |pacman: &Pacman| {
             if let Some(weight) = pacman.weight() {
                 r.set_weight(step, weight);
             }
             r.update(step, pacman.fraction(), pacman.detail());
         };
-        let running = AtomicBool::new(true);
-        let ended = thread::scope(|scope| {
-            scope.spawn(|| {
-                while running.load(Ordering::Relaxed) {
-                    let mut pacman = pacman.lock().unwrap();
-                    if pacman.is_downloading() {
-                        pacman.set_cache_size(cache_size(&cache));
-                        report(&pacman);
-                    }
-                    drop(pacman);
-                    thread::sleep(Duration::from_millis(250));
-                }
-            });
-            let ended = run_logged(arch(&command, None), |line| {
-                if line.starts_with("error:") {
-                    r.error(&line);
-                } else {
-                    r.log(&line);
-                }
-                let mut pacman = pacman.lock().unwrap();
-                pacman.line(&line);
-                report(&pacman);
-            });
-            running.store(false, Ordering::Relaxed);
-            ended
-        });
-
+        let command = format!("upgrade {}", missing_packages().join(" "));
+        let ended = pacman::run(&command, false, log, report);
         if desktop_installed() {
             return Ok(());
         }
-
-        let pacman = pacman.into_inner().unwrap();
-        if !cut_short && !pacman.has_changed_packages() {
-            // Nothing to finish.
-            let _ = fs::remove_dir_all(&copy);
-        }
-        let reason = pacman.error.unwrap_or_else(|| match ended {
-            Ok(status) if status.success() => "some packages are still missing".to_string(),
-            Ok(status) => format!("pacman stopped ({status})"),
-            Err(error) => error.to_string(),
-        });
-        problem = if pacman.is_offline {
-            OFFLINE.to_string()
-        } else {
-            format!("Couldn't install the desktop: {reason}")
+        problem = match ended {
+            Err(reason) if reason == OFFLINE => reason,
+            Err(reason) => format!("Couldn't install the desktop: {reason}"),
+            Ok(()) => "Couldn't install the desktop: some packages are still missing".into(),
         };
         if attempt < ATTEMPTS {
             let next = attempt + 1;
@@ -453,11 +401,19 @@ fn install_packages(r: &Reporter, step: usize) -> Result<(), String> {
     Err(problem)
 }
 
-/// Clean up after a pacman that was killed, such as by closing the app. Nothing runs in the guest
-/// yet.
-fn mend_package_records() {
+/// Whether a pacman holds its lock. One that was killed leaves the file behind.
+pub fn is_pacman_running() -> bool {
+    const LOCK: &str = "var/lib/pacman/db.lck";
+    let is_lock = |it: fs::DirEntry| fs::read_link(it.path()).is_ok_and(|it| it.ends_with(LOCK));
+    let folders = |path: PathBuf| fs::read_dir(path).into_iter().flatten().flatten();
+    Path::new(arch_fs_root()).join(LOCK).exists()
+        && folders("/proc".into()).any(|it| folders(it.path().join("fd")).any(is_lock))
+}
+
+/// Clean up after a pacman that was killed, such as by closing the app.
+pub fn mend_package_records() {
     let lock = Path::new(arch_fs_root()).join("var/lib/pacman/db.lck");
-    if !lock.exists() {
+    if !lock.exists() || is_pacman_running() {
         return;
     }
     let mut finished = Vec::new();
@@ -578,18 +534,30 @@ fn setup_machine_id() {
     let _ = symlink("/etc/machine-id", fs_root.join("var/lib/dbus/machine-id"));
 }
 
-pub(super) fn open_asset(android_app: &AndroidApp, name: &str) -> Option<Asset> {
-    android_app.asset_manager().open(&CString::new(name).ok()?)
-}
-
-/// Let the user do things as root, with the password. By name too: a user made by hand in an older
-/// version may not be in the group.
+/// Let the user do things as root, with the phone's lock or the password. By name too: a user made
+/// by hand in an older version may not be in the group.
 fn setup_sudo(account: &Account) {
+    const SERVICE: &str = "localdesktop-sudo";
+    let service = format!("etc/pam.d/{SERVICE}");
+    // Not in `/etc/pam.d/sudo`, which belongs to the package and the user.
     write_file(
-        "etc/sudoers.d/localdesktop",
-        format!("%wheel, {} ALL=(ALL:ALL) ALL\n", account.name),
-        0o440,
+        &service,
+        format!(
+            "#%PAM-1.0
+auth sufficient pam_exec.so quiet stdout seteuid /run/localdesktop/ask-for-sudo
+auth include sudo
+account include sudo
+session include sudo
+"
+        ),
+        0o644,
     );
+    let mut rules = format!("%wheel, {} ALL=(ALL:ALL) ALL\n", account.name);
+    // Without that file nobody could use sudo.
+    if Path::new(arch_fs_root()).join(service).exists() {
+        rules += &format!("Defaults pam_service={SERVICE}, pam_login_service={SERVICE}\n");
+    }
+    write_file("etc/sudoers.d/localdesktop", rules, 0o440);
 }
 
 /// What every shell and app of the desktop's user needs to find the desktop.
@@ -601,6 +569,8 @@ fn setup_session(account: &Account) {
     if let Err(error) = fs::create_dir_all(&runtime).and_then(|_| own(&runtime, 0o700, *uid)) {
         log::warn!("Failed to create {}: {error}", runtime.display());
     }
+    let files = &get_application_context().data_dir;
+    let package = files.parent().and_then(Path::file_name);
     write_file(
         "etc/profile.d/localdesktop.sh",
         format!(
@@ -608,34 +578,34 @@ fn setup_session(account: &Account) {
 if [ \"$USER\" = {name} ]; then
     export XDG_RUNTIME_DIR=/run/user/{uid}
     export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
+    export SSH_AUTH_SOCK=/run/user/{uid}/ssh-agent
     export {}
+    # `cargo apk run` doesn't replace this one.
+    export LOCALDESKTOP_PACKAGE={}
     export PULSE_SERVER=unix:/tmp/pulse/native
-    # Android has no user namespaces for their sandboxes.
-    export ELECTRON_DISABLE_SANDBOX=1
-    export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
-    export FLATPAK_BWRAP=bwrap
     export _JAVA_AWT_WM_NONREPARENTING=1
-    # It looks for them where Android sees it.
-    export VLC_PLUGIN_PATH=/usr/lib/vlc/plugins
     export GTK_MODULES=appmenu-gtk-module
     # It tells its menus only by the numbers of X11 windows.
     export ELECTRON_FORCE_WINDOW_MENU_BAR=1
+    # An input method such as for Chinese, once it is installed.
+    [ -x /usr/bin/fcitx5 ] &&
+        export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
 fi
 ",
-            desktops::chosen().environment
+            desktops::chosen().environment,
+            package.unwrap_or_default().display()
         ),
         0o644,
     );
 }
 
-/// Let Linux use the fonts of Android, which has them for nearly every script.
+/// Let apps look like those of Android, whose fonts `process::arch` shows to them.
 fn setup_fonts() {
     let family = SystemFont::find(c"sans-serif", 400, "").family();
     write_file(
         "etc/fonts/conf.d/10-localdesktop.conf",
         format!(
             "<fontconfig>
-  <dir>/system/fonts</dir>
   <alias>
     <family>sans-serif</family>
     <prefer><family>{family}</family></prefer>
@@ -648,10 +618,10 @@ fn setup_fonts() {
 }
 
 fn setup_app_services() {
-    // Dialogs that apps ask for, such as to open a file.
+    // A key is only locked once: see `BUS`.
     write_file(
-        "usr/share/xdg-desktop-portal/localdesktop-portals.conf",
-        "[preferred]\ndefault=gtk\n",
+        "etc/ssh/ssh_config.d/localdesktop.conf",
+        "AddKeysToAgent yes\n",
         0o644,
     );
     // KDE's apps would start one, and ask for another password.
@@ -665,7 +635,6 @@ fn setup_firefox_config() {
         "usr/lib/firefox/defaults/pref/autoconfig.js",
         r#"pref("general.config.filename", "localdesktop.cfg");
 pref("general.config.obscure_value", 0);
-pref("general.config.sandbox_enabled", false);
 "#,
         0o644,
     );
@@ -673,67 +642,13 @@ pref("general.config.sandbox_enabled", false);
     write_file(
         "usr/lib/firefox/localdesktop.cfg",
         r#"// Auto updated by Local Desktop on each startup, do not edit manually
-defaultPref("media.cubeb.sandbox", false);
-defaultPref("security.sandbox.content.level", 0);
-defaultPref("media.allow-audio-non-utility", true);
-defaultPref("media.rdd-process.enabled", false);
 defaultPref("widget.gtk.global-menu.enabled", true);
 defaultPref("widget.gtk.global-menu.wayland.enabled", true);
 defaultPref("browser.aboutwelcome.enabled", false);
 defaultPref("datareporting.policy.dataSubmissionEnabled", false);
-
-try {
-  var { SandboxUtils } = ChromeUtils.importESModule("resource://gre/modules/SandboxUtils.sys.mjs");
-  SandboxUtils.maybeWarnAboutDisabledContentSandbox = () => {};
-  SandboxUtils.observeContentSandboxPref = () => {};
-} catch (_) {}
 "#,
         0o644,
     );
-}
-
-/// Stand-ins for programs that want a sandbox. It needs user namespaces, which Android blocks.
-fn setup_sandbox_stand_ins() {
-    // For the image loaders of GTK (glycin), which start in one.
-    write_file(
-        "usr/local/bin/bwrap",
-        r#"#!/bin/bash -e
-# bwrap without the sandbox: only the options about the program itself have a meaning.
-while [ $# -gt 0 ]; do
-    case $1 in
-        --args) mapfile -d '' -t more <&$2; shift 2; set -- "${more[@]}" "$@" ;;
-        --chdir) cd "$2" || true; shift 2 ;;
-        --clearenv) path=$PATH; unset $(compgen -e); PATH=$path; shift ;;
-        --setenv) export "$2=$3"; shift 3 ;;
-        --unsetenv) unset "$2"; shift 2 ;;
-        --) shift; break ;;
-        # The others by how many values they have.
-        --unshare-*|--share-net|--*disable*|--as-pid-1|--die-with-parent|--new-session|\
-        --level-prefix|--not-a-security-boundary) shift ;;
-        --*bind*|--file|--symlink|--chmod) shift 3 ;;
-        --overlay) shift 4 ;;
-        --*) shift 2 ;;
-        *) break ;;
-    esac
-done
-# It may start this again.
-export PATH
-exec "$@"
-"#,
-        0o755,
-    );
-    for program in ["chromium", "chatgpt"] {
-        write_file(
-            &format!("usr/local/bin/{program}"),
-            format!(
-                "#!/bin/sh
-[ -x /usr/bin/{program} ] || {{ echo '{program} is not installed' >&2; exit 127; }}
-exec /usr/bin/{program} --no-sandbox ${{WAYLAND_DISPLAY:+--ozone-platform=wayland}} \"$@\"
-"
-            ),
-            0o755,
-        );
-    }
 }
 
 /// Files of older versions that would show up as broken apps or start programs that are gone.
@@ -769,12 +684,22 @@ fn remove_leftovers(account: &Account) {
         let settings = ".config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml";
         let _ = fs::remove_file(home.join(settings));
     }
-    // Copies of app entries with --no-sandbox added, which outlive the apps.
+    // Copies of app entries with --no-sandbox added, and stand-ins for programs with a sandbox.
+    // The user may have files of these names too.
     let entries = fs::read_dir(home.join(".local/share/applications"));
-    for entry in entries.into_iter().flatten().flatten() {
-        if fs::read_to_string(entry.path()).is_ok_and(|it| it.contains("X-LocalDesktop-NoSandbox"))
-        {
-            let _ = fs::remove_file(entry.path());
+    let entries = entries.into_iter().flatten().flatten().map(|it| it.path());
+    let programs = ["bwrap", "chromium", "chatgpt"];
+    let programs = programs.map(|it| fs_root.join("usr/local/bin").join(it));
+    for file in entries.chain(programs) {
+        let content = fs::read_to_string(&file).unwrap_or_default();
+        let marks = [
+            "X-LocalDesktop-NoSandbox",
+            "\n# bwrap shim for proot",
+            "\n# bwrap without the sandbox",
+            ">&2; exit 127; }\nexec /usr/bin/",
+        ];
+        if marks.iter().any(|it| content.contains(it)) {
+            let _ = fs::remove_file(file);
         }
     }
 }
@@ -783,12 +708,13 @@ pub fn setup(android_app: AndroidApp) -> PolarBearBackend {
     let mut steps = Vec::new();
     let needs_rootfs = rootfs_missing();
     if needs_rootfs {
-        if !is_supported(&android_app) {
+        if !is_supported() {
             return PolarBearBackend::WebView("unsupported.html".into());
         }
         steps.extend([Step::Download, Step::Unpack]);
     } else {
         fake_system_files();
+        account::rename();
     }
     let account = account::current();
     let has_home = account.as_ref().is_some_and(|it| it.home_dir().exists());
@@ -892,7 +818,7 @@ fn take_answers(r: &Reporter) -> Result<bool, String> {
                 return Ok(false);
             };
             // First, because nothing is asked anymore once there is an account.
-            apps::pick(&picks).map_err(|e| format!("Couldn't save the choice: {e}"))?;
+            apps::pick(&picks);
             match account::create(&name, &password) {
                 Ok(account) => account,
                 Err(problem) => {
@@ -907,14 +833,17 @@ fn take_answers(r: &Reporter) -> Result<bool, String> {
 }
 
 /// Android's time zone.
-fn setup_time_zone() {
+pub fn setup_time_zone() {
     let mut zone = [0; libc::PROP_VALUE_MAX as usize];
     let name = c"persist.sys.timezone".as_ptr();
     let length = unsafe { libc::__system_property_get(name, zone.as_mut_ptr().cast()) };
     let zone = String::from_utf8_lossy(&zone[..length.max(0) as usize]);
     let link = Path::new(arch_fs_root()).join("etc/localtime");
-    let _ = fs::remove_file(&link);
-    let _ = symlink(format!("/usr/share/zoneinfo/{zone}"), link);
+    let zone = PathBuf::from(format!("/usr/share/zoneinfo/{zone}"));
+    if fs::read_link(&link).ok().as_ref() != Some(&zone) {
+        let _ = fs::remove_file(&link);
+        let _ = symlink(zone, link);
+    }
 }
 
 /// Settings and fixes that run on every start, after the slow steps, so updates reach old installs.
@@ -931,7 +860,6 @@ fn apply_fixes() {
     setup_time_zone();
     setup_sudo(&account);
     setup_firefox_config();
-    setup_sandbox_stand_ins();
     setup_fonts();
     setup_app_services();
     setup_session(&account);

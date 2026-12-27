@@ -3,9 +3,9 @@
 //! SIGSYS, the tracer runs the syscall through the normal pipeline as if it had been traced,
 //! writes the emulated result to x0 and suppresses the signal.
 //!
-//! The syscall never ran. The id syscalls, SysV IPC and `statx` (Android 8 and 9) go through the
+//! The syscall never ran. The id syscalls, SysV IPC, `statx` (Android 8 and 9) and `openat2` go through the
 //! pipeline: an answer is written to x0, and a syscall the pipeline replaced (SysV IPC runs
-//! `ppoll`, `openat`, `mmap`... in the guest, `statx` runs `newfstatat`) is restarted from the
+//! `ppoll`, `openat`, `mmap`... in the guest, `statx` runs `newfstatat`, `openat2` runs `openat`) is restarted from the
 //! `svc` with the new number, its exit handled as usual. `accept`, which bionic never uses and
 //! glibc calls with no fallback, is restarted the same way as `accept4` without flags. The
 //! rest get what PRoot answers, `ENOSYS` by default, which makes libc fall back to an older
@@ -33,6 +33,12 @@ const EMULATED: &[i64] = &[
     nr::SETFSGID,
     nr::SETGROUPS,
     nr::CHROOT,
+    nr::CAPSET,
+    nr::UNSHARE,
+    nr::MOUNT,
+    nr::UMOUNT2,
+    nr::PIVOT_ROOT,
+    nr::MOUNT_SETATTR,
 ];
 
 /// `t` is stopped for signal delivery of a SIGSYS with `si_code == SYS_SECCOMP` for syscall
@@ -50,15 +56,18 @@ pub fn on_sigsys(ctx: &mut Ctx, t: &mut Tracee, nr: i64) -> bool {
     }
     if EMULATED.contains(&nr)
         || sysvipc::TRAPPED.contains(&nr)
-        || nr == nr::STATX
-        || nr == nr::ACCEPT
+        || matches!(nr, nr::STATX | nr::ACCEPT | nr::OPENAT2)
     {
         syscall::emulate(ctx, t, &mut sc);
     }
-    if nr == nr::STATX && sc.result.is_none() {
-        if let Err(e) = translate::statx_as_stat(t, &mut sc) {
-            sc.fail(e);
-        }
+    let older = match nr {
+        _ if sc.result.is_some() => Ok(()),
+        nr::STATX => translate::statx_as_stat(t, &mut sc),
+        nr::OPENAT2 => translate::openat2_as_openat(t, &mut sc),
+        _ => Ok(()),
+    };
+    if let Err(e) = older {
+        sc.fail(e);
     }
     if sc.result.is_none() && sc.new_nr != nr {
         log!(

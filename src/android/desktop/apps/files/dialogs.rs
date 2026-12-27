@@ -12,39 +12,48 @@ use std::{
 };
 
 use egui::{
-    pos2, vec2, Align, Align2, Frame, Grid, Key, Label, Layout, Rect, RichText, ScrollArea, Sense,
-    Ui, UiBuilder,
+    pos2, vec2, Align, Align2, Grid, Key, Label, Layout, Popup, Rect, RichText, ScrollArea, Sense,
+    Ui,
 };
 
 use super::{
+    connect::Connect,
     is_app_image,
     jobs::{self, weigh, Answer, Task},
-    part, types, words, Browser, Clip, Command, File,
+    network::Network,
+    part, types, words, Browser, Command, File,
 };
 use crate::android::desktop::{
     entries::Entry,
     pictures,
+    server::URI_LIST,
     shell::{
+        launcher,
         layout::Chrome,
         theme,
         widgets::{ground, menu_gap, menu_line, primary_button, switch, text},
         Shared,
     },
+    xdg,
 };
 use crate::android::proot::account::hard_link;
 
 pub enum Dialog {
     OpenWith {
         file: PathBuf,
+        mime: String,
         /// The first ones say that they are `able` to open it.
         apps: Vec<Arc<Entry>>,
         able: usize,
+        /// The next files of this type open with the same app.
+        always: bool,
     },
     /// For good.
     Delete(Vec<PathBuf>),
     /// This name is taken. With whether the answer is for all others too, if there are any.
     Conflict(String, Option<bool>),
     Properties(Properties),
+    Connect(Connect),
 }
 
 pub struct Properties {
@@ -62,10 +71,13 @@ type Item = Option<Command>;
 
 impl Browser {
     /// For the selected files, or for the folder without any.
-    pub fn menu(&mut self, ui: &mut Ui) {
-        let files = self.selection();
+    pub fn menu(&mut self, ui: &mut Ui, shared: &mut Shared) {
+        let files = self.tab().selection();
         if files.is_empty() {
-            return self.menu_of(ui, &self.folder_commands());
+            return match self.is_desktop {
+                true => self.desktop_menu(ui, shared),
+                false => self.menu_of(ui, &self.folder_commands()),
+            };
         }
         if self.in_trash() {
             let restore = [Some(Command::Restore), Some(Command::Delete)];
@@ -73,6 +85,18 @@ impl Browser {
             return self.menu_of(ui, &[restore, about].concat());
         }
         let changeable = self.may_change(&files);
+        if let [File { app: Some(app), .. }] = &files[..] {
+            launcher::app_menu(ui, Some(app), &[], shared);
+            // That can already take it away from the desktop.
+            if changeable && !self.is_desktop {
+                menu_gap(ui);
+                let (_, name, keys) = Command::Trash.look();
+                if menu_line(ui, None, name, keys) {
+                    self.asked.push(Command::Trash);
+                }
+            }
+            return;
+        }
         let one = if let [file] = &files[..] {
             Some(file)
         } else {
@@ -83,6 +107,9 @@ impl Browser {
             items.push(Some(Command::Open));
         }
         if let Some(file) = one {
+            if file.is_folder && !self.is_desktop {
+                items.push(Some(Command::OpenInTab));
+            }
             items.push(Some(match file.is_folder {
                 true => Command::Terminal,
                 false => Command::OpenWith,
@@ -100,6 +127,20 @@ impl Browser {
         items.extend([Command::Copy, Command::CopyPath].map(Some));
         if files.iter().all(|it| !it.is_folder) {
             items.push(Some(Command::Share));
+            if one.is_some() {
+                items.extend([Command::OpenInAndroid, Command::SaveToAndroid].map(Some));
+            }
+            let mut names = files.iter().map(|it| it.name.to_lowercase());
+            if names.all(|it| it.ends_with(".pdf")) {
+                items.push(Some(Command::Print));
+            }
+        }
+        let home = &self.linux().home;
+        if one.is_some_and(|it| it.is_folder && self.view.place_of(home, &it.path).is_none()) {
+            items.push(Some(Command::Keep));
+        }
+        if one.is_some_and(|it| it.is_folder && !self.is_desktop) {
+            items.push(Some(Command::ShowOnDesktop));
         }
         if changeable {
             items.push(None);
@@ -111,7 +152,10 @@ impl Browser {
                 true => Command::Extract,
                 false => Command::Compress,
             }));
-            items.push(Some(Command::Trash));
+            items.push(Some(match self.is_far() {
+                true => Command::Delete,
+                false => Command::Trash,
+            }));
         }
         items.extend([None, Some(Command::Properties)]);
         self.menu_of(ui, &items);
@@ -122,9 +166,12 @@ impl Browser {
             return vec![Some(Command::Empty)];
         }
         let mut items = Vec::new();
-        if self.writable {
+        if self.tab().writable {
             items.extend([Command::NewFolder, Command::NewFile, Command::Paste].map(Some));
-            items.push(None);
+            items.extend([Some(Command::FromAndroid), None]);
+        }
+        if self.is_far() {
+            items.push(Some(Command::Refresh));
         }
         items.extend(
             [
@@ -139,17 +186,29 @@ impl Browser {
     }
 
     pub(super) fn menu_of(&mut self, ui: &mut Ui, items: &[Item]) {
-        let clip: Option<Clip> = ui.data(|it| it.get_temp(egui::Id::unique("files to paste")));
+        let copied = self.copied.as_ref();
+        let can_paste = copied.is_some_and(|it| it.has(URI_LIST) || it.picture().is_some());
         for item in items {
             let Some(command) = *item else {
                 menu_gap(ui);
                 continue;
             };
+            if self.is_far() && Command::NEAR.contains(&command) {
+                continue;
+            }
             let (mut symbol, name, keys) = command.look();
-            if command == Command::HiddenFiles && self.view.hidden_files {
+            let is_on = match command {
+                Command::HiddenFiles => self.view.hidden_files,
+                Command::ShowOnDesktop => {
+                    let mut chosen = self.tab().selected.iter();
+                    chosen.next() == self.on_desktop.as_ref()
+                }
+                _ => false,
+            };
+            if is_on {
                 symbol = "check";
             }
-            let enabled = command != Command::Paste || clip.is_some();
+            let enabled = command != Command::Paste || can_paste;
             ui.add_enabled_ui(enabled, |ui| {
                 if menu_line(ui, Some(symbol), name, keys) {
                     self.asked.push(command);
@@ -167,38 +226,48 @@ impl Browser {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        chrome.cover(ui);
-        let all = ui.max_rect();
         let (wanted, height) = match &dialog {
             Dialog::OpenWith { apps, .. } => {
-                (340.0, 126.0 + 40.0 * (apps.len() as f32).clamp(1.0, 7.5))
+                (340.0, 158.0 + 40.0 * (apps.len() as f32).clamp(1.0, 7.5))
             }
-            Dialog::Delete(_) => (280.0, 156.0),
+            Dialog::Delete(_) => QUESTION,
             Dialog::Conflict(_, None) => (280.0, 194.0),
             Dialog::Conflict(..) => (280.0, 234.0),
+            Dialog::Connect(it) => (340.0, it.height()),
             Dialog::Properties(it) => {
                 let more = if it.runs.is_some() { 1 } else { 0 };
                 (360.0, 136.0 + 28.0 * (it.lines.len() + 1 + more) as f32)
             }
         };
-        let size = vec2(wanted, height).min(all.size() - vec2(24.0, 24.0));
-        let rect = Align2::CENTER_CENTER.align_size_within_rect(size, all);
-        let rect = Rect::from_min_size(rect.min.round(), rect.size());
-        let frame = Frame::window(ui.style()).inner_margin(0);
-        ui.painter().add(frame.paint(rect));
-        let inner = rect.shrink(20.0);
-        let mut ui = ui.new_child(UiBuilder::new().id_salt("dialog").max_rect(inner));
-        ui.shrink_clip_rect(rect);
-        ui.spacing_mut().interact_size.y = 32.0;
-        let key = |key| chrome.focused && ui.input(|it| it.key_pressed(key));
+        let mut ui = chrome.dialog(ui, vec2(wanted, height));
+        let key = |key| {
+            chrome.focused && !Popup::is_any_open(ui.ctx()) && ui.input(|it| it.key_pressed(key))
+        };
         let (escape, enter) = (key(Key::Escape), key(Key::Enter));
         let done = match &mut dialog {
-            Dialog::OpenWith { file, apps, able } => {
-                let app = open_with(&mut ui, file, apps, *able);
+            Dialog::OpenWith {
+                file,
+                mime,
+                apps,
+                able,
+                always,
+            } => {
+                let app = open_with(&mut ui, file, apps, *able, always);
                 if let Some(app) = &app {
-                    shared.actions.push(app.start(Some(file)));
+                    if *always {
+                        xdg::set_app(self.linux(), mime, &app.id);
+                    }
+                    self.start(app, file, shared);
                 }
-                let cancel = buttons(&mut ui, |ui| ui.button("Cancel").clicked().then_some(()));
+                let cancel = buttons(&mut ui, |ui| {
+                    let cancel = ui.button("Cancel").clicked();
+                    let (_, name, _) = Command::OpenInAndroid.look();
+                    let in_android = !self.is_far() && ui.button(name).clicked();
+                    if in_android {
+                        self.asked.push(Command::OpenInAndroid);
+                    }
+                    (cancel || in_android).then_some(())
+                });
                 app.is_some() || cancel.is_some() || escape
             }
             Dialog::Delete(files) => {
@@ -206,14 +275,8 @@ impl Browser {
                     [file] => format!("“{}”", jobs::name(file)),
                     files => words::count(files.len(), "file", "files"),
                 };
-                let clicked = question(&mut ui, &format!("Delete {what} forever?"), |ui| {
-                    let delete = primary_button(ui, "Delete").clicked();
-                    let cancel = ui.button("Cancel").clicked();
-                    (delete || cancel).then_some(delete)
-                });
-                let answer = clicked
-                    .or(enter.then_some(true))
-                    .or(escape.then_some(false));
+                let text = format!("Delete {what} forever?");
+                let answer = confirm(&mut ui, &text, "Delete", chrome.focused);
                 if answer == Some(true) {
                     self.tasks.push_back(Task::Delete(std::mem::take(files)));
                 }
@@ -239,6 +302,13 @@ impl Browser {
                 }
                 answer.is_some()
             }
+            Dialog::Connect(it) => {
+                let done = it.show(&mut ui, &self.tools, enter, escape);
+                if let Some(Some(folder)) = &done {
+                    self.next = Some(folder.clone());
+                }
+                done.is_some()
+            }
             Dialog::Properties(it) => {
                 self.show_properties(&mut ui, it);
                 let close = buttons(&mut ui, |ui| ui.button("Close").clicked().then_some(()));
@@ -253,8 +323,13 @@ impl Browser {
     /// Of these files, or of the open folder.
     pub fn properties(&self, mut files: Vec<File>) -> Dialog {
         let linux = self.linux();
+        let place = &self.tab().place;
+        let is_far = self.is_far();
         if files.is_empty() {
-            files.extend(self.tools.describe(&self.place));
+            files.extend(match is_far {
+                true => Some(self.tools.named(place.clone(), true)),
+                false => self.tools.describe(place),
+            });
         }
         let mut lines = Vec::new();
         let mut runs = None;
@@ -275,9 +350,11 @@ impl Browser {
             if let Some(folder) = file.path.parent() {
                 lines.push(("In", folder.to_string_lossy().into_owned()));
             }
-            lines.push(("Modified", words::Date::new(file.modified).in_words()));
+            if file.modified > 0 {
+                lines.push(("Modified", words::Date::new(file.modified).in_words()));
+            }
             let mode = linux.mode(&host);
-            if !linux.is_shared(&real) {
+            if !linux.is_shared(&real) && !is_far {
                 let owner = linux
                     .record(&host)
                     .map_or(linux.user.uid, |(_, owner)| owner);
@@ -296,7 +373,22 @@ impl Browser {
         let (sender, sizes) = channel();
         let hosts: Vec<_> = files.iter().map(|it| linux.content(&it.path)).collect();
         let ctx = self.tools.ctx.clone();
+        let far = is_far.then(|| (self.tools.clone(), files.clone()));
         thread::spawn(move || {
+            if let Some((tools, files)) = far {
+                let mut total = 0;
+                let network = Network::new(&tools, || sender.send((0, false)).is_ok());
+                let counted = files.iter().all(|it| {
+                    let size = match it.is_folder {
+                        true => network.size(&it.path).map(|(size, _)| size),
+                        false => Ok(it.size),
+                    };
+                    size.map(|it| total += it).is_ok()
+                });
+                let _ = sender.send((total, counted));
+                ctx.request_repaint();
+                return;
+            }
             let mut last = Instant::now();
             let mut total = 0;
             let mut linked = HashSet::new();
@@ -378,12 +470,29 @@ fn mode_in_letters(mode: u32) -> String {
     letters.collect()
 }
 
-fn heading(ui: &mut Ui, text: &str) {
+pub fn heading(ui: &mut Ui, text: &str) {
     let color = theme::palette(ui.visuals()).text;
     let width = ui.available_width();
     let mut job = egui::text::LayoutJob::simple(text.into(), theme::bold_font(), color, width);
     job.wrap.max_rows = 2;
     ui.add(Label::new(job).wrap());
+}
+
+/// How large the dialog around `confirm` is.
+pub const QUESTION: (f32, f32) = (280.0, 156.0);
+
+/// Whether to do it, once there is an answer. With an empty `yes` that can't be said. `focused`: it
+/// gets the keys.
+pub fn confirm(ui: &mut Ui, text: &str, yes: &str, focused: bool) -> Option<bool> {
+    let clicked = question(ui, text, |ui| {
+        let yes = !yes.is_empty() && primary_button(ui, yes).clicked();
+        let cancel = ui.button("Cancel").clicked();
+        (yes || cancel).then_some(yes)
+    });
+    let key = |key| focused && !Popup::is_any_open(ui.ctx()) && ui.input(|it| it.key_pressed(key));
+    clicked
+        .or(key(Key::Enter).then_some(true))
+        .or(key(Key::Escape).then_some(false))
 }
 
 /// In the middle, with the answers below each other, the most important one first.
@@ -399,19 +508,25 @@ fn question<R>(ui: &mut Ui, text: &str, answers: impl FnOnce(&mut Ui) -> R) -> R
 }
 
 /// At the bottom right of a dialog, the most important one last.
-fn buttons<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Option<R>) -> Option<R> {
+pub fn buttons<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> Option<R>) -> Option<R> {
     let all = ui.max_rect();
     let mut ui = part(ui, "answers", all.with_min_y(all.bottom() - 32.0));
     ui.with_layout(Layout::right_to_left(Align::Center), content)
         .inner
 }
 
-fn open_with(ui: &mut Ui, file: &Path, apps: &[Arc<Entry>], able: usize) -> Option<Arc<Entry>> {
+fn open_with(
+    ui: &mut Ui,
+    file: &Path,
+    apps: &[Arc<Entry>],
+    able: usize,
+    always: &mut bool,
+) -> Option<Arc<Entry>> {
     heading(ui, &format!("Open “{}” with", jobs::name(file)));
     ui.add_space(4.0);
     let mut chosen = None;
     let area = ScrollArea::vertical().auto_shrink(false);
-    area.max_height(ui.available_height() - 44.0)
+    area.max_height(ui.available_height() - 80.0)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (index, app) in apps.iter().enumerate() {
@@ -440,5 +555,8 @@ fn open_with(ui: &mut Ui, file: &Path, apps: &[Arc<Entry>], able: usize) -> Opti
                 );
             }
         });
+    if !apps.is_empty() {
+        ui.checkbox(always, "Always for this type");
+    }
     chosen
 }

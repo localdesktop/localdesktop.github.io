@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { Adb } from "./adb/adb";
 import { assertUsable, listDevices, resolveDevice, type AdbDevice } from "./adb/devices";
 import { findAdb, type ToolPaths } from "./env";
@@ -50,4 +51,24 @@ export async function requireDevice(ctx: CoreContext, serial?: string): Promise<
   }
   assertUsable(device);
   return { adb: ctx.adb.forDevice(device.serial), device };
+}
+
+const BOOT_ID = "/proc/sys/kernel/random/boot_id";
+
+/**
+ * Refuses what `harms` the Local Desktop that this runs in, unless the device is surely another one.
+ * `own_package` in apk/src/main.rs does the same for `cargo apk run`.
+ */
+export async function guardOwnApp(ctx: CoreContext, adb: Adb, harms: (own: string) => boolean = () => true): Promise<void> {
+  // Codex doesn't pass the variable on to MCP servers, so also ask the file that sets it.
+  const own = ctx.env.LOCALDESKTOP_PACKAGE ?? /LOCALDESKTOP_PACKAGE=(\S+)/.exec(await readFile("/etc/profile.d/localdesktop.sh", "utf8").catch(() => ""))?.[1];
+  if (!own || !harms(own)) return;
+  const here = await readFile(BOOT_ID).catch(() => undefined);
+  const device = (await adb.shellResult(["cat", BOOT_ID])).stdout;
+  if (here && device.length && !here.equals(device)) return;
+  throw new LdError(
+    "OWN_APP",
+    "This would end the app you are working in, or take the user's screen or sound.",
+    `Run \`cargo apk run --package ${own}.dev\` for a second app, and see and use it with the tools \`look\` and \`act\` of the server "desktop".`,
+  );
 }

@@ -28,17 +28,10 @@ impl Toolchain {
             "Android NDK not found. Install it (Android Studio SDK Manager, `sdkmanager ndk;28.2.13676358`, \
              or `brew install android-ndk`) or set ANDROID_NDK_HOME",
         )?;
-        let host = if cfg!(target_os = "macos") {
-            "darwin-x86_64"
-        } else if cfg!(windows) {
-            "windows-x86_64"
-        } else {
-            "linux-x86_64"
-        };
-        let bin = ndk.join("toolchains/llvm/prebuilt").join(host).join("bin");
-        if !bin.is_dir() {
-            bail!("{} is not an NDK for this host (no {})", ndk.display(), bin.display());
-        }
+        // One NDK is for one kind of host, such as `linux-x86_64`.
+        let hosts = std::fs::read_dir(ndk.join("toolchains/llvm/prebuilt"));
+        let mut bins = hosts.into_iter().flatten().flatten().map(|it| it.path().join("bin"));
+        let bin = bins.find(|it| it.is_dir()).with_context(|| format!("{} has no toolchain", ndk.display()))?;
         Ok(Toolchain { ndk_bin: Some(bin), min_sdk: project.min_sdk })
     }
 

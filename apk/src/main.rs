@@ -37,6 +37,8 @@ Options:
                            ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_PASSWORD, alias from
                            ANDROID_KEY_ALIAS)
   -o, --out <PATH>         Where to write the package
+      --package <NAME>     Build it as another app with this package name, next to the one that is
+                           installed
   -h, --help               Print this help
 
 Without --keystore the package is signed with ~/.android/debug.keystore, or with the public debug
@@ -50,6 +52,7 @@ struct Args {
     aab: bool,
     keystore: Option<PathBuf>,
     out: Option<PathBuf>,
+    package: Option<String>,
     positional: Vec<String>,
 }
 
@@ -68,6 +71,7 @@ fn parse_args() -> Result<Args> {
             "--no-debuggable" => a.debuggable = Some(false),
             "--keystore" => a.keystore = Some(value()?.into()),
             "-o" | "--out" => a.out = Some(value()?.into()),
+            "--package" => a.package = Some(value()?),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -94,8 +98,19 @@ fn run() -> Result<()> {
         }
         "run" => {
             let project = Project::load()?;
+            let package = args.package.as_deref().unwrap_or(&project.package);
+            let own = own_package();
+            if own.as_deref() == Some(package) {
+                bail!("This would end the app you are working in. Use --package {package}.dev");
+            }
             let out = build(&project, &args)?;
-            install_and_start(&project, &out)?;
+            install(&out)?;
+            if own.is_some() {
+                // It would cover the desktop.
+                println!("Start it on a display of its own:\nscrcpy --new-display=1280x800 --start-app={package}");
+            } else {
+                start(package)?;
+            }
         }
         "dex" => dex::compile(&Project::load()?)?,
         "gen-framework" => {
@@ -126,8 +141,16 @@ fn build(project: &Project, args: &Args) -> Result<PathBuf> {
     libs.extend(toolchain.build_bins(project)?);
 
     step("Packaging");
+    let mut manifest = std::fs::read_to_string(&project.manifest).with_context(|| format!("reading {}", project.manifest.display()))?;
+    if let Some(package) = &args.package {
+        // Not the names of its classes.
+        for name in ["package", "authorities"] {
+            manifest = manifest.replace(&format!("{name}=\"{}", project.package), &format!("{name}=\"{package}"));
+        }
+        manifest = manifest.replace("\"Local Desktop\"", "\"Local Desktop Dev\"");
+    }
     let compiled = res::compile(
-        &std::fs::read_to_string(&project.manifest).with_context(|| format!("reading {}", project.manifest.display()))?,
+        &manifest,
         &project.res,
         &res::ManifestInfo {
             version_code: project.version_code()?,
@@ -194,7 +217,16 @@ fn key_source(args: &Args) -> KeySource {
     }
 }
 
-fn install_and_start(project: &Project, apk: &Path) -> Result<()> {
+/// The app that this runs in, if that is on the device that adb finds.
+fn own_package() -> Option<String> {
+    let own = std::env::var("LOCALDESKTOP_PACKAGE").ok()?;
+    const BOOT: &str = "/proc/sys/kernel/random/boot_id";
+    let device = Command::new(sdk::tool("platform-tools", "adb")).args(["shell", "cat", BOOT]).output().ok()?.stdout;
+    let is_other = std::fs::read(BOOT).is_ok_and(|here| !device.is_empty() && here != device);
+    (!is_other).then_some(own)
+}
+
+fn install(apk: &Path) -> Result<()> {
     if apk.extension().is_some_and(|e| e == "aab") {
         bail!("`cargo apk run` installs APKs; drop --aab");
     }
@@ -211,10 +243,14 @@ fn install_and_start(project: &Project, apk: &Path) -> Result<()> {
         }
         bail!("adb install failed:\n{text}");
     }
+    Ok(())
+}
+
+fn start(package: &str) -> Result<()> {
     step("Starting");
-    let status = Command::new(&adb)
+    let status = Command::new(sdk::tool("platform-tools", "adb"))
         .args(["shell", "am", "start", "-n"])
-        .arg(format!("{}/android.app.NativeActivity", project.package))
+        .arg(format!("{package}/android.app.NativeActivity"))
         .status()?;
     if !status.success() {
         bail!("adb shell am start failed");

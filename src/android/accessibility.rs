@@ -14,7 +14,10 @@ use jni::{
 
 use super::{
     app::event_loop::{send_event, AppUserEvent},
-    external_display::with_surface,
+    controllers,
+    desktop::dbus::players::takes_media_keys,
+    device_lock,
+    external_display::with_surfaces,
 };
 use android_activity::input::Keycode;
 
@@ -37,7 +40,8 @@ pub fn set_focused(focused: bool) {
 /// With the desktop on an external display, that has the focus, or the trackpad's buttons do.
 fn takes_keys() -> bool {
     RUNTIME_ACTIVE.load(Ordering::Relaxed)
-        && (FOCUSED.load(Ordering::Relaxed) || with_surface(|surface| surface.is_some()))
+        && !device_lock::is_open()
+        && (FOCUSED.load(Ordering::Relaxed) || with_surfaces(|it| !it.is_empty()))
 }
 
 /// Android gives a key to the app's window too when the keyboard service takes half a second to
@@ -60,25 +64,28 @@ pub fn is_new_key(scan_code: i32, pressed: bool, time: i64) -> bool {
     true
 }
 
+pub fn is_for_android(key: Keycode) -> bool {
+    use Keycode::*;
+    match key {
+        VolumeUp | VolumeDown | VolumeMute | BrightnessUp | BrightnessDown | Power => true,
+        MediaPlayPause | MediaPlay | MediaPause | MediaStop | MediaNext | MediaPrevious
+        | Headsethook => !takes_media_keys(),
+        _ => false,
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_nativeOnKeyEvent(
     _env: JNIEnv,
     _service: JObject,
+    device: jint,
     action: jint,
     key_code: jint,
     scan_code: jint,
     time: jlong,
 ) -> jboolean {
-    let is_for_android = matches!(
-        Keycode::from(key_code as u32),
-        Keycode::VolumeUp
-            | Keycode::VolumeDown
-            | Keycode::VolumeMute
-            | Keycode::BrightnessUp
-            | Keycode::BrightnessDown
-            | Keycode::Power
-    );
-    if is_for_android
+    let key = Keycode::from(key_code as u32);
+    if is_for_android(key)
         || !matches!(action, ACTION_DOWN | ACTION_UP)
         || scan_code <= 0
         || !takes_keys()
@@ -86,6 +93,9 @@ pub extern "system" fn Java_io_github_localdesktop_KeyboardAccessibilityService_
         return JNI_FALSE;
     }
     let pressed = action == ACTION_DOWN;
+    if controllers::on_key(device, key, pressed) {
+        return JNI_TRUE;
+    }
     if is_new_key(scan_code, pressed, time) {
         send_event(AppUserEvent::Key {
             scancode: scan_code as u32,

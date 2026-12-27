@@ -1,17 +1,21 @@
 //! Text: what Android's keyboard writes, when it shows up, and what our own apps copy and paste.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use egui::{CursorIcon, Event, IMEPurpose, Key, OutputCommand, Pos2};
+use egui::{CursorIcon, Event, IMEPurpose, OutputCommand, Pos2, Vec2};
 
 use super::{
-    keys::{BACKSPACE, LEFT_ALT, LEFT_CTRL, LEFT_SHIFT},
-    server::{input_type, Cursor, Field, Selection},
+    agents::Hands,
+    keys::BACKSPACE,
+    server::{input_type, Content, Cursor, Field, Selection},
     Desktop, Over,
 };
 use crate::android::{
     app::event_loop::{send_event, AppUserEvent},
-    clipboard::{self, MAX_TEXT},
+    clipboard::{AndroidClip, MAX_TEXT},
     external_display,
 };
 
@@ -43,7 +47,7 @@ pub struct Typing {
 }
 
 impl Desktop {
-    fn field(&self) -> Option<Field> {
+    pub(super) fn field(&self) -> Option<Field> {
         if !self.shell.takes_keys(&self.server) {
             return self.server.text_field();
         }
@@ -56,7 +60,11 @@ impl Desktop {
                 IMEPurpose::Password => input_type::PASSWORD,
                 IMEPurpose::Terminal => input_type::PLAIN,
             },
-            area: self.shell.ctx.read_response(focused)?.rect,
+            // `read_response` would take away the focus after a click elsewhere.
+            area: self
+                .shell
+                .ctx
+                .viewport(|it| Some(it.prev_pass.widgets.get(focused)?.rect))?,
         })
     }
 
@@ -128,80 +136,66 @@ impl Desktop {
         if std::mem::replace(&mut self.toolbar, toolbar) != toolbar {
             self.resize();
         }
-        let screen = self.server.screen;
+        let screen = &self.server.screens[0];
         let covered = screen.height - (window.height() - covered);
         let covered = covered.max(0) as f32 / screen.scale;
         if self.shell.keyboard != covered {
             self.shell.keyboard = covered;
             self.shell.repaint();
+            if self.has_pad() {
+                // Out from behind it.
+                self.move_by(Vec2::ZERO);
+            }
         }
     }
 
     /// Android's keyboard wrote `text` in place of what it `removed` before the cursor.
     pub fn type_text(&mut self, removed: &str, text: &str) {
-        let keyboard = &self.server.seat.keyboard;
-        let keys: Vec<_> = text.chars().map(|it| (it, keyboard.keys_for(it))).collect();
-        let ours = self.shell.takes_keys(&self.server);
-        // Keys work everywhere, but not all characters have one. Not some of them each way: apps
-        // don't keep the order between the two.
-        let by_keys = keys.iter().all(|(_, keys)| keys.is_some());
-        if !by_keys && !ours && self.server.write_text(removed, text) {
+        self.used();
+        self.user_came(true);
+        write(self, removed, text);
+    }
+
+    /// See `AppUserEvent::Copied`.
+    pub fn copied(&mut self, types: Option<String>, secret: bool) {
+        let old = self.server.data.selection.as_ref();
+        // Android forgets it after an hour, but what we have can still be pasted.
+        let is_theirs = match old {
+            Some(Selection::Android(_)) => true,
+            Some(Selection::Ours(content)) => content.secret,
+            _ => false,
+        };
+        if types.is_none() && !is_theirs {
             return;
         }
-        for _ in removed.chars() {
-            self.press_keys(&[BACKSPACE]);
+        let selection = types.map(|types| {
+            let (app, ctx) = (self.android_app.clone(), self.shell.ctx.clone());
+            Selection::Android(Arc::new(AndroidClip::new(app, ctx, &types, secret)))
+        });
+        self.server.put(selection);
+    }
+
+    /// See `AppUserEvent::Known`.
+    pub fn known(&mut self, selection: &Selection, content: Arc<Content>) {
+        self.server.keep(selection, content.clone());
+        if !self.server.is_guest {
+            self.shell.shared.history.add(content);
+            self.shell.repaint();
         }
-        for (char, keys) in keys {
-            match keys {
-                Some(keys) => self.press_keys(&keys),
-                None if ours => self.shell.events.push(Event::Text(char.into())),
-                None => {}
-            }
-        }
-    }
-
-    /// Press keys by their names, such as "Ctrl+Shift+N".
-    fn press_shortcut(&mut self, keys: &str) {
-        let (held, name) = match keys.strip_suffix('+') {
-            Some(held) => (held, "+"),
-            None => keys.rsplit_once('+').unwrap_or(("", keys)),
-        };
-        let name = Key::from_name(name);
-        let keyboard = &self.server.seat.keyboard;
-        let Some(key) = (1..=127).find(|it| name.is_some() && keyboard.name(*it) == name) else {
-            return;
-        };
-        let modifiers = [
-            ("Ctrl", LEFT_CTRL),
-            ("Shift", LEFT_SHIFT),
-            ("Alt", LEFT_ALT),
-        ];
-        let modifiers = modifiers.iter().filter(|(name, _)| held.contains(name));
-        let keys: Vec<_> = modifiers.map(|(_, key)| *key).chain([key]).collect();
-        self.press_keys(&keys);
-    }
-
-    pub(super) fn press_keys(&mut self, keys: &[u32]) {
-        keys.iter().for_each(|it| self.key(*it, true));
-        keys.iter().rev().for_each(|it| self.key(*it, false));
-    }
-
-    /// Something was copied in Android.
-    pub fn copied(&mut self, selection: Selection) {
-        self.server.select(Some(selection));
     }
 
     /// What our own apps want to copy, paste or open.
     pub(super) fn run_commands(&mut self) {
         for keys in std::mem::take(&mut self.shell.presses) {
-            self.press_shortcut(&keys);
+            let named = self.server.seat.keyboard.named(&keys);
+            if let Some(named) = named.filter(|_| self.may_press(&keys)) {
+                self.press_keys(&named);
+            }
         }
         for command in std::mem::take(&mut self.shell.output.commands) {
             match command {
                 OutputCommand::CopyText(text) => {
-                    let selection = text.into();
-                    clipboard::copy(&self.android_app, &selection);
-                    self.server.select(Some(selection));
+                    self.server.select(Some(text.into()));
                 }
                 OutputCommand::TextSelectionSettled(text) => {
                     self.server.select_primary(Some(text.into()));
@@ -227,6 +221,31 @@ impl Desktop {
             None => Event::Paste(text),
         });
     }
+}
+
+/// Type `text` in place of what is `removed` before the cursor. Returns the characters that nothing
+/// types.
+pub(super) fn write(hands: &mut impl Hands, removed: &str, text: &str) -> String {
+    let keyboard = &hands.server().seat.keyboard;
+    let keys: Vec<_> = text.chars().map(|it| (it, keyboard.keys_for(it))).collect();
+    // Keys work everywhere, but not all characters have one. Not some of them each way: apps
+    // don't keep the order between the two.
+    let by_keys = keys.iter().all(|(_, keys)| keys.is_some());
+    let mut missing = String::new();
+    if !by_keys && hands.ours().is_none() && hands.server().write_text(removed, text) {
+        return missing;
+    }
+    for _ in removed.chars() {
+        hands.press_keys(&[BACKSPACE]);
+    }
+    for (char, keys) in keys {
+        match (keys, hands.ours()) {
+            (Some(keys), _) => hands.press_keys(&keys),
+            (None, Some(events)) => events.push(Event::Text(char.into())),
+            (None, None) => missing.push(char),
+        }
+    }
+    missing
 }
 
 /// Read the text without waiting for the app that has it.

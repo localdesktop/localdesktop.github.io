@@ -3,7 +3,12 @@ use std::time::Instant;
 use super::build::{PolarBearApp, PolarBearBackend};
 use super::event_loop::{AppUserEvent, WindowEvent};
 use crate::android::{
-    accessibility, clipboard, desktop::Desktop, external_display, sound, utils::ndk::call_java,
+    accessibility, bridges, camera, clipboard,
+    desktop::{android_apps, Desktop},
+    external_display, printing,
+    proot::setup::setup_time_zone,
+    sound,
+    utils::ndk::call_java,
     wireless_display,
 };
 
@@ -21,10 +26,12 @@ impl PolarBearApp {
                 call_java(&self.android_app, "KeyboardShortcutsPrompt", "show", |_| {
                     Ok(vec![false.into()])
                 });
+                call_java(&self.android_app, "Bridges", "watch", |_| Ok(vec![]));
                 desktop.resume();
+                desktop.returned();
                 accessibility::set_runtime_active(true);
                 external_display::start(&self.android_app);
-                clipboard::paste(&self.android_app);
+                clipboard::look(&self.android_app);
                 call_java(
                     &self.android_app,
                     "ClipboardProvider",
@@ -32,6 +39,8 @@ impl PolarBearApp {
                     |_| Ok(vec![]),
                 );
                 sound::play(&self.android_app);
+                camera::set_visible(true);
+                printing::print_waiting(&self.android_app);
                 wireless_display::on_resumed(&self.android_app);
             }
         }
@@ -60,16 +69,30 @@ impl PolarBearApp {
             AppUserEvent::Key { scancode, pressed } => {
                 desktop.handle(WindowEvent::Key { scancode, pressed })
             }
-            AppUserEvent::ExternalDisplayChanged => desktop.on_external_display(),
+            AppUserEvent::ExternalDisplayChanged => {
+                desktop.on_external_display();
+                let on_phone = self.android_app.native_window().is_some();
+                camera::set_visible(on_phone || desktop.is_trackpad());
+            }
             AppUserEvent::ExternalPointer(event) => desktop.handle(WindowEvent::Pointer(event)),
             AppUserEvent::ReleaseInput => desktop.release_held(),
             AppUserEvent::KeyboardInset { covered, end } => {
                 desktop.set_keyboard_inset(covered, end)
             }
             AppUserEvent::Typed { removed, text } => desktop.type_text(&removed, &text),
-            AppUserEvent::Copied(selection) => desktop.copied(selection),
+            AppUserEvent::Copied(types, secret) => desktop.copied(types, secret),
+            AppUserEvent::Known(selection, content) => desktop.known(&selection, content),
             AppUserEvent::Dragged(drag) => desktop.android_drag(drag),
             AppUserEvent::Paste { text, at } => desktop.pasted(text, at),
+            AppUserEvent::AndroidChanged => {
+                setup_time_zone();
+                android_apps::refresh(&self.android_app);
+                bridges::refresh(&self.android_app, false);
+            }
+            AppUserEvent::Notice(id) => desktop.notice_clicked(id),
+            AppUserEvent::Bridges => desktop.bridges_changed(),
+            AppUserEvent::Shared => desktop.take_shares(),
+            AppUserEvent::Agent(id, ask) => desktop.on_agent(id, ask),
             AppUserEvent::WirelessRedraw => desktop.redraw(),
         }
     }
@@ -88,7 +111,8 @@ impl PolarBearApp {
         }
         if let PolarBearBackend::Desktop(desktop) = &mut self.backend {
             if let WindowEvent::Focused(true) = event {
-                clipboard::paste(&self.android_app);
+                clipboard::look(&self.android_app);
+                bridges::refresh(&self.android_app, true);
             }
             desktop.handle(event);
         }
@@ -108,6 +132,8 @@ impl PolarBearApp {
                 external_display::stop(&self.android_app);
                 sound::pause(&self.android_app);
             }
+            // The wireless display may have no viewer.
+            camera::set_visible(desktop.is_trackpad());
         }
     }
 }

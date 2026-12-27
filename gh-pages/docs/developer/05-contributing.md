@@ -1,54 +1,47 @@
 ---
 title: Contributing
-description: How to contribute to Local Desktop, from picking an issue to a merged pull request, and how the release label on your pull request decides the next app version.
+description: How to send a change to Local Desktop, what goes into the pull request, and how its label makes the next release.
 ---
 
-Local Desktop is open source, and most of what it can do today came from someone who needed it and sent a pull request. You don't need to know Rust or Android to help: the website, the docs, testing on your phone and reporting bugs with a log all count.
+You can help without knowing Rust or Android: with this manual, the website, or a bug report that has a [log](/docs/developer/reading-the-logs).
 
 ## Find something to work on
 
-- **Bugs and ideas** are in [GitHub issues](https://github.com/localdesktop/localdesktop.github.io/issues). Comment on the issue before you start on something big, so two people don't build the same thing.
-- **Questions and plans** go to [GitHub Discussions](https://github.com/localdesktop/localdesktop.github.io/discussions).
-- **The docs** are in `gh-pages/docs/`. Every page has an **Edit this page** link at the bottom. If something in them was wrong or missing for you, it probably is for others too.
+- **Bugs and ideas:** [GitHub issues](https://github.com/localdesktop/localdesktop.github.io/issues). Write a comment before you start on something big.
+- **Questions and plans:** [GitHub Discussions](https://github.com/localdesktop/localdesktop.github.io/discussions).
+- **The manuals:** **Edit this page** is at the bottom of every page. [Writing the manuals](/docs/developer/writing-the-manuals) has the rules.
 
 ## Make the change
 
-1. Fork the repository, and create a branch from `main`.
-2. Build and run the app on your phone, see [Building the app](/docs/developer/building-the-app) and [Running and debugging](/docs/developer/running-and-debugging).
-3. Keep the pull request about one thing. A bug fix and a refactor are easier to review, and to revert, as two pull requests.
-4. Test it on a real device. Write which phone and Android version you used in the pull request.
+1. Fork the repository and create a branch from `main`.
+2. [Build the app](/docs/developer/building-the-app) and [run it on a phone](/docs/developer/running-and-debugging).
+3. Change one thing per pull request. A bug fix and a cleanup are two.
+4. Test on a real device, also what a coding agent wrote.
 
 ## Write the pull request
 
-- **The title** says what changes for the user, in plain words: "Ask before turning on the keyboard shortcuts service", not "refactor accessibility.rs". The title becomes the commit message on `main`.
-- **The description** is a short list of what changed, with a link to the issue it fixes. When your pull request makes a release, **the description becomes the release notes** on GitHub, so write it for users.
-- **Screenshots or a screen recording** are the fastest way to show a change in the desktop.
+- **Title:** what changes for the user, such as "Ask before turning on the keyboard shortcuts service". It becomes the commit message.
+- **Description:** a short list of the changes, a link to the issue, and the phone and Android version of your test. **It becomes the release notes**, so write it for users.
+- **Pictures:** a screenshot or a recording of everything that can be seen.
 
 ## The release label
 
-Every app release is built by GitHub Actions, from the label on the pull request. A pull request to `main` needs exactly one `release:*` label, and the label decides the next version:
+A pull request to `main` needs exactly one of these labels. If you can't set it, a maintainer does.
 
-| Label | Version bump |
+| Label | Version |
 |---|---|
-| `release:breaking` | Major |
-| `release:feature` | Minor |
-| `release:bugfix`, `release:patch`, `release:improvement`, `release:optimisation` | Patch |
-| `release:docs` | None, no app release |
+| `release:breaking` | Major, from 4.1.1 to 5.0.0 |
+| `release:feature` | Minor, from 4.1.1 to 4.2.0 |
+| `release:bugfix`, `release:patch`, `release:improvement`, `release:optimisation` | Patch, from 4.1.1 to 4.1.2 |
+| `release:docs` | No release |
 
-Pull requests that only touch the website (`gh-pages/`), the editor extension (`vscode-extension/`), `.vscode/` or the agent config files don't need a label, and never make a release.
-
-A maintainer can set the label for you if you can't.
+Changes to nothing but `gh-pages/`, `vscode-extension/`, `.vscode/` and the files for coding agents need no label, and make no release.
 
 ### What happens after you label it
 
-1. The version is bumped on the pull request branch, and CI builds a signed APK. Download the `.apk` from the Actions run and install it over the version from GitHub Releases: they have the same signature, so your Linux installation stays.
-2. When the pull request is merged, a `v*.*.*` tag is pushed. The tag builds the release APKs and the [User Manual](/docs/developer/building-the-offline-manuals), and creates the GitHub Release with them. It also builds the AAB, which only goes to Google Play.
-3. The AAB is released on Google Play's production track, and reaches everyone once Google has reviewed it.
+1. GitHub writes the version into `Cargo.toml` and `Cargo.lock` on your branch, and builds a signed APK. It is in the Actions run, and installs over the version from GitHub Releases without touching your Linux.
+2. The merge makes the tag, such as `v4.1.2`.
+3. The tag builds the APKs, the AAB and the [User Manual](/docs/developer/writing-the-manuals), and publishes them as a GitHub Release.
+4. The AAB goes to Google Play, for everybody, as soon as Google has reviewed it.
 
-Pull requests labeled `release:docs` don't build an APK.
-
-Google Play asks for native libraries with 16 KB alignment, and `cargo apk` takes care of that. To check a library, run `llvm-objdump -p <lib>.so | grep LOAD` from the NDK: it shows `align 2**14`.
-
-## Working with a coding agent
-
-The repository has an `AGENTS.md` for Claude Code, Cursor, Codex and other agents, and an MCP server that lets them build the app, install it, take screenshots, tap and read the logs on your phone. See [Running and debugging](/docs/developer/running-and-debugging#with-a-coding-agent). Review what the agent wrote as carefully as you would review a stranger's pull request, and test it on a device yourself.
+**From a fork,** step 1 doesn't work, because forks have no access to the signing key. Raise the version in both files yourself. The APK for testing is the one you built.

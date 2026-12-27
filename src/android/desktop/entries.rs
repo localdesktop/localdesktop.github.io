@@ -5,13 +5,15 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 
 use egui::Context;
 
 use super::{
+    android_apps,
     apps::OurApp,
+    language::Language,
     pictures::{self, host_path},
     session::quote,
     shell::Action,
@@ -35,6 +37,8 @@ const TOOLS: [&str; 7] = [
 pub struct Entry {
     /// The name of its `.desktop` file, which its windows mostly use as their app id.
     pub id: String,
+    /// Where we find that file.
+    pub file: PathBuf,
     pub name: String,
     /// The name or path of its picture.
     pub icon: String,
@@ -61,6 +65,7 @@ impl Entry {
     fn ours(id: &str, name: &str, keywords: &str, mime_type: &str) -> Self {
         Self {
             id: id.into(),
+            file: host_path(&format!("/usr/local/share/applications/{id}.desktop")),
             name: name.into(),
             icon: id.into(),
             keywords: list(keywords),
@@ -69,13 +74,28 @@ impl Entry {
         }
     }
 
+    pub fn android(id: String, name: &str, icon: &str) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            icon: icon.into(),
+            ..Default::default()
+        }
+    }
+
     /// Start it, with a file to open if there is one.
     pub fn start(&self, file: Option<&Path>) -> Action {
+        if let Some(activity) = self.id.strip_prefix(android_apps::PREFIX) {
+            return Action::StartInAndroid(activity.into());
+        }
         match (&self.command, self.id.as_str()) {
             (Some(command), _) => self.run(command, file),
             (None, "files") => Action::Open(OurApp::Files(file.map(Into::into))),
             (None, "settings") => Action::Open(OurApp::Settings),
-            (None, _) => Action::Open(OurApp::Terminal(None)),
+            (None, _) => Action::Open(match file {
+                Some(folder) => OurApp::terminal_in(folder),
+                None => OurApp::Terminal(None),
+            }),
         }
     }
 
@@ -128,32 +148,8 @@ impl Entry {
                 words.push(filled);
             }
         }
-        let is_variable = |it: &String| it == "env" || it.contains('=');
-        if let Some(program) = words.iter().position(|it| !is_variable(it)) {
-            if has_sandbox(&words[program]) {
-                words.insert(program + 1, "--no-sandbox".into());
-            }
-        }
         let words: Vec<_> = words.iter().map(quote).collect();
         words.join(" ")
-    }
-
-    /// How well it fits what someone types, best first. `query` is in lowercase.
-    pub fn rank(&self, query: &str) -> Option<usize> {
-        let name = self.name.to_lowercase();
-        let starts = |text: &str| {
-            let mut words = text.split(|it: char| !it.is_alphanumeric());
-            words.any(|word| word.starts_with(query))
-        };
-        let more = |it: &String| starts(&it.to_lowercase()) || it.to_lowercase().starts_with(query);
-        [
-            name.starts_with(query),
-            starts(&name),
-            name.contains(query),
-            self.keywords.iter().any(more),
-        ]
-        .iter()
-        .position(|fits| *fits)
     }
 }
 
@@ -164,22 +160,26 @@ pub fn is_new_window(action: &str) -> bool {
 pub struct Entries {
     all: Vec<Arc<Entry>>,
     helpers: Vec<Arc<Entry>>,
+    pub android: Vec<Arc<Entry>>,
+    pub language: Language,
     /// Where they are from, and when that changed last.
     sources: Vec<(PathBuf, Option<SystemTime>)>,
+    pub loaded: Instant,
 }
 
 impl Entries {
-    pub fn load() -> Self {
+    pub fn load(language: Language) -> Self {
         let home = account::current().map(|it| it.home).unwrap_or_default();
         let mut sources = Vec::new();
         // Files in later folders replace those with the same name in earlier ones.
         let mut entries = BTreeMap::new();
+        let keys = language.keys();
         for folder in [
             "/usr/share/applications".to_string(),
             "/usr/local/share/applications".to_string(),
             format!("{home}/.local/share/applications"),
         ] {
-            read_folder(host_path(&folder), "", &mut sources, &mut entries);
+            read_folder(host_path(&folder), "", &keys, &mut sources, &mut entries);
         }
         for ours in [
             Entry::ours("terminal", "Terminal", "Shell;Console;Command line", ""),
@@ -194,7 +194,10 @@ impl Entries {
         Self {
             all,
             helpers,
+            android: android_apps::all(),
+            language,
             sources,
+            loaded: Instant::now(),
         }
     }
 
@@ -205,7 +208,7 @@ impl Entries {
             .iter()
             .any(|(path, time)| modified(path) != *time)
         {
-            *self = Self::load();
+            *self = Self::load(self.language.clone());
             pictures::retry(ctx);
         }
     }
@@ -221,6 +224,13 @@ impl Entries {
     }
 
     pub fn get(&self, id: &str) -> Option<&Arc<Entry>> {
+        self.all.iter().chain(&self.android).find(|it| it.id == id)
+    }
+
+    /// The installed app that a file in any folder stands for, such as `firefox.desktop`. What is
+    /// in it doesn't matter: it may be from anywhere.
+    pub fn of_file(&self, path: &Path) -> Option<&Arc<Entry>> {
+        let id = path.file_name()?.to_str()?.strip_suffix(".desktop")?;
         self.all.iter().find(|it| it.id == id)
     }
 
@@ -250,6 +260,20 @@ impl Entries {
     }
 }
 
+/// What starts along with the desktop.
+pub fn autostart() -> Vec<Entry> {
+    let home = account::current().map(|it| it.home).unwrap_or_default();
+    let mut entries = BTreeMap::new();
+    let (keys, sources) = ([String::new()], &mut Vec::new());
+    let folder = host_path("/etc/xdg/autostart");
+    read_folder(folder, "", &keys, sources, &mut entries);
+    // The others are services of other desktops.
+    entries.retain(|id, _| id.contains("Fcitx"));
+    let folder = host_path(&format!("{home}/.config/autostart"));
+    read_folder(folder, "", &keys, sources, &mut entries);
+    entries.into_values().flatten().collect()
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).ok()?.modified().ok()
 }
@@ -258,6 +282,7 @@ fn modified(path: &Path) -> Option<SystemTime> {
 fn read_folder(
     path: PathBuf,
     prefix: &str,
+    keys: &[String],
     sources: &mut Vec<(PathBuf, Option<SystemTime>)>,
     entries: &mut BTreeMap<String, Option<Entry>>,
 ) {
@@ -268,25 +293,27 @@ fn read_folder(
             .filter(|it| !TOOLS.contains(it))
         {
             let id = format!("{prefix}{id}");
-            let text = host_path(&file.path().to_string_lossy());
-            let entry = fs::read(text).ok().and_then(|text| {
-                let entry = read_entry(&String::from_utf8_lossy(&text))?;
+            let host = host_path(&file.path().to_string_lossy());
+            let entry = fs::read(&host).ok().and_then(|text| {
+                let entry = read_entry(&String::from_utf8_lossy(&text), keys)?;
                 Some(Entry {
                     id: id.clone(),
+                    file: host,
                     ..entry
                 })
             });
             entries.insert(id, entry);
             sources.push((file.path(), modified(&file.path())));
         } else if file.path().is_dir() {
-            read_folder(file.path(), &format!("{prefix}{name}-"), sources, entries);
+            let prefix = format!("{prefix}{name}-");
+            read_folder(file.path(), &prefix, keys, sources, entries);
         }
     }
     sources.push((path.clone(), modified(&path)));
 }
 
-/// `None` if it isn't an app to show.
-fn read_entry(text: &str) -> Option<Entry> {
+/// `None` if it isn't an app to show. `keys`: see `Language::keys`.
+fn read_entry(text: &str, keys: &[String]) -> Option<Entry> {
     let mut groups: Vec<(&str, HashMap<&str, &str>)> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
@@ -306,24 +333,35 @@ fn read_entry(text: &str) -> Option<Entry> {
 
     let shown = text("Type") == "Application"
         && !is("Hidden")
+        && text("X-GNOME-Autostart-enabled") != "false"
         && (here("OnlyShowIn") || !main.contains_key("OnlyShowIn"))
         && !here("NotShowIn")
         // Pages of Xfce's settings.
         && !text("Categories").contains("X-XFCE-SettingsDialog")
         && main.get("TryExec").is_none_or(|it| find_program(it).is_some());
-    let mut keywords = list(text("Keywords"));
-    keywords.extend(list(text("GenericName")));
+    // In English too.
+    let mut keywords = Vec::new();
+    for key in ["Keywords", "GenericName", "Name"] {
+        keywords.extend(list(text(key)));
+        keywords.extend(list(translated(main, key, keys).unwrap_or_default()));
+    }
     let actions = list(text("Actions")).into_iter().filter_map(|id| {
         let action = group(&format!("Desktop Action {id}"))?;
-        Some((unescape(action.get("Name")?), unescape(action.get("Exec")?)))
+        let name = *action.get("Name")?;
+        // This one is known by its name.
+        let name = match is_new_window(name) {
+            true => name,
+            false => translated(action, "Name", keys)?,
+        };
+        Some((unescape(name), unescape(action.get("Exec")?)))
     });
     shown.then_some(())?;
     Some(Entry {
-        name: unescape(main.get("Name")?),
+        name: unescape(translated(main, "Name", keys)?),
         icon: unescape(text("Icon")),
         keywords,
         mime_types: list(text("MimeType")),
-        command: Some(unescape(main.get("Exec")?)),
+        command: Some(unescape(main.get("Exec").filter(|it| !it.is_empty())?)),
         window_class: unescape(text("StartupWMClass")),
         actions: actions.collect(),
         in_terminal: is("Terminal"),
@@ -332,6 +370,11 @@ fn read_entry(text: &str) -> Option<Entry> {
         is_helper: is("NoDisplay"),
         ..Default::default()
     })
+}
+
+fn translated<'a>(group: &HashMap<&str, &'a str>, key: &str, keys: &[String]) -> Option<&'a str> {
+    let mut keys = keys.iter().map(|it| format!("{key}{it}"));
+    keys.find_map(|it| group.get(&*it).copied())
 }
 
 fn list(value: &str) -> Vec<String> {
@@ -391,27 +434,4 @@ fn find_program(name: &str) -> Option<PathBuf> {
     } else {
         paths.find(|it| it.is_file())
     }
-}
-
-/// Browsers and other apps made of Chromium have a sandbox, which can't work in PRoot.
-fn has_sandbox(program: &str) -> bool {
-    let has_helper = |path: &Path| {
-        let mut folders = path.ancestors().skip(1).take(2);
-        folders.any(|it| it.join("chrome-sandbox").exists())
-    };
-    let Some(path) = find_program(program) else {
-        return false;
-    };
-    if has_helper(&path) {
-        return true;
-    }
-    // It may be a script or a small program that starts the real one.
-    let small = fs::metadata(&path).is_ok_and(|it| it.len() < 1 << 20);
-    let content = small.then(|| fs::read(&path).ok()).flatten();
-    let content = String::from_utf8_lossy(content.as_deref().unwrap_or_default()).into_owned();
-    let ends = |it: char| it.is_whitespace() || it.is_control() || "\"'`=:;(){}$".contains(it);
-    let mut paths = content
-        .split(ends)
-        .filter(|it| it.starts_with('/') && it.len() < 256);
-    paths.any(|it| has_helper(&host_path(it)))
 }

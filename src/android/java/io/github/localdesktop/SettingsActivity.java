@@ -43,9 +43,14 @@ public final class SettingsActivity extends Activity {
     }
 
     private RadioGroup desktops;
+    private EditText name;
+    private EditText password;
+    private Button change;
+    private Button restart;
     private Switch display;
     private Switch audio;
     private EditText port;
+    private Switch files;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,7 +65,7 @@ public final class SettingsActivity extends Activity {
         add(list, new TextView(this), "Local Desktop settings", 28, 24);
 
         desktops = new RadioGroup(this);
-        String names = nativeDesktops(getFilesDir().getPath());
+        String names = nativeDesktops(getFilesDir().getPath(), getApplicationInfo().nativeLibraryDir);
         if (!names.isEmpty()) {
             addHeading(list, "Desktop");
             for (String name : names.split("\n")) {
@@ -69,16 +74,23 @@ public final class SettingsActivity extends Activity {
                 desktop.setMinHeight(dp(44));
             }
             list.addView(desktops);
+            addAccount(list);
         }
+
+        addHeading(list, "Android");
+        files = add(list, new Switch(this), "Use Android's files in Linux", 16, 12);
+        files.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                Bridges.open(SettingsActivity.this, Bridges.FILES);
+            }
+        });
 
         addHeading(list, "Wireless display");
         display = add(list, new Switch(this), "Show the desktop in web browsers nearby", 16, 12);
         audio = add(list, new Switch(this), "Send the sound too", 16, 12);
-        add(list, new TextView(this), "Port", 16, 16);
-        port = new EditText(this);
+        port = addField(list, "Port", InputType.TYPE_CLASS_NUMBER);
         port.setHint("8080");
-        port.setInputType(InputType.TYPE_CLASS_NUMBER);
-        list.addView(port);
 
         Button restore = new Button(this);
         restore.setText("Restore defaults");
@@ -90,13 +102,15 @@ public final class SettingsActivity extends Activity {
                 notifyWirelessChanged();
             }
         });
-        Button restart = new Button(this);
+        restart = new Button(this);
         restart.setText("Restart Local Desktop");
         restart.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
                 save();
-                restartDesktop();
+                if (name == null || name.getError() == null) {
+                    restartDesktop();
+                }
             }
         });
         LinearLayout buttons = new LinearLayout(this);
@@ -123,18 +137,91 @@ public final class SettingsActivity extends Activity {
             });
         }
         setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // The desktop's own settings may have changed since, and leaving saves what is here.
         load();
+    }
+
+    private void addAccount(LinearLayout list) {
+        addHeading(list, "Account");
+        name = addField(list, "Name",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        password = addField(list, "New password",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        change = new Button(this);
+        change.setText("Change password");
+        change.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                final String text = password.getText().toString();
+                password.setError(nativeCheckPassword(text));
+                if (password.getError() != null) {
+                    return;
+                }
+                DeviceLock.ask(SettingsActivity.this, "Change password", "", true,
+                        new DeviceLock.Answer() {
+                            @Override
+                            public void on(boolean yes) {
+                                if (yes) {
+                                    changePassword(text);
+                                }
+                            }
+                        });
+            }
+        });
+        list.addView(change, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void changePassword(final String text) {
+        change.setEnabled(false);
+        // The next start may write the same files.
+        restart.setEnabled(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String problem = nativeChangePassword(text);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        change.setEnabled(true);
+                        restart.setEnabled(true);
+                        password.setError(problem);
+                        if (problem == null) {
+                            password.setText("");
+                            Toast.makeText(SettingsActivity.this, "Password changed",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** Android's own page has the real switch. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        files.setChecked(Bridges.state(this, "Files") == 1);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         save();
+        if (name != null && name.getError() != null) {
+            Toast.makeText(this, name.getError(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void load() {
         if (desktops.getChildCount() > 0) {
             desktops.check(nativeChosenDesktop() + 1);
+            name.setText(nativeName());
         }
         SharedPreferences preferences = preferences(this);
         display.setChecked(preferences.getBoolean("wireless_display", false));
@@ -146,6 +233,7 @@ public final class SettingsActivity extends Activity {
         // Written before the desktop restarts and reads them.
         if (desktops.getChildCount() > 0) {
             nativeChooseDesktop(desktops.getCheckedRadioButtonId() - 1);
+            name.setError(nativeChooseName(name.getText().toString()));
         }
         preferences(this).edit()
                 .putBoolean("wireless_display", display.isChecked())
@@ -195,6 +283,14 @@ public final class SettingsActivity extends Activity {
         return view;
     }
 
+    private EditText addField(LinearLayout list, String title, int inputType) {
+        add(list, new TextView(this), title, 16, 16);
+        EditText field = new EditText(this);
+        field.setInputType(inputType);
+        list.addView(field);
+        return field;
+    }
+
     private int accentColor() {
         TypedValue value = new TypedValue();
         getTheme().resolveAttribute(android.R.attr.colorAccent, value, true);
@@ -205,9 +301,19 @@ public final class SettingsActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private static native String nativeDesktops(String filesDir);
+    private static native String nativeDesktops(String filesDir, String libraryDir);
 
     private static native int nativeChosenDesktop();
 
     private static native void nativeChooseDesktop(int index);
+
+    private static native String nativeName();
+
+    // These return what is wrong, or null.
+
+    private static native String nativeChooseName(String name);
+
+    private static native String nativeCheckPassword(String password);
+
+    private static native String nativeChangePassword(String password);
 }

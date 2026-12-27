@@ -7,8 +7,9 @@ use egui::{
     lerp, pos2,
     style::HandleShape,
     text::{LayoutJob, TextWrapping},
-    vec2, Align, Align2, Button, Color32, FontId, Frame, Galley, Id, Layout, Margin, Pos2, Rect,
-    Response, RichText, Sense, Slider, Stroke, TextEdit, Ui, Widget,
+    vec2, Align, Align2, Area, Button, Color32, Context, FontId, Frame, Galley, Id, LayerId,
+    Layout, Margin, Order, Popup, PopupCloseBehavior, Pos2, Rect, RectAlign, Response, RichText,
+    Sense, Slider, Stroke, TextEdit, Ui, Widget,
 };
 
 use super::{icons, theme, Shared};
@@ -98,6 +99,16 @@ pub fn segments(ui: &mut Ui, all: &[(&str, &str, bool)], chosen: Option<usize>) 
     clicked
 }
 
+pub fn field(ui: &mut Ui, text: &mut String, hint: &str, secret: bool) -> Response {
+    let field = TextEdit::singleline(text)
+        .hint_text(hint)
+        .password(secret)
+        .background_color(theme::palette(ui.visuals()).paper)
+        .margin(Margin::symmetric(8, 6))
+        .desired_width(200.0);
+    ui.add(field)
+}
+
 /// A field to type what to look for, as wide as it says.
 pub fn search_field(ui: &mut Ui, id: Id, words: &mut String, width: f32) -> Response {
     let field = TextEdit::singleline(words)
@@ -128,16 +139,98 @@ pub fn section(ui: &mut Ui, text: &str) {
 
 /// A line of a sidebar.
 pub fn sidebar_item(ui: &mut Ui, symbol: &str, text: &str, selected: bool) -> Response {
+    sidebar_offer(ui, symbol, text, selected, "")
+}
+
+/// The same for something that isn't there until a click does what `offer` says, unless that is
+/// empty.
+pub fn sidebar_offer(
+    ui: &mut Ui,
+    symbol: &str,
+    text: &str,
+    selected: bool,
+    offer: &str,
+) -> Response {
     let size = vec2(ui.available_width(), 32.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let palette = theme::palette(ui.visuals());
     let color = palette.text;
     ground(ui, &response, rect, color.gamma_multiply(0.55), selected);
+    let (symbol_color, color) = match offer {
+        "" => (palette.link, color),
+        _ => (palette.muted, palette.muted),
+    };
     let at = rect.left_center() + vec2(16.0, 0.0);
-    icons::paint(ui, symbol, at, 18.0, palette.link);
-    let room = rect.with_min_x(rect.left() + 32.0);
+    icons::paint(ui, symbol, at, 18.0, symbol_color);
+    let mut room = rect.with_min_x(rect.left() + 32.0);
+    if !offer.is_empty() {
+        room.max.x -= 8.0;
+        let font = theme::small_font();
+        room.max.x -= self::text(ui, room, Align2::RIGHT_CENTER, offer, font, palette.link) + 8.0;
+    }
     self::text(ui, room, Align2::LEFT_CENTER, text, theme::font(), color);
     response
+}
+
+/// How high a row of tabs is.
+pub const TABS: f32 = 36.0;
+
+/// What was clicked in a row of tabs.
+pub enum TabWish {
+    Show(usize),
+    Close(usize),
+    New,
+}
+
+/// A row of tabs, and a button for a new one. `also` can add something to each.
+pub fn tabs(
+    ui: &Ui,
+    strip: Rect,
+    titles: &[String],
+    active: usize,
+    color: Color32,
+    mut also: impl FnMut(&Ui, usize, Rect),
+) -> Option<TabWish> {
+    let strip = strip.shrink2(vec2(6.0, 0.0));
+    let plus = strip.with_min_x(strip.right() - TABS);
+    let width = (plus.left() - strip.left()) / titles.len() as f32;
+    let mut wish = None;
+    for (index, title) in titles.iter().enumerate() {
+        let left = strip.left() + index as f32 * width;
+        let tab = Rect::from_min_size(pos2(left, strip.top()), vec2(width, TABS));
+        let id = ui.scope_id().with(("tab", index));
+        let response = ui.interact(tab, id, Sense::click());
+        let active = index == active;
+        let shape = tab.shrink2(vec2(2.0, 3.0));
+        ground(ui, &response, shape, color, active);
+        let color = color.gamma_multiply(if active { 0.9 } else { 0.55 });
+        let cross = tab.with_max_x(tab.left() + TABS.min(width));
+        // On a narrow one it would leave no place to choose the tab.
+        let has_cross = active || width > 3.0 * TABS;
+        let margin = if has_cross { TABS } else { 8.0 };
+        let room = tab.shrink2(vec2(margin, 0.0));
+        let (align, font) = (Align2::CENTER_CENTER, theme::small_font());
+        text(ui, room, align, title, font, color);
+        let mut closes = response.middle_clicked();
+        if has_cross {
+            let close = ui.interact(cross, id.with("close"), Sense::click());
+            icons::paint(ui, "close", cross.center(), 12.0, color);
+            closes |= close.clicked() || close.middle_clicked();
+        }
+        if closes {
+            wish = Some(TabWish::Close(index));
+        } else if response.clicked() {
+            wish = Some(TabWish::Show(index));
+        }
+        also(ui, index, shape);
+    }
+    let new = ui.interact(plus, ui.scope_id().with("new tab"), Sense::click());
+    ground(ui, &new, plus.shrink(3.0), color, false);
+    icons::paint(ui, "plus", plus.center(), 15.0, color);
+    if new.clicked() {
+        wish = Some(TabWish::New);
+    }
+    wish
 }
 
 /// A line of a menu.
@@ -147,7 +240,12 @@ pub fn menu_item(ui: &mut Ui, text: &str) -> bool {
 
 /// Without a `symbol` there is no space for one either. `keys` do the same.
 pub fn menu_line(ui: &mut Ui, symbol: Option<&str>, text: &str, keys: &str) -> bool {
-    menu_row(ui, symbol, text, keys, false).clicked()
+    let clicked = menu_row(ui, symbol, text, keys, false).clicked();
+    if clicked {
+        // After a finger there is no pointer, and egui would leave a submenu open.
+        ui.close();
+    }
+    clicked
 }
 
 /// Between lines of a menu that belong together.
@@ -292,6 +390,25 @@ pub fn volume(ui: &mut Ui) {
     });
 }
 
+/// What the user has to look at first, in the middle of what is in sight of a screen, as long as
+/// the popup with this id is open. `add` gets how much height there is.
+pub fn dialog(ctx: &Context, id: Id, sight: Rect, width: f32, add: impl FnOnce(&mut Ui, f32)) {
+    let room = sight.size() - vec2(64.0, 120.0);
+    let middle = RectAlign {
+        parent: Align2::CENTER_CENTER,
+        child: Align2::CENTER_CENTER,
+    };
+    Popup::new(id, ctx.clone(), sight, LayerId::background())
+        .open_memory(None)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .align(middle)
+        .frame(Frame::window(&ctx.global_style()).inner_margin(18))
+        .show(|ui| {
+            ui.set_width(width.min(room.x));
+            add(ui, room.y);
+        });
+}
+
 /// Rows that belong together.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let fill = theme::palette(ui.visuals()).soft;
@@ -335,7 +452,7 @@ pub fn line(ui: &Ui, text: String, font: FontId, color: Color32, room: f32) -> A
     ui.painter().layout_job(line)
 }
 
-/// The same, painted at its place in a rectangle.
+/// The same, painted at its place in a rectangle. Returns how wide it is.
 pub fn text(
     ui: &Ui,
     rect: Rect,
@@ -343,10 +460,12 @@ pub fn text(
     text: impl Into<String>,
     font: FontId,
     color: Color32,
-) {
+) -> f32 {
     let text = line(ui, text.into(), font, color, rect.width());
-    let at = align.align_size_within_rect(text.size(), rect).min;
+    let size = text.size();
+    let at = align.align_size_within_rect(size, rect).min;
     ui.painter().galley(at, text, color);
+    size.x
 }
 
 /// The name below a picture, in up to two lines, which are on `ground`.
@@ -362,6 +481,27 @@ pub fn caption(ui: &Ui, text: String, color: Color32, ground: Color32, at: Pos2,
     ui.painter().galley(at, name, color);
 }
 
+/// Above the windows, for something that takes a while. It is around `center`, but inside `room`.
+pub fn floating_card<R>(
+    ctx: &Context,
+    id: Id,
+    room: Rect,
+    center: Pos2,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let area = Area::new(id).order(Order::Foreground);
+    let area = area.pivot(Align2::CENTER_CENTER).constrain_to(room);
+    let shown = area.fixed_pos(center).show(ctx, |ui| {
+        let frame = Frame::popup(ui.style()).inner_margin(12);
+        let layout = Layout::left_to_right(Align::Center);
+        frame.show(ui, |ui| {
+            ui.allocate_ui_with_layout(vec2(320.0, 32.0), layout, add)
+                .inner
+        })
+    });
+    shown.inner.inner
+}
+
 /// The picture of the app a window belongs to.
 pub fn window_icon(ui: &Ui, shared: &Shared, window: &Window, rect: Rect) {
     let entry = shared.entries.of_window(&window.app_id);
@@ -370,4 +510,12 @@ pub fn window_icon(ui: &Ui, shared: &Shared, window: &Window, rect: Rect) {
         None => (&window.app_id, window.title()),
     };
     pictures::paint(ui.painter(), &[picture], &name, rect);
+}
+
+/// Fingers scroll, and mice drag. Before a finger is down there is no pointer.
+pub fn is_mouse(ctx: &Context) -> bool {
+    let touch = |it: &egui::Event| matches!(it, egui::Event::Touch { .. });
+    ctx.input(|it| {
+        it.pointer.latest_pos().is_some() && !it.any_touches() && !it.events.iter().any(touch)
+    })
 }

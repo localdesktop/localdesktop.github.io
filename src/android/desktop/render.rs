@@ -6,6 +6,8 @@ use std::{
     os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd},
     ptr::{null, null_mut},
     sync::Arc,
+    thread::{self, JoinHandle},
+    time::Instant,
 };
 
 use egui::{
@@ -50,6 +52,7 @@ extern "C" {
     fn eglDestroySurface(display: Egl, surface: Egl) -> u32;
     fn eglMakeCurrent(display: Egl, draw: Egl, read: Egl, context: Egl) -> u32;
     fn eglSwapBuffers(display: Egl, surface: Egl) -> u32;
+    fn eglSwapInterval(display: Egl, interval: i32) -> u32;
     fn eglGetError() -> i32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
     fn eglCreateImageKHR(
@@ -99,20 +102,75 @@ impl Drop for Image {
     }
 }
 
+/// A picture on its way back from the GPU: see `Renderer::shoot`.
+pub struct Shot {
+    size: [usize; 2],
+    pixels: glow::Buffer,
+    /// Tells when it is there. Without it, nothing does.
+    done: Option<OwnedFd>,
+}
+
+/// A picture that is back, in memory of the GPU that any thread can read. It can be slow.
+pub struct Rows {
+    /// Null if there was no memory for it.
+    start: *const Color32,
+    size: [usize; 2],
+}
+
+unsafe impl Send for Rows {}
+
+impl Rows {
+    /// From the top. The GPU counts them from the bottom.
+    pub fn iter(&self) -> impl Iterator<Item = &[Color32]> {
+        let [width, height] = self.size;
+        let rows = (0..height).rev().filter(|_| !self.start.is_null());
+        rows.map(move |row| unsafe {
+            std::slice::from_raw_parts(self.start.add(row * width), width)
+        })
+    }
+
+    pub fn image(&self) -> ColorImage {
+        let mut pixels = self.iter().collect::<Vec<_>>().concat();
+        pixels.resize(self.size[0] * self.size[1], Color32::BLACK);
+        ColorImage::new(self.size, pixels)
+    }
+}
+
+type Develop = Box<dyn FnOnce(Rows) + Send>;
+
+/// Whether the GPU still works on it.
+fn is_pending(done: &OwnedFd) -> bool {
+    poll(&mut [PollFd::new(done, PollFlags::IN)], 0) == Ok(0)
+}
+
+/// The window that shows a screen, which belongs to Android.
+struct Target {
+    screen: i32,
+    window: NativeWindow,
+    /// When it began to draw to it. It has to begin again if that changes, or the next frame may
+    /// still have the old size.
+    size: (i32, i32),
+    surface: Egl,
+    /// `Screen::mode` in the last frame, and when that was.
+    painted: Option<((i32, i32, f32), Instant)>,
+}
+
 pub struct Renderer {
     display: Egl,
     config: Egl,
     context: Egl,
     /// One pixel, for the GPU to work without a window.
     spare: Egl,
-    /// Its window belongs to Android.
-    surface: Option<Egl>,
-    /// Of the window when it began to draw to it. It has to begin again if that changes, or the
-    /// next frame may still have the old size.
-    pub size: (i32, i32),
+    targets: Vec<Target>,
+    /// The surface it draws to right now.
+    current: Egl,
     painter: Painter,
     /// The buffers of clients that the GPU still reads, and what tells when it is done.
     in_use: Vec<(OwnedFd, WlBuffer)>,
+    /// The pictures that the GPU still sends back, and what a thread does with them then.
+    shots: Vec<(Shot, Develop)>,
+    /// The pictures that threads read right now.
+    readers: Vec<(glow::Buffer, JoinHandle<()>)>,
     /// What textures were made from, except for the one with the letters: egui has its picture.
     images: HashMap<TextureId, ImageDelta>,
     max_texture: i32,
@@ -170,11 +228,13 @@ impl Renderer {
                 config,
                 context,
                 spare,
-                surface: None,
-                size: (0, 0),
+                targets: Vec::new(),
+                current: spare,
                 max_texture: painter.gl().get_parameter_i32(glow::MAX_TEXTURE_SIZE),
                 painter,
                 in_use: Vec::new(),
+                shots: Vec::new(),
+                readers: Vec::new(),
                 images: HashMap::new(),
                 is_lost: false,
             })
@@ -185,25 +245,56 @@ impl Renderer {
         self.max_texture as usize
     }
 
-    /// Draw to this window from now on. Without one, let go of the last, which Android is about to
-    /// take away.
-    pub fn show_on(&mut self, window: Option<&NativeWindow>) {
-        unsafe {
-            eglMakeCurrent(self.display, self.spare, self.spare, self.context);
-            if let Some(old) = self.surface.take() {
-                eglDestroySurface(self.display, old);
+    /// Draw to these windows from now on, each with the id of its screen. Let go of all others,
+    /// which Android is about to take away.
+    pub fn show_on(&mut self, windows: &[(i32, NativeWindow)]) {
+        let size = |it: &NativeWindow| (it.width(), it.height());
+        let stays = |it: &Target| {
+            let mut windows = windows.iter();
+            windows
+                .any(|(id, window)| (*id, window, size(window)) == (it.screen, &it.window, it.size))
+        };
+        let (kept, old) = self.targets.drain(..).partition(stays);
+        self.targets = kept;
+        for target in old {
+            self.draw_to(self.spare);
+            unsafe { eglDestroySurface(self.display, target.surface) };
+        }
+        for (screen, window) in windows {
+            if self.targets.iter().any(|it| it.screen == *screen) {
+                continue;
             }
-            let Some(window) = window else { return };
-            self.size = (window.width(), window.height());
-            let window = window.ptr().as_ptr().cast();
-            let surface =
-                eglCreateWindowSurface(self.display, self.config, window, [NONE].as_ptr());
-            if surface.is_null()
-                || eglMakeCurrent(self.display, surface, surface, self.context) == 0
-            {
+            let native = window.ptr().as_ptr().cast();
+            let surface = unsafe {
+                eglCreateWindowSurface(self.display, self.config, native, [NONE].as_ptr())
+            };
+            if surface.is_null() {
                 self.failed("Failed to draw to a window");
+                continue;
             }
-            self.surface = Some(surface).filter(|it| !it.is_null());
+            self.targets.push(Target {
+                screen: *screen,
+                window: window.clone(),
+                size: size(window),
+                surface,
+                painted: None,
+            });
+        }
+        // Displays refresh at different times, and waiting for one after the other takes too long.
+        let interval = (self.targets.len() == 1) as i32;
+        for surface in self.targets.iter().map(|it| it.surface).collect::<Vec<_>>() {
+            self.draw_to(surface);
+            unsafe { eglSwapInterval(self.display, interval) };
+        }
+    }
+
+    fn draw_to(&mut self, surface: Egl) {
+        if self.current == surface {
+            return;
+        }
+        self.current = surface;
+        if unsafe { eglMakeCurrent(self.display, surface, surface, self.context) } == 0 {
+            self.failed("Failed to draw to a window");
         }
     }
 
@@ -219,11 +310,20 @@ impl Renderer {
         if !std::mem::take(&mut self.is_lost) {
             return false;
         }
+        for (_, reader) in self.readers.drain(..) {
+            let _ = reader.join();
+        }
+        for (shot, develop) in self.shots.drain(..) {
+            develop(Rows {
+                start: null(),
+                size: shot.size,
+            });
+        }
         self.painter.destroy();
-        let surface = self.surface.unwrap_or(self.spare);
+        self.current = self.spare;
         (self.context, self.painter) = unsafe {
             eglDestroyContext(self.display, self.context);
-            start(self.display, self.config, surface).expect("Failed to start the GPU again")
+            start(self.display, self.config, self.spare).expect("Failed to start the GPU again")
         };
         self.load(TextureId::default(), &ctx.fonts(|it| it.image()));
         for (id, image) in &self.images {
@@ -233,7 +333,22 @@ impl Renderer {
     }
 
     pub fn is_showing(&self) -> bool {
-        self.surface.is_some()
+        !self.targets.is_empty()
+    }
+
+    fn target(&self, screen: i32) -> Option<&Target> {
+        self.targets.iter().find(|it| it.screen == screen)
+    }
+
+    /// Whether it still draws to the window at that size.
+    pub fn fits(&self, screen: i32, window: &NativeWindow) -> bool {
+        let size = self.target(screen).map(|it| it.size);
+        size == Some((window.width(), window.height()))
+    }
+
+    /// The last frame of a screen: see `Target`.
+    pub fn painted(&self, screen: i32) -> Option<((i32, i32, f32), Instant)> {
+        self.target(screen)?.painted
     }
 
     pub fn update_textures(&mut self, new: &mut TexturesDelta) {
@@ -255,32 +370,106 @@ impl Renderer {
         self.set(id, ImageDelta::full(image.clone(), TextureOptions::LINEAR));
     }
 
-    /// The pixels of what a client drew.
-    pub fn read(&self, picture: Picture) -> ColorImage {
-        let gl = self.painter.gl();
-        let (width, height) = picture.size;
-        let mut bytes = vec![0; (width * height * 4) as usize];
-        unsafe {
-            let buffer = gl.create_framebuffer().expect("Out of GPU memory");
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(buffer));
-            gl.framebuffer_texture_2d(
-                glow::READ_FRAMEBUFFER,
+    /// Draw something and then `top` where nobody sees it, and have the GPU send it back. It
+    /// doesn't wait for that. The size is in pixels.
+    pub fn shoot(
+        &mut self,
+        shapes: &[ClippedPrimitive],
+        top: Option<ClippedPrimitive>,
+        size: [u32; 2],
+        scale: f32,
+    ) -> Shot {
+        const FULL: &str = "Out of GPU memory";
+        let gl = self.painter.gl().clone();
+        let [width, height] = size.map(|it| it as i32);
+        let pixels = unsafe {
+            let frame = gl.create_framebuffer().expect(FULL);
+            let canvas = gl.create_renderbuffer().expect(FULL);
+            let pixels = gl.create_buffer().expect(FULL);
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(canvas));
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, width, height);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(frame));
+            gl.framebuffer_renderbuffer(
+                glow::FRAMEBUFFER,
                 glow::COLOR_ATTACHMENT0,
-                glow::TEXTURE_2D,
-                self.painter.texture(picture.texture),
-                0,
+                glow::RENDERBUFFER,
+                Some(canvas),
             );
-            let into = PixelPackData::Slice(Some(&mut bytes));
+            self.painter.clear(size, [0.0; 4]);
+            self.painter.paint_primitives(size, scale, shapes);
+            self.painter.paint_primitives(size, scale, top.as_slice());
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, Some(pixels));
+            gl.buffer_data_size(
+                glow::PIXEL_PACK_BUFFER,
+                width * height * 4,
+                glow::STREAM_READ,
+            );
+            let into = PixelPackData::BufferOffset(0);
             gl.read_pixels(0, 0, width, height, glow::RGBA, glow::UNSIGNED_BYTE, into);
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
-            gl.delete_framebuffer(buffer);
-        }
-        let color = |it: &[u8]| {
-            let alpha = if picture.opaque { 255 } else { it[3] };
-            Color32::from_rgba_premultiplied(it[2], it[1], it[0], alpha)
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(frame);
+            gl.delete_renderbuffer(canvas);
+            pixels
         };
-        let pixels = bytes.chunks_exact(4).map(color).collect();
-        ColorImage::new([width as usize, height as usize], pixels)
+        Shot {
+            size: [width as usize, height as usize],
+            pixels,
+            done: self.fence(),
+        }
+    }
+
+    /// The picture. This waits for the GPU.
+    pub fn develop_now(&self, shot: Shot) -> ColorImage {
+        let image = self.rows(&shot).image();
+        self.forget(shot.pixels);
+        image
+    }
+
+    /// Have a thread do this with the picture once the GPU is done.
+    pub fn develop(&mut self, shot: Shot, develop: impl FnOnce(Rows) + Send + 'static) {
+        self.shots.push((shot, Box::new(develop)));
+    }
+
+    /// `wait` gets what tells when the GPU is done with a picture.
+    pub fn develop_shots(&mut self, mut wait: impl FnMut(BorrowedFd)) {
+        let readers = std::mem::take(&mut self.readers).into_iter();
+        let (read, readers) = readers.partition(|(_, it)| it.is_finished());
+        self.readers = readers;
+        for (pixels, _) in read {
+            self.forget(pixels);
+        }
+        for (shot, develop) in std::mem::take(&mut self.shots) {
+            if let Some(done) = shot.done.as_ref().filter(|it| is_pending(it)) {
+                wait(done.as_fd());
+                self.shots.push((shot, develop));
+            } else {
+                let rows = self.rows(&shot);
+                let reader = thread::spawn(move || develop(rows));
+                self.readers.push((shot.pixels, reader));
+            }
+        }
+    }
+
+    /// They can be read until `forget`.
+    fn rows(&self, shot: &Shot) -> Rows {
+        let (gl, kind) = (self.painter.gl(), glow::PIXEL_PACK_BUFFER);
+        let length = shot.size[0] * shot.size[1] * 4;
+        let start = unsafe {
+            gl.bind_buffer(kind, Some(shot.pixels));
+            let start = gl.map_buffer_range(kind, 0, length as i32, glow::MAP_READ_BIT);
+            gl.bind_buffer(kind, None);
+            start
+        };
+        Rows {
+            start: start.cast(),
+            size: shot.size,
+        }
+    }
+
+    fn forget(&self, pixels: glow::Buffer) {
+        // That also takes it out of our memory.
+        unsafe { self.painter.gl().delete_buffer(pixels) };
     }
 
     pub fn free_textures(&mut self, old: impl IntoIterator<Item = TextureId>) {
@@ -290,15 +479,21 @@ impl Renderer {
         }
     }
 
-    /// `top` is on top of the shapes.
+    /// Positions are relative to the corner of the screen. `top` is on top of the shapes.
     pub fn paint(
         &mut self,
-        screen: Screen,
+        screen: &Screen,
         shapes: &[ClippedPrimitive],
         top: Option<ClippedPrimitive>,
     ) {
-        let Some(surface) = self.surface else { return };
-        let size = [self.size.0 as u32, self.size.1 as u32];
+        let mut targets = self.targets.iter_mut();
+        let Some(target) = targets.find(|it| it.screen == screen.id) else {
+            return;
+        };
+        target.painted = Some((screen.mode(), Instant::now()));
+        let (surface, size) = (target.surface, target.size);
+        let size = [size.0 as u32, size.1 as u32];
+        self.draw_to(surface);
         self.painter.clear(size, [0.0, 0.0, 0.0, 1.0]);
         self.painter.paint_primitives(size, screen.scale, shapes);
         self.painter
@@ -348,18 +543,21 @@ impl Renderer {
         }
     }
 
-    /// The GPU may still read it for the last frame.
-    fn give_back(&mut self, buffer: WlBuffer) {
+    /// Tells when the GPU has done all it was asked for until now.
+    fn fence(&self) -> Option<OwnedFd> {
         const NATIVE_FENCE: u32 = 0x3144;
-        let done = unsafe {
+        unsafe {
             let fence = eglCreateSyncKHR(self.display, NATIVE_FENCE, null());
             self.painter.gl().flush();
             let done = eglDupNativeFenceFDANDROID(self.display, fence);
             eglDestroySyncKHR(self.display, fence);
-            done
-        };
-        if done >= 0 {
-            let done = unsafe { OwnedFd::from_raw_fd(done) };
+            (done >= 0).then(|| OwnedFd::from_raw_fd(done))
+        }
+    }
+
+    /// The GPU may still read it for the last frame.
+    fn give_back(&mut self, buffer: WlBuffer) {
+        if let Some(done) = self.fence() {
             self.in_use.push((done, buffer));
         } else {
             unsafe { self.painter.gl().finish() };
@@ -370,7 +568,7 @@ impl Renderer {
     /// Give back what the GPU has read by now. `wait` gets what tells when it has read the others.
     pub fn give_back_read(&mut self, mut wait: impl FnMut(BorrowedFd)) {
         self.in_use.retain(|(done, buffer)| {
-            let reads = poll(&mut [PollFd::new(done, PollFlags::IN)], 0) == Ok(0);
+            let reads = is_pending(done);
             if reads {
                 wait(done.as_fd());
             } else {

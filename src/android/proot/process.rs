@@ -1,5 +1,6 @@
-use super::{account::Account, desktops, setup::open_asset};
+use super::{account::Account, desktops};
 use crate::android::{
+    camera, controllers,
     desktop::{
         gpu::{chip_for_mesa, has_gpu, GPU},
         UDMABUF,
@@ -7,13 +8,9 @@ use crate::android::{
     utils::application_context::get_application_context,
 };
 use crate::core::config;
-use android_activity::AndroidApp;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, ExitStatus, Stdio};
-
-const SUPPORT_CHECK_BINARY: &str = "ld-linux-aarch64.so.1";
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 /// Files that Android hides from apps: where ours are, which they stand for and what they say.
 pub const FAKE_FILES: &[(&str, &str, &str)] = &[
@@ -36,6 +33,9 @@ pub const FAKE_FILES: &[(&str, &str, &str)] = &[
         "/proc/vmstat",
         "nr_free_pages 1743136\nnr_zone_inactive_anon 179281\nnr_zone_active_anon 7183\n",
     ),
+    // The ids of files whose owner a user namespace doesn't know.
+    ("proc/.overflowuid", "/proc/sys/kernel/overflowuid", "65534\n"),
+    ("proc/.overflowgid", "/proc/sys/kernel/overflowgid", "65534\n"),
     ("proc/.sysctl_entry_cap_last_cap", "/proc/sys/kernel/cap_last_cap", "40\n"),
     (
         "proc/.sysctl_inotify_max_user_watches",
@@ -58,29 +58,14 @@ fn proot() -> Command {
     process
 }
 
-/// Whether PRoot works on this device. Tried with a program of our own, before anything is
-/// downloaded.
-pub fn is_supported(android_app: &AndroidApp) -> bool {
-    let data_dir = &get_application_context().data_dir;
-    let probe = || -> io::Result<bool> {
-        let asset = open_asset(android_app, SUPPORT_CHECK_BINARY);
-        let program = data_dir.join(SUPPORT_CHECK_BINARY);
-        fs::write(&program, asset.ok_or(io::ErrorKind::NotFound)?.buffer()?)?;
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
-        let output = proot()
-            .arg("-r")
-            .arg(data_dir)
-            .args(["-w", "/"])
-            .arg(format!("/{SUPPORT_CHECK_BINARY}"))
-            .arg("--help")
-            .output()?;
-        log::info!("PRoot support check: {output:?}");
-        Ok(output.status.success())
-    };
-    let supported = probe().unwrap_or_else(|error| {
-        log::info!("PRoot support check failed: {error}");
-        false
-    });
+/// Whether PRoot works on this device. Tried with a program of Android, before anything is
+/// downloaded. It is in our folder, as those of Linux will be.
+pub fn is_supported() -> bool {
+    let program = get_application_context().data_dir.join("true");
+    let output = fs::copy("/system/bin/toybox", &program)
+        .and_then(|_| proot().args(["-r", "/"]).arg(&program).output());
+    log::info!("PRoot support check: {output:?}");
+    let supported = output.is_ok_and(|it| it.status.success());
     if !supported {
         log::error!("Device Unsupported");
     }
@@ -98,15 +83,15 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
             "--bind=/dev",
             "--bind=/proc",
             "--bind=/sys",
-            "--bind=/system/fonts",
+            // For nearly every script, and where the sandboxes of browsers let programs read.
+            "--bind=/system/fonts:/usr/share/fonts/android",
         ])
-        .arg(format!("--bind={root}/tmp:/dev/shm"));
-    if get_application_context().permission_all_files_access {
-        process
-            .arg("--bind=/sdcard:/android")
-            .arg(format!("--bind=/sdcard:{home}/Android"));
-    }
-    process
+        .arg(format!("--bind={root}/tmp:/dev/shm"))
+        // Android checks on every call whether we may, so this works as soon as the user agrees.
+        .arg("--bind=/sdcard:/android")
+        .arg(format!("--bind=/sdcard:{home}/Android"))
+        // SD cards and USB sticks.
+        .args(["--bind=/storage", "--bind=/mnt/media_rw"])
         .arg("--bind=/dev/urandom:/dev/random")
         .arg("--bind=/proc/self/fd:/dev/fd")
         .arg("--bind=/proc/self/fd/0:/dev/stdin")
@@ -121,6 +106,7 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
     } else if desktops::chosen().command.is_some() {
         process.arg(format!("--bind={UDMABUF}:/dev/udmabuf"));
     }
+    process.args(camera::binds()).args(controllers::binds());
     for (fake, real, _) in FAKE_FILES {
         process.arg(format!("--bind={root}/{fake}:{real}"));
     }
@@ -137,9 +123,12 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
         // Android SELinux blocks open("/proc/self/fd/N", O_RDONLY) on memfd, so Firefox's
         // parent falls back to /dev/shm while content processes skip that probe and check
         // memfd seals (F_GET_SEALS), crashing every tab since Mozilla Bug 2045119.
-        .arg("MOZ_SHM_NO_SEALS=1");
+        .arg("MOZ_SHM_NO_SEALS=1")
+        // libudev has to believe that our `/sys/class/input` is the kernel's.
+        .arg("SYSTEMD_DEVICE_VERIFY_SYSFS=0");
     if user.is_some() {
-        process.args(["runuser", "-u", name, "--"]);
+        // Unlike runuser, it doesn't stay as one more process: see `session::LIMIT`.
+        process.args(["chroot", &format!("--userspec={name}"), "/"]);
     }
     process.args(["sh", "-c", command]);
     process
@@ -148,6 +137,11 @@ pub fn arch(command: &str, user: Option<&Account>) -> Command {
 /// Run it to the end, and pass on every line it prints.
 pub fn run_logged(mut process: Command, log: impl Fn(String)) -> io::Result<ExitStatus> {
     let mut child = process.stdout(Stdio::piped()).spawn()?;
+    read_lines(&mut child, log)?;
+    child.wait()
+}
+
+pub fn read_lines(child: &mut Child, log: impl Fn(String)) -> io::Result<()> {
     if let Some(output) = child.stdout.take() {
         for line in BufReader::new(output).split(b'\n') {
             log(String::from_utf8_lossy(&line?)
@@ -155,5 +149,5 @@ pub fn run_logged(mut process: Command, log: impl Fn(String)) -> io::Result<Exit
                 .to_string());
         }
     }
-    child.wait()
+    Ok(())
 }

@@ -123,7 +123,7 @@ public final class WirelessDisplayService extends Service {
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         Intent stop = new Intent(this, WirelessDisplayService.class).setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE);
-        return builder.setSmallIcon(getApplicationInfo().icon)
+        return builder.setSmallIcon(Notices.icon(this))
                 .setContentTitle(WirelessDisplay.clientConnected
                         ? "Wireless display connected" : "Wireless display ready")
                 .setContentText(text)

@@ -5,13 +5,14 @@ use std::{
     os::fd::{AsFd, BorrowedFd, OwnedFd},
     ptr::{null_mut, NonNull},
     sync::{Arc, Mutex, OnceLock, PoisonError},
+    time::Instant,
 };
 
 use egui::{emath::TSTransform, pos2, vec2, Pos2, Rect, TextureId, Vec2};
 use rustix::{
     event::{poll, PollFd, PollFlags},
     fs::{fstat, memfd_create, seek, MemfdFlags, SeekFrom},
-    io::write,
+    io::{pwrite, write},
     mm::{mmap, munmap, MapFlags, ProtFlags},
     time::{clock_gettime, ClockId},
 };
@@ -42,7 +43,11 @@ use wayland_server::{
 };
 
 use super::{dmabuf::sync, Inert, Server};
-use crate::android::desktop::{dbus::menus::Source, render::Image, windows::WindowId};
+use crate::android::desktop::{
+    dbus::menus::Source,
+    render::{Image, Rows},
+    windows::WindowId,
+};
 
 /// Left, top, right and bottom, in the pixels of a buffer.
 pub type Area = [i32; 4];
@@ -140,6 +145,19 @@ impl Buffer {
             sync(&self.file, false);
         }
         Some(result)
+    }
+
+    /// Draw to it for the client, blue first.
+    pub(super) fn write(&self, picture: Rows) {
+        for (index, row) in picture.iter().enumerate() {
+            let row = row.iter().map(|it| [it.b(), it.g(), it.r(), 255]);
+            let start = self.offset + index * self.stride as usize * 4;
+            let _ = pwrite(
+                &self.file,
+                row.collect::<Vec<_>>().as_flattened(),
+                start as u64,
+            );
+        }
     }
 
     /// The GPU still draws it: what tells when it is done.
@@ -241,7 +259,7 @@ pub struct Picture {
 }
 
 pub struct Surface {
-    pub(super) id: WlSurface,
+    pub id: WlSurface,
     pub(super) pending: Changes,
     /// What a synced child committed, until its parent commits.
     committed: Changes,
@@ -273,6 +291,8 @@ pub struct Surface {
     pub(super) xdg_configured: Option<u32>,
     /// It wants a title bar from us.
     pub decorated: bool,
+    /// The screen its client was told it is on.
+    pub(super) on: Option<i32>,
     /// Where its app tells the menus of this window.
     pub menus: Option<Source>,
 }
@@ -301,6 +321,7 @@ impl Surface {
             fractional_scale: None,
             xdg_configured: None,
             decorated: false,
+            on: None,
             menus: None,
         }
     }
@@ -408,6 +429,9 @@ impl Server {
         let moved = surface.apply();
         let has_pixels = surface.has_pixels();
         self.stale_layout |= moved;
+        if moved || surface.buffer.is_some() {
+            self.changed_at = Instant::now();
+        }
         self.new_callbacks |= !surface.callbacks.is_empty();
         let children = surface.stack.clone();
         let role = surface.role.clone();
@@ -417,11 +441,7 @@ impl Server {
             }
         }
         if has_pixels && !had_pixels {
-            for output in &self.seat.outputs {
-                if output.id().same_client_as(&id.id()) {
-                    id.enter(output);
-                }
-            }
+            self.announce_screen(id);
         }
         match role {
             Role::Window(window) => self.commit_window(window),
@@ -483,6 +503,19 @@ impl Server {
             unfinished.map(&mut wait).is_none()
         });
         ready.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Their pictures are gone from the GPU. Apps draw everything again when the scale changes.
+    pub fn draw_again(&mut self) {
+        self.dropped_pictures.clear();
+        for surface in self.surfaces.values_mut() {
+            surface.picture = None;
+        }
+        for by in [1.0, -1.0] {
+            self.screens.iter_mut().for_each(|it| it.scale += by);
+            self.announce_screens();
+        }
+        self.stale_layout = true;
     }
 
     /// The screen shows what they drew: these surfaces may draw their next frame.

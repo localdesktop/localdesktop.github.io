@@ -67,7 +67,12 @@ pub fn usual(is_terminal: bool) -> Vec<Menu> {
 }
 
 pub fn edit_in_terminal() -> Menu {
-    let edit = [("Copy", "Ctrl+Shift+C"), ("Paste", "Ctrl+Shift+V")];
+    let edit = [
+        ("Copy", "Ctrl+Shift+C"),
+        ("Paste", "Ctrl+Shift+V"),
+        ("", ""),
+        ("Find", "Ctrl+Shift+F"),
+    ];
     menu("Edit", &edit)
 }
 

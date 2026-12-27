@@ -16,6 +16,7 @@ import android.graphics.drawable.Drawable;
 import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -147,6 +148,9 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            ClipboardProvider.look(activity);
+        }
         // Capture ends whenever the window loses focus, e.g. to the notification shade.
         if (hasFocus && mouseAttached && Build.VERSION.SDK_INT >= 26) {
             View focused = getWindow().getDecorView().findFocus();
@@ -185,8 +189,12 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             return super.dispatchKeyEvent(event);
         }
-        forwardKey(event);
-        return true;
+        return forwardKey(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return Controllers.take(event) || super.dispatchGenericMotionEvent(event);
     }
 
     @Override
@@ -236,12 +244,16 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
     }
 
     private boolean onMouse(MotionEvent event) {
-        // A captured mouse reports how far it moved, batched since the last event.
-        float dx = event.getX();
-        float dy = event.getY();
+        // A captured mouse reports how far it moved, batched since the last event. A touchpad reports
+        // where the finger is, and that in other axes.
+        boolean pad = event.isFromSource(InputDevice.SOURCE_TOUCHPAD);
+        int x = pad ? MotionEvent.AXIS_RELATIVE_X : MotionEvent.AXIS_X;
+        int y = pad ? MotionEvent.AXIS_RELATIVE_Y : MotionEvent.AXIS_Y;
+        float dx = event.getAxisValue(x);
+        float dy = event.getAxisValue(y);
         for (int i = 0; i < event.getHistorySize(); i++) {
-            dx += event.getHistoricalX(i);
-            dy += event.getHistoricalY(i);
+            dx += event.getHistoricalAxisValue(x, i);
+            dy += event.getHistoricalAxisValue(y, i);
         }
         float scrollX = 0;
         float scrollY = 0;
@@ -251,7 +263,7 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
             scrollX = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
             scrollY = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
         }
-        ExternalDisplay.nativeOnPointer(dx, dy, true, event.getButtonState(), scrollX, scrollY);
+        ExternalDisplay.nativeOnPointer(Display.INVALID_DISPLAY, dx, dy, event.getButtonState(), scrollX, scrollY);
         return true;
     }
 
@@ -532,18 +544,20 @@ final class TrackpadControls extends Dialog implements InputManager.InputDeviceL
         }
     }
 
-    /** Passes a key on to the desktop, from the Android keyboard or one typing on the monitor. */
-    static void forwardKey(KeyEvent event) {
-        // Apps on the desktop repeat held keys themselves.
-        if (event.getRepeatCount() > 0) {
-            return;
+    /**
+     * Passes a key on to the desktop, from the Android keyboard or one typing on the monitor.
+     * Returns whether it isn't Android's.
+     */
+    static boolean forwardKey(KeyEvent event) {
+        int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) {
+            return true;
         }
-        if (event.getAction() == KeyEvent.ACTION_DOWN || event.getAction() == KeyEvent.ACTION_UP) {
-            nativeOnKey(event.getAction() == KeyEvent.ACTION_DOWN, event.getKeyCode(),
-                    event.getScanCode(), event.getEventTime());
-        }
+        return nativeOnKey(event.getDeviceId(), action == KeyEvent.ACTION_DOWN,
+                event.getRepeatCount() > 0, event.getKeyCode(), event.getScanCode(),
+                event.getEventTime());
     }
 
-    private static native void nativeOnKey(
-            boolean down, int keyCode, int scanCode, long time);
+    private static native boolean nativeOnKey(
+            int device, boolean down, boolean repeats, int keyCode, int scanCode, long time);
 }

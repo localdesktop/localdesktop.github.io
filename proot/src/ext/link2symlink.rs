@@ -17,14 +17,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::iter::successors;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{symlink, MetadataExt};
 use std::path::{Path, PathBuf};
 
 use crate::arch::nr;
 use crate::config::Config;
 use crate::ctx::Ctx;
 use crate::errno::{Errno, Result};
-use crate::ext::fake_id0::{Meta, MetaPath};
+use crate::ext::fake_id0::MetaPath;
 use crate::path;
 use crate::syscall::{PathArg, Syscall};
 use crate::tracee::Tracee;
@@ -37,7 +37,7 @@ const UPGRADED: &str = "upgraded";
 /// Prefixes of hidden names in the older format. Versions 3.0.0 and 3.0.1 used the second one.
 const OLD_PREFIXES: [&[u8]; 2] = [b".proot.l2s.", b".l2s."];
 
-const DELETED_SUFFIX: &[u8] = b" (deleted)";
+const O_TMPFILE: u64 = libc::O_TMPFILE as u64;
 /// How many opened files [`Global`] remembers.
 const MAX_OPENED: usize = 4096;
 
@@ -63,6 +63,8 @@ pub fn enter(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
         (nr::RENAMEAT2, Some(old), Some(new)) if sc.args[4] == 0 => {
             rename(cfg, &old.host, &new.host)
         }
+        // It couldn't get a name later. Without it programs take a file that has one.
+        (nr::OPENAT, ..) if sc.args[2] & O_TMPFILE == O_TMPFILE => return Err(Errno::ENOTSUP),
         (nr::OPENAT | nr::OPENAT2, Some(name), _) if is_linked(cfg, &name.host) => {
             let opened = &mut ctx.ext.link2symlink.opened;
             if opened.len() == MAX_OPENED {
@@ -112,53 +114,11 @@ fn link(cfg: &Config, t: &Tracee, old: &PathArg, new: &Path, follow: bool) -> Re
     if !follow {
         return make_link(cfg, &old.host, new);
     }
-    if let Some(copied) = link_deleted_proc_fd(t, old, new) {
-        return copied;
-    }
     // `/proc/self/fd/N` of a named file: link that file.
     let named = proc_fd_path(t, old.host.as_os_str().as_bytes())
         .and_then(|proc| fs::read_link(proc).ok())
         .filter(|file| file.starts_with(&cfg.rootfs));
     make_link(cfg, named.as_deref().unwrap_or(&old.host), new)
-}
-
-/// `linkat("/proc/self/fd/N", path, AT_SYMLINK_FOLLOW)` on an unlinked file (`O_TMPFILE`):
-/// there is nothing to link to, so the content is copied. `None` when `old` isn't such a file.
-fn link_deleted_proc_fd(t: &Tracee, old: &PathArg, new: &Path) -> Option<Result<()>> {
-    let proc = proc_fd_path(t, old.host.as_os_str().as_bytes())
-        .or_else(|| proc_fd_path(t, old.guest_raw.as_os_str().as_bytes()))?;
-    let target = fs::read_link(&proc).ok()?;
-    if !target.as_os_str().as_bytes().ends_with(DELETED_SUFFIX) {
-        return None;
-    }
-    let meta = fs::metadata(&proc).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let src = File::open(&proc).ok()?;
-    let mode = meta.mode() & 0o777;
-    let copied = copy_to_new(src, new, mode).map_err(Errno::from);
-    if copied.is_ok() {
-        let cred = &t.ext.fake_id0.cred;
-        if let Some(m) = MetaPath::of(new) {
-            let _ = m.write(&Meta {
-                mode,
-                uid: cred.uid.fs,
-                gid: cred.gid.fs,
-            });
-        }
-    }
-    Some(copied)
-}
-
-fn copy_to_new(mut src: File, path: &Path, mode: u32) -> io::Result<()> {
-    let mut dst = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)?;
-    io::copy(&mut src, &mut dst)?;
-    Ok(())
 }
 
 /// Host path of the tracee's `/proc/{self,thread-self,PID}/fd/N`.

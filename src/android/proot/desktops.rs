@@ -28,8 +28,18 @@ pub const DESKTOPS: &[Desktop] = &[
         id: "localdesktop",
         name: "Local Desktop",
         about: "Fast",
-        packages: &["kate", "okular", "gwenview", "ark", "kcalc", "breeze"],
-        download: 173,
+        packages: &[
+            "kate",
+            "okular",
+            "gwenview",
+            "ark",
+            "kcalc",
+            "breeze",
+            // For the screen in calls: see `portal::install`.
+            "wireplumber",
+            "xdg-desktop-portal-wlr",
+        ],
+        download: 174,
         environment: "WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland \
             XDG_CURRENT_DESKTOP=LocalDesktop QT_QPA_PLATFORMTHEME=kde KDE_SESSION_VERSION=6 \
             QT_PLUGIN_PATH=/usr/lib/qt6/plugins/kiconthemes6 \

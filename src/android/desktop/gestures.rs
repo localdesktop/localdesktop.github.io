@@ -20,6 +20,8 @@ pub enum TouchMode {
     Scroll,
     /// Two fingers moved apart or together.
     Pinch,
+    /// As a trackpad: three fingers moved sideways.
+    Swipe,
     /// As a trackpad: one finger moved past touch slop, so it moves the cursor.
     Move,
     /// Long-press timeout elapsed without moving; no button sent yet.
@@ -33,10 +35,15 @@ pub enum Gesture {
     Down(Pos2),
     /// The finger moved after a long press.
     Drag(Pos2),
-    /// Fingers scrolled this far.
-    Scroll(Vec2),
+    /// Fingers scrolled this far, on the screen or on a touchpad.
+    Scroll {
+        by: Vec2,
+        on_pad: bool,
+    },
     /// The distance of the fingers grew by this factor.
     Pinch(f32),
+    /// To the virtual desktop that is this many to the right.
+    Swipe(isize),
     /// The last finger lifted.
     Up {
         /// What the gesture had been resolved to by then.
@@ -102,8 +109,9 @@ impl Touches {
     ///
     /// On the screen the pointer is where the finger is: a tap clicks, a long press is a right
     /// click, or a drag once it moves, and moving scrolls. As a trackpad one finger moves the
-    /// cursor, taps click, two fingers scroll, and moving after a long press drags. On both, a tap
-    /// with two fingers is a right click, and they zoom when they move apart or together.
+    /// cursor, taps click, two fingers scroll, three go sideways to the next virtual desktop, and
+    /// moving after a long press drags. On both, a tap with two fingers is a right click, and they
+    /// zoom when they move apart or together.
     pub fn resolve(
         &mut self,
         phase: TouchPhase,
@@ -120,7 +128,11 @@ impl Touches {
                 if self.fingers.len() == 1 {
                     self.mode = TouchMode::Undecided;
                     self.down = Some((at, Instant::now()));
-                    return (!trackpad).then_some(Gesture::Down(at));
+                    return Some(match trackpad {
+                        // Something else may be under the pointer by now.
+                        true => Gesture::Motion(Vec2::ZERO),
+                        false => Gesture::Down(at),
+                    });
                 }
                 if self.mode == TouchMode::LongPress {
                     // Could still be a two-finger tap, until the fingers move together.
@@ -130,11 +142,27 @@ impl Touches {
             }
             TouchPhase::Move => {
                 let last = std::mem::replace(self.fingers.get_mut(&id)?, at);
+                // Android tells of one after the other. Until the last, it looks like a pinch.
+                if self.fingers.keys().any(|it| *it > id) {
+                    return None;
+                }
                 let center = self.centroid();
                 let past_slop = self.down.is_some_and(|(it, _)| it.distance(at) > self.slop);
-                // Scrolling starts from here, so what the fingers moved until now doesn't arrive as
-                // one jump.
-                let gathers = !matches!(self.mode, TouchMode::Scroll | TouchMode::Pinch);
+                let gathers = !matches!(
+                    self.mode,
+                    TouchMode::Scroll | TouchMode::Pinch | TouchMode::Swipe
+                );
+                let by = center - self.center;
+                // Scrolling starts after the slop, or it would begin with a jump.
+                let start = self.center + by * (self.slop / by.length()).min(1.0);
+                let sideways = trackpad && self.fingers.len() == 3 && by.x.abs() > by.y.abs();
+                if sideways && gathers {
+                    if by.x.abs() <= self.slop * 2.0 {
+                        return None;
+                    }
+                    self.mode = TouchMode::Swipe;
+                    return Some(Gesture::Swipe(-by.x.signum() as isize));
+                }
                 if self.fingers.len() > 1 && gathers {
                     if (self.distance() - self.spread).abs() > self.slop * 2.0 {
                         self.mode = TouchMode::Pinch;
@@ -144,13 +172,13 @@ impl Touches {
                         return None;
                     }
                     self.mode = TouchMode::Scroll;
-                    self.center = center;
+                    self.center = start;
                 } else if past_slop {
                     match self.mode {
                         TouchMode::Undecided if trackpad => self.mode = TouchMode::Move,
                         TouchMode::Undecided => {
                             self.mode = TouchMode::Scroll;
-                            self.center = center;
+                            self.center = start;
                         }
                         TouchMode::LongPress => self.mode = TouchMode::Drag,
                         _ => {}
@@ -159,7 +187,8 @@ impl Touches {
                 match self.mode {
                     TouchMode::Scroll => {
                         let by = center - std::mem::replace(&mut self.center, center);
-                        (by != Vec2::ZERO).then_some(Gesture::Scroll(by))
+                        let on_pad = trackpad;
+                        (by != Vec2::ZERO).then_some(Gesture::Scroll { by, on_pad })
                     }
                     TouchMode::Pinch if self.fingers.len() == 2 => {
                         let spread = self.distance();

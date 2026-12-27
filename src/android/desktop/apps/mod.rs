@@ -1,17 +1,27 @@
 //! The apps that come with the desktop. They run in this process, not in Linux.
 
+mod agents;
+mod extensions;
 pub mod files;
-mod settings;
+pub mod settings;
 mod terminal;
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use egui::{vec2, Color32, Context, Ui, Vec2};
 
 use super::{
     menus::Menu,
+    session::quote,
     shell::{layout::Chrome, Shared},
 };
+
+/// An interactive shell ends with the code of what ran last in it, which would keep the window.
+pub const SHELL: &str = "\"$SHELL\"; true";
 
 pub trait App {
     /// Draw all of the window's content, and react to the user.
@@ -29,9 +39,20 @@ pub trait App {
         Vec::new()
     }
 
+    /// The one it shows, to show it again after a restart.
+    fn folder(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// Its window can close.
     fn is_done(&self) -> bool {
         false
+    }
+
+    /// Somebody wants to close its window. If it has to ask the user first, it returns false, and
+    /// `is_done` once the answer was yes.
+    fn may_close(&mut self) -> bool {
+        true
     }
 
     /// Of a new window's content.
@@ -40,6 +61,7 @@ pub trait App {
     }
 }
 
+#[derive(Clone)]
 pub enum OurApp {
     /// With a command to run instead of the shell. Its window stays open if that fails.
     Terminal(Option<String>),
@@ -49,6 +71,11 @@ pub enum OurApp {
 }
 
 impl OurApp {
+    pub fn terminal_in(folder: &Path) -> Self {
+        let command = format!("cd {}; {SHELL}", quote(folder));
+        Self::Terminal(Some(command))
+    }
+
     /// The name of its icon and its `.desktop` file.
     pub fn id(&self) -> &'static str {
         match self {

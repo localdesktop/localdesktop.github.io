@@ -54,8 +54,8 @@ const DIRS: [name: string, height: number][] = [
   ["/srv", 8],
   ["/sbin", 20],
 ];
-const PKGS = ["glibc", "bash", "pacman", "mesa", "kate", "ark", "firefox", "libreoffice", "vscode"];
-const FEW_PKGS = ["bash", "pacman", "kate", "firefox", "libreoffice", "vscode"];
+const PKGS = ["glibc", "bash", "pacman", "mesa", "kate", "ark", "firefox", "libreoffice", "rscode"];
+const FEW_PKGS = ["bash", "pacman", "mesa", "kate", "firefox", "rscode"];
 
 export function phone(w: number, h: number) {
   const turned = w > h;

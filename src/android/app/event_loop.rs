@@ -1,25 +1,31 @@
 //! The app's main loop, on top of `android-activity`: hands window, input and [`AppUserEvent`]s to
 //! [`PolarBearApp`], and sleeps in between.
 
+use std::array;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use android_activity::{
-    input::{Axis, InputEvent, KeyAction, MotionAction, MotionEvent, Pointer, Source, ToolType},
+    input::{
+        Axis, InputEvent, KeyAction, Keycode, MotionAction, MotionEvent, Pointer, Source, ToolType,
+    },
     AndroidApp, AndroidAppWaker, InputStatus, MainEvent, PollEvent,
 };
 use egui::{pos2, vec2, Pos2, TouchPhase};
+use ndk::event;
 use ndk_sys::{ANativeActivity, ANativeActivity_onCreate, ANativeWindow};
 
 use super::build::PolarBearApp;
 use crate::android::{
-    accessibility::is_new_key,
+    accessibility::{is_for_android, is_new_key},
+    bridges,
     clipboard::AndroidDrag,
-    desktop::{scancode, system, Selection},
-    external_display::PointerEvent,
+    controllers,
+    desktop::{scancode, system, Ask, Content, Selection, PHONE},
+    external_display::{Pen, PointerEvent},
     utils::ndk::call_java,
 };
 
@@ -58,6 +64,8 @@ pub enum WindowEvent {
     Pointer(PointerEvent),
     /// The pen left the screen.
     PenLifted,
+    /// The screen no longer feels it, or it touches the screen next.
+    PenGone,
     Touch(Touch),
     /// Two fingers on a touchpad, which Android turns into one that scrolls or two that zoom.
     Touchpad(Touch),
@@ -91,15 +99,29 @@ pub enum AppUserEvent {
         removed: String,
         text: String,
     },
-    /// Something was copied in Android.
-    Copied(Selection),
+    /// Something was copied in Android: its types, unless nothing is there anymore, and whether it
+    /// is a password.
+    Copied(Option<String>, bool),
+    /// This is what was copied, here or there.
+    Known(Selection, Arc<Content>),
     Dragged(AndroidDrag),
     /// Text for our own app that has the keys, or for what is at a point.
     Paste {
         text: String,
         at: Option<Pos2>,
     },
-    /// The wireless video encoder needs a new frame, even if nothing changed.
+    /// Something changed in Android that `bridges::refresh` finds out.
+    AndroidChanged,
+    /// `bridges::refresh` is done.
+    Bridges,
+    /// The user clicked on this notification of Linux in Android.
+    Notice(u32),
+    /// Another app shares something: see `shares`.
+    Shared,
+    /// This agent wants something: see `desktop::agents`.
+    Agent(u32, Ask),
+    /// The wireless video encoder needs a new frame even if nothing changed, or something in the bar
+    /// did.
     WirelessRedraw,
 }
 
@@ -109,6 +131,13 @@ static SENDER: OnceLock<(Sender<AppUserEvent>, AndroidAppWaker)> = OnceLock::new
 pub fn send_event(event: AppUserEvent) {
     if let Some((events, waker)) = SENDER.get() {
         let _ = events.send(event);
+        waker.wake();
+    }
+}
+
+/// Have the main loop look for what a thread has for it.
+pub fn wake() {
+    if let Some((_, waker)) = SENDER.get() {
         waker.wake();
     }
 }
@@ -162,9 +191,12 @@ impl EventLoop {
                     // Android takes the window back right after this returns.
                     MainEvent::TerminateWindow { .. } => app.suspended(),
                     MainEvent::InitWindow { .. } => app.resumed(),
-                    // The density may have changed, even when the size didn't.
-                    MainEvent::WindowResized { .. } | MainEvent::ConfigChanged { .. } => {
-                        app.window_event(WindowEvent::Resized)
+                    MainEvent::WindowResized { .. } => app.window_event(WindowEvent::Resized),
+                    // The density may have changed, even when the size didn't, or there is a
+                    // keyboard now.
+                    MainEvent::ConfigChanged { .. } => {
+                        app.window_event(WindowEvent::Resized);
+                        bridges::refresh(&self.android_app, false);
                     }
                     MainEvent::GainedFocus => app.window_event(WindowEvent::Focused(true)),
                     MainEvent::LostFocus => app.window_event(WindowEvent::Focused(false)),
@@ -204,16 +236,18 @@ impl EventLoop {
         };
         while events.next(|event| match event {
             InputEvent::KeyEvent(key) => {
-                use android_activity::input::Keycode::{Back, VolumeDown, VolumeMute, VolumeUp};
                 let code = key.key_code();
-                if matches!(code, VolumeUp | VolumeDown | VolumeMute) {
-                    // Android changes the volume, and we show it.
+                if is_for_android(code) {
+                    // It may change the volume, and we show it.
                     system::refresh();
                     return InputStatus::Unhandled;
                 }
                 let pressed = key.action() == KeyAction::Down;
+                if controllers::on_key(key.device_id(), code, pressed) {
+                    return InputStatus::Handled;
+                }
                 // Android would leave the desktop.
-                if code == Back {
+                if code == Keycode::Back {
                     if !pressed {
                         app.window_event(WindowEvent::Back);
                     }
@@ -233,6 +267,11 @@ impl EventLoop {
             InputEvent::MotionEvent(motion) => {
                 // Samsung DeX reports its trackpad as a finger, but its source as a mouse.
                 let pointer = motion.pointer_at_index(motion.pointer_index());
+                if motion.source() == Source::Joystick {
+                    let at = |axis| pointer.axis_value(Axis::from(axis as u32));
+                    controllers::on_motion(motion.device_id(), array::from_fn(at));
+                    return InputStatus::Handled;
+                }
                 let mouse = pointer.tool_type() != ToolType::Finger || is_mouse(motion);
                 self.notice_edge(mouse.then(|| pointer.y()));
                 if mouse {
@@ -258,7 +297,9 @@ fn is_mouse(motion: &MotionEvent) -> bool {
 }
 
 fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
-    use MotionAction::{Cancel, Down, HoverMove, Move, PointerDown, PointerUp, Scroll, Up};
+    use MotionAction::{
+        Cancel, Down, HoverExit, HoverMove, Move, PointerDown, PointerUp, Scroll, Up,
+    };
     let action = motion.action();
     let state = motion.button_state();
     let touches = matches!(action, Down | Move | PointerDown);
@@ -282,6 +323,8 @@ fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
         }
     } else if lifts || action == HoverMove {
         0
+    } else if action == HoverExit {
+        return app.window_event(WindowEvent::PenGone);
     } else {
         return;
     };
@@ -293,12 +336,42 @@ fn on_mouse(motion: &MotionEvent, pointer: &Pointer, app: &mut PolarBearApp) {
         Scroll => pointer.axis_value(axis),
         _ => 0.0,
     };
-    app.window_event(WindowEvent::Pointer(PointerEvent {
-        at: vec2(pointer.x(), pointer.y()),
-        relative: false,
-        buttons,
-        scroll: vec2(scroll(Axis::Hscroll), scroll(Axis::Vscroll)),
-    }));
+    let mut send = |x, y, pen| {
+        app.window_event(WindowEvent::Pointer(PointerEvent {
+            at: vec2(x, y),
+            screen: Some(PHONE),
+            buttons,
+            scroll: vec2(scroll(Axis::Hscroll), scroll(Axis::Vscroll)),
+            pen,
+        }))
+    };
+    let pen = |pressure: f32, tilt: f32, points_to: f32, time: i64| {
+        let (sin, cos) = tilt.sin_cos();
+        let lean = |by: f32| (by * sin).atan2(cos).to_degrees();
+        Pen {
+            eraser: pointer.tool_type() == ToolType::Eraser,
+            pressure: pressure.min(1.0),
+            tilt: vec2(lean(-points_to.sin()), lean(points_to.cos())),
+            time: (time / 1_000_000) as u32,
+        }
+    };
+    if is_mouse(motion) {
+        send(pointer.x(), pointer.y(), None);
+    } else {
+        // All that happened since the last refresh, or quick lines would have corners.
+        // `android-activity` hides that behind a `repr(transparent)`.
+        let all: &event::MotionEvent = unsafe { &*(motion as *const MotionEvent).cast() };
+        for past in all.history() {
+            if let Some(it) = past.pointers().nth(pointer.pointer_index()) {
+                let tilt = it.axis_value(event::Axis::Tilt);
+                let pen = pen(it.pressure(), tilt, it.orientation(), past.event_time());
+                send(it.x(), it.y(), Some(pen));
+            }
+        }
+        let (tilt, time) = (pointer.axis_value(Axis::Tilt), motion.event_time());
+        let pen = pen(pointer.pressure(), tilt, pointer.orientation(), time);
+        send(pointer.x(), pointer.y(), Some(pen));
+    }
     if !is_mouse(motion) && action == Up {
         app.window_event(WindowEvent::PenLifted);
     }

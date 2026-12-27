@@ -3,6 +3,7 @@
 use std::{
     collections::HashMap,
     fs,
+    io::{BufRead, Seek},
     path::{Path, PathBuf},
     sync::{
         mpsc::{channel, Sender},
@@ -43,6 +44,8 @@ const OURS: [(&str, [&str; 2], &str); 4] = [
         r##"<path d="M17.5 22.5l9.5 9-9.5 9M32 41.5h14.5" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>"##,
     ),
 ];
+/// The name with our bear as its picture.
+pub const OURSELVES: &str = "Local Desktop";
 const ACCENT: [&str; 2] = ["#5aa9dc", "#2b6f9e"];
 /// How much of its square the picture of an app covers: as much as those tiles, or a circle.
 const COVERED: f32 = 0.887;
@@ -141,6 +144,14 @@ fn tile(
     icons::tinted(ctx, name, draw, size)
 }
 
+/// The picture of an app, if there is one and it is loaded.
+pub fn get(ctx: &Context, name: &str, size: f32) -> Option<TextureHandle> {
+    match find(ctx, name, size) {
+        Picture::Ready(texture) => Some(texture),
+        _ => None,
+    }
+}
+
 /// Load a picture before it is needed.
 pub fn prepare(ctx: &Context, name: &str, size: f32) {
     find(ctx, name, size);
@@ -163,6 +174,12 @@ pub fn paint(painter: &Painter, pictures: &[&str], name: &str, rect: Rect) {
     }
     let tile = tile(painter.ctx(), "tile", ACCENT, "", rect.width());
     painter.image(tile.id(), rect, all, Color32::WHITE);
+    if name == OURSELVES {
+        let rect = rect.shrink(rect.width() * 0.15);
+        let bear = icons::bear(painter.ctx(), rect.width());
+        painter.image(bear.id(), rect, all, theme::LIGHT);
+        return;
+    }
     let letter = name.chars().find(|it| it.is_alphanumeric());
     painter.text(
         rect.center(),
@@ -258,6 +275,12 @@ fn folders() -> Vec<Folder> {
     all
 }
 
+/// The first of these that there is, now.
+pub fn find_first(names: &[&str], pixels: u32) -> Option<ColorImage> {
+    let folders = folders();
+    names.iter().find_map(|it| load(&folders, it, pixels))
+}
+
 fn load(folders: &[Folder], name: &str, pixels: u32) -> Option<ColorImage> {
     if name.starts_with('/') {
         return read(&host_path(name), pixels);
@@ -332,6 +355,11 @@ pub fn draw(path: &Path, pixels: u32) -> Option<ColorImage> {
     if reader.format().is_none() {
         return icons::rasterize(&fs::read(path).ok()?, pixels);
     }
+    decode(reader, pixels)
+}
+
+/// The same for one that needn't be in a file.
+pub fn decode(reader: ImageReader<impl BufRead + Seek>, pixels: u32) -> Option<ColorImage> {
     let mut decoder = reader.into_decoder().ok()?;
     let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut image = DynamicImage::from_decoder(decoder).ok()?;

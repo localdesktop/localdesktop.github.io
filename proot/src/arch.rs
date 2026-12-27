@@ -106,6 +106,7 @@ pub mod nr {
     pub const OPENAT: i64 = 56;
     pub const CLOSE: i64 = 57;
     pub const GETDENTS64: i64 = 61;
+    pub const READ: i64 = 63;
     pub const PPOLL: i64 = 73;
     pub const READLINKAT: i64 = 78;
     pub const NEWFSTATAT: i64 = 79;
@@ -175,6 +176,7 @@ pub mod nr {
     pub const SENDMSG: i64 = 211;
     pub const RECVMSG: i64 = 212;
     pub const RECVMMSG: i64 = 243;
+    pub const SETNS: i64 = 268;
     pub const SENDMMSG: i64 = 269;
     pub const BRK: i64 = 214;
     pub const MUNMAP: i64 = 215;

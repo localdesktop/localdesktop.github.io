@@ -2,9 +2,13 @@
 //! the menus they have for it.
 
 pub mod menus;
+pub mod players;
+pub mod portal;
+pub mod tray;
 mod wire;
 
 use std::{
+    fs,
     io::{Error, Read, Result},
     path::PathBuf,
     sync::{
@@ -19,21 +23,33 @@ use egui::{Color32, ColorImage, Context, TextureFilter, TextureHandle, TextureOp
 
 use self::{
     menus::{Menus, Remote, Source},
+    players::Players,
+    portal::{Ask, Portal},
+    tray::Tray,
     wire::{Args, Connection, Field, Kind, Message, Value},
 };
-use super::{apps::OurApp, menus::Menu, pictures::host_path};
+use super::{
+    agents::connect,
+    apps::OurApp,
+    menus::{Item, Menu},
+    pictures::{host_path, OURSELVES},
+};
 use crate::{
     android::proot::{account, desktops, setup::write_file},
     core::config::arch_fs_root,
 };
 
-const NAMES: [&str; 4] = [
+const NAMES: [&str; 5] = [
     "org.freedesktop.Notifications",
     "org.freedesktop.FileManager1",
     "io.github.localdesktop",
     // Apps only tell their menus, and hide their own, while someone has this name.
     "com.canonical.AppMenu.Registrar",
+    tray::WATCHER,
 ];
+
+/// Links that Android has better apps for.
+const FOR_ANDROID: [&str; 4] = ["mailto", "tel", "geo", "market"];
 
 /// The largest picture of a notification, in pixels.
 const LARGEST_PICTURE: usize = 1024;
@@ -44,6 +60,14 @@ pub enum Request {
     /// The notification with this id is no longer needed.
     Withdraw(u32),
     Open(OurApp),
+    /// It is for an app of Android.
+    Link(String),
+    /// The app with this id ended with this code: see `session::start_app`.
+    Stopped(String, i64),
+    /// An app wants something of the screen.
+    Ask(Ask),
+    /// It no longer does: see `Ask::has_path`.
+    Withdrawn(String),
 }
 
 /// A notification.
@@ -71,6 +95,8 @@ pub struct Bus {
     pub requests: Receiver<Request>,
     connection: Arc<Connection>,
     menus: Arc<Menus>,
+    pub players: Arc<Players>,
+    pub tray: Arc<Tray>,
 }
 
 impl Bus {
@@ -78,10 +104,15 @@ impl Bus {
         install();
         let connection = Arc::new(Connection::default());
         let menus = Arc::new(Menus::new(connection.clone(), ctx.clone()));
+        let players = Arc::new(Players::new(connection.clone(), ctx.clone()));
+        let tray = Arc::new(Tray::new(connection.clone(), ctx.clone()));
         let (sender, requests) = channel();
         let mut service = Service {
             connection: connection.clone(),
             menus: menus.clone(),
+            players: players.clone(),
+            tray: tray.clone(),
+            portal: Arc::new(Portal::new(connection.clone())),
             requests: sender,
             ctx: ctx.clone(),
             last_id: 0,
@@ -105,6 +136,8 @@ impl Bus {
             requests,
             connection,
             menus,
+            players,
+            tray,
         }
     }
 
@@ -113,9 +146,12 @@ impl Bus {
         self.menus.of(source)
     }
 
-    /// Some apps fill a menu only when it opens.
-    pub fn open_menu(&self, source: &Source, menu: &Remote) {
-        self.menus.open(source, menu);
+    pub fn open_menu(&self, source: &Source, menu: Option<&Remote>, items: &[Item]) {
+        self.menus.open(source, menu, items);
+    }
+
+    pub fn is_awaited(&self, source: &Source) -> bool {
+        self.menus.is_awaited(source)
     }
 
     pub fn choose(&self, source: &Source, command: &Remote) {
@@ -159,15 +195,12 @@ pub fn notify(title: &str, replaces: u32) -> Result<u32> {
         .get_ref()
         .set_read_timeout(Some(Duration::from_secs(10)))?;
     let name = NAMES[0];
-    let args = Args::default()
-        .text("Local Desktop")
-        .number(replaces)
-        .text("");
+    let args = Args::default().text(OURSELVES).number(replaces).text("");
     let args = args.text(title).text("").texts(&[]).no_options().signed(-1);
     let (sender, answer) = channel();
     let call = [name, "/org/freedesktop/Notifications", name, "Notify"];
     connection.call(call, args, move |reply| {
-        let _ = sender.send(reply.first().and_then(Value::number));
+        let _ = sender.send(reply.and_then(|it| it.first()?.number()));
     });
     loop {
         connection.take(wire::read(&mut reader)?);
@@ -189,6 +222,9 @@ pub enum Reason {
 struct Service {
     connection: Arc<Connection>,
     menus: Arc<Menus>,
+    players: Arc<Players>,
+    tray: Arc<Tray>,
+    portal: Arc<Portal>,
     requests: Sender<Request>,
     ctx: Context,
     last_id: u32,
@@ -201,20 +237,36 @@ impl Service {
             let args = Args::default().text(name).number(2);
             self.connection.call_bus("RequestName", args);
         }
-        for interface in menus::INTERFACES {
+        // Those of the last bus.
+        self.tray.retain(|_| false);
+        self.portal = Arc::new(Portal::new(self.connection.clone()));
+        let bus = "org.freedesktop.DBus',member='NameOwnerChanged',arg2='";
+        let others = [tray::ITEM, portal::SESSION, bus];
+        for interface in menus::INTERFACES.iter().chain(&others) {
             let rule = format!("type='signal',interface='{interface}'");
             self.connection
                 .call_bus("AddMatch", Args::default().text(&rule));
         }
+        self.players.watch();
         self.ctx.request_repaint();
         loop {
             let message = wire::read(&mut reader)?;
             match message.kind {
+                Kind::Call if message.path.starts_with(portal::PATH) => {
+                    if let Some(request) = self.portal.called(message) {
+                        self.ask(request);
+                    }
+                }
                 Kind::Call => {
                     let answer = self.answer(&message);
                     self.connection.answer(&message, answer);
                 }
-                Kind::Signal => self.menus.changed(&message),
+                Kind::Signal => {
+                    self.menus.changed(&message);
+                    self.players.changed(&message);
+                    self.tray.changed(&message);
+                    self.portal.changed(&message);
+                }
                 Kind::Reply | Kind::Error => self.connection.take(message),
             }
         }
@@ -243,7 +295,7 @@ impl Service {
                 answer = answer.texts(&["actions", "body", "icon-static", "persistence"]);
             }
             "GetServerInformation" => {
-                answer = answer.text("Local Desktop").text("Local Desktop");
+                answer = answer.text(OURSELVES).text(OURSELVES);
                 answer = answer.text(env!("CARGO_PKG_VERSION")).text("1.2");
             }
             "ShowFolders" | "ShowItems" | "ShowItemProperties" => {
@@ -271,7 +323,39 @@ impl Service {
                 self.ask(Request::Open(OurApp::Terminal(command.map(Into::into))));
             }
             "Settings" => self.ask(Request::Open(OurApp::Settings)),
+            "Android" => {
+                let link = first.and_then(Value::text).unwrap_or_default();
+                let mut known = FOR_ANDROID.iter();
+                if known.any(|it| link.split(':').next() == Some(it)) {
+                    self.ask(Request::Link(link.into()));
+                }
+            }
+            "Stopped" => {
+                if let [Value::Text(app), Value::Number(code)] = &call.args[..] {
+                    self.ask(Request::Stopped(app.clone(), *code));
+                }
+            }
+            // One that uses the desktop: see `localdesktop-mcp`.
+            "Agent" => {
+                let process = first.and_then(Value::number).unwrap_or_default();
+                let folder = connect(process as i32);
+                answer = answer.text(&folder.map_err(|_| "org.freedesktop.DBus.Error.IOError")?);
+            }
             "Ping" => {}
+            "RegisterStatusNotifierItem" => {
+                let at = first.and_then(Value::text).unwrap_or_default();
+                self.tray.add(&call.sender, at);
+            }
+            "Introspect" if call.path == "/StatusNotifierWatcher" => {
+                answer = answer.text(tray::DESCRIPTION);
+            }
+            "Get" => match call.args.get(1).and_then(Value::text) {
+                Some("IsStatusNotifierHostRegistered") => {
+                    answer = answer.variant(b'b', &Value::Number(1));
+                }
+                Some("ProtocolVersion") => answer = answer.variant(b'i', &Value::Number(0)),
+                _ => return Err("org.freedesktop.DBus.Error.UnknownProperty"),
+            },
             _ => return Err("org.freedesktop.DBus.Error.UnknownMethod"),
         }
         Ok(answer)
@@ -282,13 +366,7 @@ impl Service {
         let [app, replaces, icon, title, body, actions, hints, time] = args else {
             return None;
         };
-        let hint = |name: &str| {
-            let mut hints = hints.list().iter();
-            hints.find_map(|it| match it.list() {
-                [key, value] if key.text() == Some(name) => Some(value),
-                _ => None,
-            })
-        };
+        let hint = |name: &str| menus::get(hints, name);
         let id = match replaces.number()? {
             0 => {
                 self.last_id += 1;
@@ -396,6 +474,7 @@ fn plain(text: &str) -> String {
 
 /// Tell Linux about us, before the bus starts.
 fn install() {
+    portal::install();
     // The bus knows nobody with the user id Android gave us. Only this app gets to its socket.
     write_file(
         "etc/dbus-1/session.d/localdesktop.conf",
@@ -428,11 +507,20 @@ NoDisplay=true
     entry("files", "Files", "system-file-manager", folders);
     entry("terminal", "Terminal", "utilities-terminal", "");
     entry("settings", "Settings", "preferences-system", "");
+    let types = FOR_ANDROID.map(|it| format!("x-scheme-handler/{it}"));
+    let links = format!(" %u\nMimeType={};", types.join(";"));
+    if desktops::chosen().command.is_none() {
+        entry("android", "Android", "phone", &links);
+    } else {
+        let _ = fs::remove_file(host_path("/usr/local/share/applications/android.desktop"));
+    }
+    let links = types.map(|it| format!("{it}=android.desktop\n")).concat();
     // The defaults of this desktop alone, below the user's own.
     write_file(
         "etc/xdg/localdesktop-mimeapps.list",
-        "[Default Applications]
-inode/directory=files.desktop
+        format!(
+            "[Default Applications]
+{links}inode/directory=files.desktop
 x-scheme-handler/http=firefox.desktop
 x-scheme-handler/https=firefox.desktop
 text/html=firefox.desktop
@@ -445,7 +533,8 @@ image/jpeg=org.kde.gwenview.desktop
 image/png=org.kde.gwenview.desktop
 image/svg+xml=org.kde.gwenview.desktop
 image/webp=org.kde.gwenview.desktop
-",
+"
+        ),
         0o644,
     );
     // GLib and others start this for apps that need a terminal.
@@ -454,6 +543,19 @@ image/webp=org.kde.gwenview.desktop
         r#"#!/bin/bash
 [ $# = 0 ] || command="cd $(printf %q "$PWD"); $(printf '%q ' "$@")"
 exec dbus-send --session --print-reply=literal --dest=io.github.localdesktop / io.github.localdesktop.Terminal string:"$command"
+"#,
+        0o755,
+    );
+    // What agents start to use the desktop. It ends with them. Some pass on no address of the bus.
+    write_file(
+        "usr/local/bin/localdesktop-mcp",
+        r#"#!/bin/sh
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+dir=$(dbus-send --session --print-reply=literal --dest=io.github.localdesktop / io.github.localdesktop.Agent uint32:$$ | tr -d ' ')
+[ -p "$dir/in" ] || { echo "Local Desktop's own desktop isn't running." >&2; exit 1; }
+exec 3>"$dir/in"
+cat "$dir/out" 3>&- &
+exec cat >&3 3>&-
 "#,
         0o755,
     );

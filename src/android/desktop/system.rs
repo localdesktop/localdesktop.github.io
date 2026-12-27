@@ -17,7 +17,7 @@ use jni::{
     JNIEnv,
 };
 
-use crate::android::utils::ndk::{string, with_activity};
+use crate::android::utils::ndk::{call_java, string, with_activity};
 
 /// `AudioManager.STREAM_MUSIC`, which also plays the sound of Linux.
 const MEDIA: JValue = JValue::Int(3);
@@ -37,6 +37,8 @@ pub struct State {
     /// The way the user's Android writes it, and whether that has "AM" and "PM".
     pub date: String,
     pub is_24_hour: bool,
+    /// 0 is Sunday.
+    pub first_weekday: i32,
     /// In percent, if there is one.
     pub battery: Option<i32>,
     pub charging: bool,
@@ -141,6 +143,10 @@ fn read(env: &mut JNIEnv, activity: &JObject) -> Result<State> {
     let signature = "(Landroid/content/Context;)Z";
     let is_24_hour =
         env.call_static_method(class, "is24HourFormat", signature, &[activity.into()])?;
+    // Unlike Java's own, this one knows the user's choice in Android's settings.
+    let (class, signature) = ("android/icu/util/Calendar", "()Landroid/icu/util/Calendar;");
+    let calendar = env.call_static_method(class, "getInstance", signature, &[])?;
+    let first = env.call_method(calendar.l()?, "getFirstDayOfWeek", "()I", &[])?;
 
     let name = env.new_string("android.intent.action.BATTERY_CHANGED")?;
     let filter = "android/content/IntentFilter";
@@ -168,6 +174,7 @@ fn read(env: &mut JNIEnv, activity: &JObject) -> Result<State> {
     Ok(State {
         date,
         is_24_hour: is_24_hour.z()?,
+        first_weekday: first.i()? - 1,
         battery: (level * 100).checked_div(scale),
         charging: plugged != 0,
         volume: volume("getStreamVolume")?,
@@ -242,26 +249,11 @@ pub fn storage(android_app: &AndroidApp) -> Option<(i64, i64)> {
     })
 }
 
-/// The settings page of the app in Android.
-pub fn open_android_settings(android_app: &AndroidApp) {
-    with_activity(android_app, |env, activity| {
-        let name = env.new_string("android.intent.action.APPLICATION_PREFERENCES")?;
-        let intent = "android/content/Intent";
-        let intent = env.new_object(intent, "(Ljava/lang/String;)V", &[(&name).into()])?;
-        let package = "()Ljava/lang/String;";
-        let package = env.call_method(activity, "getPackageName", package, &[])?;
-        let package = package.l()?;
-        let signature = "(Ljava/lang/String;)Landroid/content/Intent;";
-        env.call_method(&intent, "setPackage", signature, &[(&package).into()])?;
-        start_activity(env, activity, &intent)
+/// With an app of Android.
+pub fn open_link(android_app: &AndroidApp, link: &str) {
+    call_java(android_app, "ClipboardProvider", "openLink", |env| {
+        Ok(vec![env.new_string(link)?.into()])
     });
-}
-
-fn start_activity(env: &mut JNIEnv, activity: &JObject, intent: &JObject) -> Result<()> {
-    let signature = "(Landroid/content/Intent;)V";
-    let args = [intent.into()];
-    env.call_method(activity, "startActivity", signature, &args)
-        .map(drop)
 }
 
 /// End everything, also in Linux, and start again.
@@ -274,7 +266,8 @@ pub fn restart(android_app: &AndroidApp) {
         let signature = "(Landroid/content/ComponentName;)Landroid/content/Intent;";
         let args = [(&name).into()];
         let intent = env.call_static_method(intent, "makeRestartActivityTask", signature, &args)?;
-        start_activity(env, activity, &intent.l()?)?;
+        let (intent, signature) = (intent.l()?, "(Landroid/content/Intent;)V");
+        env.call_method(activity, "startActivity", signature, &[(&intent).into()])?;
         // Android starts a new process for it once this one is gone, and ends what Linux ran in it.
         let us = JValue::Int(std::process::id() as i32);
         env.call_static_method("android/os/Process", "killProcess", "(I)V", &[us])

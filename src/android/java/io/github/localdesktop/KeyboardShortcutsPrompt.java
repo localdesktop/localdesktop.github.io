@@ -9,15 +9,49 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.InputDevice;
+import android.view.Window;
+import android.view.WindowManager;
+
+import java.lang.reflect.Method;
 
 public final class KeyboardShortcutsPrompt {
+    /**
+     * Since Android 16 QPR2 a window gets all keys if it wants to, and nobody has to be asked. The
+     * SDK we build with may not know it yet.
+     */
+    static final Method CAPTURE = findCapture();
+
     private KeyboardShortcutsPrompt() {}
+
+    private static Method findCapture() {
+        try {
+            return WindowManager.LayoutParams.class.getMethod("setKeyboardCaptureEnabled", boolean.class);
+        } catch (NoSuchMethodException e) {
+            return null;
+        }
+    }
+
+    static void capture(Window window) {
+        if (CAPTURE == null) {
+            return;
+        }
+        WindowManager.LayoutParams attributes = window.getAttributes();
+        try {
+            CAPTURE.invoke(attributes, true);
+        } catch (ReflectiveOperationException e) {
+            return;
+        }
+        window.setAttributes(attributes);
+    }
 
     /** Asks only once, unless the user `wants` it: then it is about turning it off too. */
     public static void show(final Activity activity, final boolean wants) {
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (CAPTURE != null) {
+                    return;
+                }
                 SharedPreferences prefs =
                     activity.getSharedPreferences("keyboard_shortcuts", Activity.MODE_PRIVATE);
                 boolean enabled = isServiceEnabled(activity);
@@ -51,13 +85,16 @@ public final class KeyboardShortcutsPrompt {
     /** Unlike the configuration, this already knows about a keyboard that just connected. */
     private static boolean hasPhysicalKeyboard() {
         for (int id : InputDevice.getDeviceIds()) {
-            InputDevice device = InputDevice.getDevice(id);
-            if (device != null && !device.isVirtual()
-                    && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
+            if (isKeyboard(InputDevice.getDevice(id))) {
                 return true;
             }
         }
         return false;
+    }
+
+    static boolean isKeyboard(InputDevice device) {
+        return device != null && !device.isVirtual()
+                && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
     }
 
     /**
@@ -73,7 +110,7 @@ public final class KeyboardShortcutsPrompt {
             .putExtra(":settings:show_fragment_args", args);
     }
 
-    private static boolean isServiceEnabled(Activity activity) {
+    static boolean isServiceEnabled(Activity activity) {
         String enabled = Settings.Secure.getString(
             activity.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         String service = new ComponentName(activity, KeyboardAccessibilityService.class).flattenToString();

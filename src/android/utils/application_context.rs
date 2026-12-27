@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 pub struct ApplicationContext {
     pub data_dir: PathBuf,
     pub native_library_dir: PathBuf,
-    pub permission_all_files_access: bool,
 }
 
 static APPLICATION_CONTEXT: OnceLock<ApplicationContext> = OnceLock::new();
@@ -20,29 +19,28 @@ impl ApplicationContext {
         let data_dir = android_app
             .internal_data_path()
             .expect("Failed to get the folder of our files");
-        init_arch_fs_root(&data_dir);
-        let context = with_activity(android_app, |env, activity| {
+        let native_library_dir = with_activity(android_app, |env, activity| {
             let signature = "()Landroid/content/pm/ApplicationInfo;";
             let info = env.call_method(activity, "getApplicationInfo", signature, &[])?;
             let libraries = env.get_field(info.l()?, "nativeLibraryDir", "Ljava/lang/String;")?;
-            // `MANAGE_EXTERNAL_STORAGE`, which there is since Android 11:
-            // https://developer.android.com/training/data-storage/manage-all-files
-            let (class, method) = ("android/os/Environment", "isExternalStorageManager");
-            let permission_all_files_access = AndroidApp::sdk_version() >= 30
-                && env.call_static_method(class, method, "()Z", &[])?.z()?;
-            Ok(Self {
-                data_dir,
-                native_library_dir: string(env, libraries.l()?)?.into(),
-                permission_all_files_access,
-            })
+            string(env, libraries.l()?)
         })
         .expect("Failed to read what Android knows about the app");
+        Self::set(data_dir, native_library_dir.into());
+    }
+
+    pub fn set(data_dir: PathBuf, native_library_dir: PathBuf) {
+        init_arch_fs_root(&data_dir);
+        let context = Self {
+            data_dir,
+            native_library_dir,
+        };
         log::info!("ApplicationContext initialized: {context:?}");
         let _ = APPLICATION_CONTEXT.set(context);
     }
 }
 
-/// `ApplicationContext::build` must have run, which `android_main` does first.
+/// Set by what each of our processes does first: `android_main` and `SettingsActivity`.
 pub fn get_application_context() -> &'static ApplicationContext {
     APPLICATION_CONTEXT
         .get()

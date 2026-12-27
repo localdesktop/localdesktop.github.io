@@ -27,6 +27,7 @@ const READ: u64 = 63;
 const READLINKAT: u64 = 78;
 const NEWFSTATAT: u64 = 79;
 const FSTAT: u64 = 80;
+const GETPID: u64 = 172;
 const GETUID: u64 = 174;
 const GETEUID: u64 = 175;
 const GETGID: u64 = 176;
@@ -56,6 +57,7 @@ const O_TMPFILE: u64 = 0o20000000;
 const O_META: u64 = 0o2104400;
 
 const S_IFMT: u32 = 0o170000;
+const S_IFIFO: u32 = 0o010000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
@@ -195,6 +197,7 @@ global_asm!(
     "mov x3, #-1",
     "6: mov x0, x3",
     "ret",
+    ".globl copy",
     ".type copy, %function",
     "copy:",
     "7: cbz x2, 8f",
@@ -266,6 +269,7 @@ unsafe extern "C" fn answer(frame: &mut Frame, thread: &Thread) -> u64 {
             Ok(msm::answer(a, b, c, thread, area, lookup.shared.gpu_chip))
         }
         MMAP if f & SHARED_MEMORY != 0 => msm::map(a, b, c, d, f).ok_or(Slow),
+        GETPID => Ok(thread.pid.into()),
         GETUID => Ok(thread.uid.r.into()),
         GETEUID => Ok(thread.uid.e.into()),
         GETGID => Ok(thread.gid.r.into()),
@@ -432,6 +436,10 @@ impl Lookup<'_> {
         self.len = read_fd_path(fd, self.host)?;
         let host = &self.host[..self.len];
         let named = below(self.shared.rootfs.get(), host).is_some() && !host.ends_with(DELETED);
+        // It may stand for a camera or a controller.
+        if !named && host[0] == b'/' && fields.mode(to) & S_IFMT == S_IFIFO {
+            return Err(Slow);
+        }
         let links = if self.has_links() {
             Some(self.count()?)
         } else {

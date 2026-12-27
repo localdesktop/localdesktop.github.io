@@ -1,7 +1,8 @@
 //! The sidebar and the toolbar that our apps share. They take the place of a title bar.
 
 use egui::{
-    vec2, Align, Color32, CornerRadius, Layout, Rect, Response, Sense, Stroke, Ui, UiBuilder,
+    vec2, Align, Align2, Color32, CornerRadius, Frame, Layout, Rect, Response, Sense, Stroke, Ui,
+    UiBuilder, Vec2,
 };
 
 use super::{theme, widgets::icon_button};
@@ -85,6 +86,22 @@ impl Chrome {
         let mut ui = ui.new_child(builder.max_rect(room.shrink2(vec2(10.0, 0.0))));
         ui.spacing_mut().item_spacing.y = 0.0;
         Some(ui)
+    }
+
+    /// The content of a dialog in the middle of the window. Nothing else can be used.
+    pub fn dialog(&self, ui: &mut Ui, size: Vec2) -> Ui {
+        self.cover(ui);
+        let all = ui.max_rect();
+        let size = size.min(all.size() - vec2(24.0, 24.0));
+        let rect = Align2::CENTER_CENTER.align_size_within_rect(size, all);
+        let rect = Rect::from_min_size(rect.min.round(), rect.size());
+        let frame = Frame::window(ui.style()).inner_margin(0);
+        ui.painter().add(frame.paint(rect));
+        let builder = UiBuilder::new().id_salt("dialog");
+        let mut ui = ui.new_child(builder.max_rect(rect.shrink(20.0)));
+        ui.shrink_clip_rect(rect);
+        ui.spacing_mut().interact_size.y = 32.0;
+        ui
     }
 
     /// Dim the window. Nothing below can be used.

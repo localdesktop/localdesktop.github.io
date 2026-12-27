@@ -52,15 +52,17 @@ impl Shell {
         let to = self.pan.to - (self.pan.covered - server.covered).max(0.0);
         let part = ((now - from.1) as f32 / ANIMATION).min(1.0);
         let mut rest = from.0 * (1.0 - easing::cubic_out(part));
-        let up = server.lift(cursor, to);
-        let jump = server.lift(last, to) - up;
+        // Android's keyboard only covers the phone, which is the one screen then.
+        let screen = &server.screens[0];
+        let up = server.lift(screen, cursor, to);
+        let jump = server.lift(screen, last, to) - up;
         if jump != 0.0 {
             rest += jump;
             self.pan.from = (rest, now);
         }
         (self.pan.cursor, self.pan.to) = (Some(cursor), up);
         self.pan.covered = server.covered;
-        let pan = server.screen.snap(pos2(0.0, up + rest)).y;
+        let pan = screen.snap(pos2(0.0, up + rest)).y;
         if pan != server.pan || rest != 0.0 {
             server.pan = pan;
             server.stale_layout = true;
@@ -70,18 +72,20 @@ impl Shell {
     /// Where the text cursor is in the window with the keys, before that moved up, with `room`
     /// under that of a Linux app.
     fn text_cursor(&self, server: &Server, room: f32) -> Option<Rect> {
-        let window = server.focused_window()?;
         // What is held must not move away.
         if self.is_open() || !server.seat.buttons.is_empty() {
             return None;
         }
-        let frame = window.rest_rect(server);
         let down = vec2(0.0, server.pan);
+        let ours = || Some(self.output.ime?.cursor_rect.expand(MARGIN).translate(down));
+        let Some(window) = server.focused_window() else {
+            // In the name of a file on the desktop.
+            self.icons.as_ref()?;
+            return ours();
+        };
+        let frame = window.rest_rect(server);
         let (mut cursor, room) = match &window.content {
-            Content::App(_) => {
-                let cursor = self.output.ime?.cursor_rect.expand(MARGIN);
-                (cursor.translate(down), 0.0)
-            }
+            Content::App(_) => (ours()?, 0.0),
             Content::Client(_) => {
                 let cursor = match server.seat.pressed {
                     Some(at) => Rect::from_center_size(frame.clamp(at), LINE),

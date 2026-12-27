@@ -1,8 +1,10 @@
 //! Connects a terminal to a shell of the user.
 
 use std::{
+    fs,
     io::{pipe, PipeReader, PipeWriter, Write},
     os::fd::OwnedFd,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Instant,
@@ -21,11 +23,17 @@ use rustix::{
     fs::{fcntl_setfl, OFlags},
     io::{read, write, Errno},
     pty::{grantpt, openpt, ptsname, unlockpt, OpenptFlags},
-    termios::{tcsetwinsize, Winsize},
+    termios::{tcgetpgrp, tcsetwinsize, Winsize},
 };
 
 use super::colors;
-use crate::android::desktop::session::{self, quote};
+use crate::{
+    android::desktop::session::{self, quote},
+    core::config::arch_fs_root,
+};
+
+/// They are only worth a name when they run a script.
+const SHELLS: [&str; 6] = ["bash", "dash", "fish", "nu", "sh", "zsh"];
 
 /// What happened since the terminal was last drawn.
 #[derive(Default)]
@@ -62,6 +70,11 @@ impl Listener {
 impl EventListener for Listener {
     fn send_event(&self, event: Event) {
         let mut news = self.news();
+        // Seen from other tabs too.
+        news.unseen &= !matches!(
+            event,
+            Event::Title(_) | Event::Bell | Event::ClipboardStore(..)
+        );
         match event {
             Event::Title(title) => match title.strip_prefix(&ending(&news.device)) {
                 Some(code) => {
@@ -93,14 +106,20 @@ fn ending(device: &str) -> String {
 pub struct Pty {
     pub term: Arc<FairMutex<Term<Listener>>>,
     listener: Listener,
-    master: Arc<OwnedFd>,
+    pub master: Arc<OwnedFd>,
     input: PipeWriter,
 }
 
 impl Pty {
-    /// Run a command, or the user's shell. It is a child of the session's shell, like all apps:
-    /// D-Bus and X11 refuse those from another PRoot.
-    pub fn start(ctx: &Context, command: Option<&str>, size: TermSize) -> std::io::Result<Self> {
+    /// Run a command, or the user's shell, in a `folder` like that of `Self::folder`, or at home. It
+    /// is a child of the session's shell, like all apps: D-Bus and X11 refuse those from another
+    /// PRoot.
+    pub fn start(
+        ctx: &Context,
+        command: Option<&str>,
+        folder: Option<PathBuf>,
+        size: TermSize,
+    ) -> std::io::Result<Self> {
         let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC;
         let master = openpt(flags)?;
         grantpt(&master)?;
@@ -134,10 +153,12 @@ impl Pty {
         session::run(&format!(
             "{{
             cd
+            {}
             export COLORTERM=truecolor SHELL=\"$(getent passwd \"$USER\" | cut -d: -f7)\"
             setsid -cw env --default-signal sh -c {}
             printf '\\030\\033]2;{}%d\\a' {code}
             }} <>{device} >&0 2>&1",
+            folder.map_or(String::new(), |it| format!("cd {} 2>/dev/null", quote(it))),
             quote(command),
             ending(&device),
         ));
@@ -174,6 +195,44 @@ impl Pty {
 
     pub fn end(&self) -> Option<End> {
         self.listener.news().end
+    }
+
+    /// The numbers and names of the processes in front: the shell, or what it runs.
+    fn processes(&self) -> Vec<(String, String)> {
+        let Ok(group) = tcgetpgrp(&*self.master) else {
+            return Vec::new();
+        };
+        let group = group.as_raw_nonzero().to_string();
+        let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+        let stats = all.filter_map(|it| fs::read_to_string(it.path().join("stat")).ok());
+        let processes = stats.filter_map(|stat| {
+            // It starts like `12 (vim) S 1 12`, with the group last.
+            let (start, rest) = stat.rsplit_once(") ")?;
+            let (id, name) = start.split_once(" (")?;
+            (rest.split(' ').nth(2)? == group).then(|| (id.into(), name.into()))
+        });
+        processes.collect()
+    }
+
+    /// The name of the program that runs in it, unless that is a shell that waits for a command.
+    pub fn program(&self) -> Option<String> {
+        let processes = self.processes();
+        let is_shell = |name: &String| SHELLS.contains(&name.as_str());
+        let (id, name) = processes.first()?;
+        let line = fs::read_to_string(format!("/proc/{id}/cmdline")).unwrap_or_default();
+        let mut options = line.split('\0').skip(1);
+        if is_shell(name) && options.all(|it| it.is_empty() || it.starts_with('-')) {
+            return None;
+        }
+        let other = processes.iter().find(|(_, name)| !is_shell(name));
+        Some(other.map_or(name, |(_, name)| name).clone())
+    }
+
+    pub fn folder(&self) -> Option<PathBuf> {
+        let (id, _) = self.processes().into_iter().next()?;
+        let folder = fs::read_link(format!("/proc/{id}/cwd")).ok()?;
+        let inner = folder.strip_prefix(arch_fs_root());
+        Some(inner.map_or(folder.clone(), |it| Path::new("/").join(it)))
     }
 }
 
@@ -257,7 +316,7 @@ fn run(
             );
         }
         drop(term);
-        if seen {
+        if seen || ended {
             ctx.request_repaint();
         }
         if ended {

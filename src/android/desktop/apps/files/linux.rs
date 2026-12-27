@@ -8,10 +8,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use super::network;
 use crate::{
     android::{
+        bridges::{self, Bridge, MEDIA},
         proot::account::{self, Account},
-        utils::application_context::get_application_context,
     },
     core::config::arch_fs_root,
 };
@@ -21,6 +22,22 @@ const MAX_LINKS: u32 = 40;
 const WRITE: u32 = 0o2;
 const LIST: u32 = 0o5;
 
+/// What Linux sees of Android's system as it is there, and what neither of them sees.
+const SAME: [&str; 6] = [
+    "/dev",
+    "/proc",
+    "/sys",
+    "/storage",
+    "/mnt/media_rw",
+    network::ROOT,
+];
+
+/// On Android's storage, also on a card or a stick. There are no owners, modes and links there.
+pub fn is_android(host: &Path) -> bool {
+    let places = ["/sdcard", "/storage", "/mnt/media_rw"];
+    places.iter().any(|it| host.starts_with(it))
+}
+
 /// PRoot's own files: owners and modes, and files with hard links.
 pub fn is_hidden(name: &str) -> bool {
     name.starts_with(".proot")
@@ -29,7 +46,7 @@ pub fn is_hidden(name: &str) -> bool {
 pub struct Linux {
     pub user: Account,
     pub home: PathBuf,
-    /// Where Android's shared storage shows up, if we may use it.
+    /// Where Android's shared storage shows up.
     pub shared: Vec<PathBuf>,
     /// PRoot writes it in different ways.
     roots: Vec<PathBuf>,
@@ -39,10 +56,7 @@ impl Linux {
     pub fn new() -> Option<Self> {
         let user = account::current()?;
         let home = PathBuf::from(&user.home);
-        let shared = match get_application_context().permission_all_files_access {
-            true => vec![home.join("Android"), "/android".into()],
-            false => Vec::new(),
-        };
+        let shared = vec![home.join("Android"), "/android".into()];
         let root = PathBuf::from(arch_fs_root());
         let roots = fs::canonicalize(&root).into_iter().chain([root]).collect();
         Some(Self {
@@ -60,8 +74,9 @@ impl Linux {
     /// What `process::arch` shows to Linux in place of its own folders.
     fn mounted(&self, real: &Path) -> Option<PathBuf> {
         let shared = self.shared.iter().map(|it| (it.as_path(), "/sdcard"));
-        let system = ["/dev", "/proc", "/sys"].map(|it| (Path::new(it), it));
-        shared.chain(system).find_map(|(at, host)| {
+        let fonts = (Path::new("/usr/share/fonts/android"), "/system/fonts");
+        let system = SAME.map(|it| (Path::new(it), it));
+        shared.chain([fonts]).chain(system).find_map(|(at, host)| {
             let rest = real.strip_prefix(at).ok()?;
             Some(
                 Path::new(host)
@@ -73,7 +88,19 @@ impl Linux {
     }
 
     pub fn is_shared(&self, real: &Path) -> bool {
-        self.shared.iter().any(|it| real.starts_with(it))
+        is_android(&self.host_of(real))
+    }
+
+    /// Android doesn't let us in there.
+    pub fn is_closed(&self, path: &Path) -> bool {
+        !Bridge::Files.is_on() && self.is_shared(&self.real(path))
+    }
+
+    /// In a card or stick that is gone.
+    pub fn is_unplugged(&self, path: &Path) -> bool {
+        let volumes = Path::new(MEDIA).join(&self.user.name);
+        let mut there = bridges::volumes().into_iter();
+        path != volumes && path.starts_with(volumes) && !there.any(|it| path.starts_with(it.path))
     }
 
     /// Where a path without symlinks is on Android.
@@ -85,6 +112,16 @@ impl Linux {
                 .chain(names)
                 .collect()
         })
+    }
+
+    /// The other way round.
+    pub fn seen(&self, host: &Path) -> PathBuf {
+        let places = [(arch_fs_root(), "/"), ("/sdcard", "/android")];
+        let mut seen = places.iter().filter_map(|(at, seen)| {
+            let rest = host.strip_prefix(at).ok()?;
+            Some(Path::new(seen).join(rest))
+        });
+        seen.next().unwrap_or_else(|| host.to_owned())
     }
 
     /// Follow all symlinks. Android can't: it would look for their targets in its own system.
@@ -178,7 +215,7 @@ impl Linux {
         let real = self.real(folder);
         let own = [&self.home, Path::new("/tmp"), Path::new("/var/tmp")];
         match self.record(&self.host_of(&real)) {
-            _ if self.is_shared(&real) => true,
+            _ if self.is_shared(&real) || network::server(&real).is_some() => true,
             _ if self.mounted(&real).is_some() => false,
             Some(record) => self.permits(record, WRITE),
             None => own.iter().any(|it| real.starts_with(it)),
@@ -208,6 +245,14 @@ impl Linux {
         match self.record(host) {
             Some((mode, _)) => mode,
             None => fs::metadata(host).map_or(0, |it| it.permissions().mode() & 0o777),
+        }
+    }
+
+    /// Make an empty file or folder.
+    pub fn create(&self, host: &Path, is_folder: bool) -> io::Result<()> {
+        match is_folder {
+            true => self.create_folder(host, 0o755),
+            false => fs::File::create_new(host).and_then(|_| self.own(host, 0o644)),
         }
     }
 

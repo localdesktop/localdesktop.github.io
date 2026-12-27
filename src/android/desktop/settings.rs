@@ -1,12 +1,25 @@
 //! What the user chose on the desktop's settings page.
 
-use std::{fs, io, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    mem::MaybeUninit,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    path::{Path, PathBuf},
+    sync::mpsc::{channel, Sender},
+    thread,
+};
 
 use egui::Color32;
-use serde::{Deserialize, Serialize};
+use rustix::{
+    fs::inotify::{self, CreateFlags, WatchFlags},
+    io::Errno,
+};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 
 use super::{
-    apps::files::View,
+    apps::files::{Sort, View},
+    search::extension::Changes,
     session,
     shell::{
         frame::CONTROLS,
@@ -22,6 +35,8 @@ use crate::{
     core::config::arch_fs_root,
 };
 
+const NAME: &str = "localdesktop";
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -29,12 +44,36 @@ pub struct Settings {
     dark: Option<bool>,
     #[serde(skip)]
     pub android_is_dark: bool,
-    /// One of `theme::ACCENTS`.
+    /// One of `theme::ACCENTS`, or `ANDROID`.
     pub accent: String,
-    /// How much larger everything is than what fits the screen, in pixels per point.
+    #[serde(skip)]
+    pub android_accent: Option<Color32>,
+    /// How much larger everything is than what fits the phone's screen, in pixels per point.
     pub extra_scale: f32,
-    /// Of the keyboard: see `Keyboard::new`.
-    pub layout: String,
+    /// The other screens there were, from left to right, and the same for them.
+    pub displays: Vec<(String, f32)>,
+    /// Of the keyboard: see `Keyboard::new`. `ANDROID` is that of the one Android has.
+    #[serde(alias = "layout", deserialize_with = "layouts")]
+    pub layouts: Vec<String>,
+    /// Which of them is on.
+    #[serde(skip)]
+    pub layout: usize,
+    #[serde(skip)]
+    pub android_layout: Option<String>,
+    /// Milliseconds until a key repeats, and how often it does in a second.
+    pub repeat: (i32, i32),
+    /// Up to `FASTEST`, twice as fast every 2.5 steps. Android has its own for the phone's screen.
+    pub pointer_speed: i32,
+    /// What is on the screen follows the wheel, or the fingers.
+    pub natural_mouse: bool,
+    pub natural_touchpad: bool,
+    /// Fingers on the phone's own screen move the pointer.
+    pub trackpad: bool,
+    /// The keys the user gave to what is in `SHORTCUTS`.
+    pub shortcuts: BTreeMap<String, String>,
+    pub own_shortcuts: Vec<OwnShortcut>,
+    /// Linux apps are in English, whatever Android's language is.
+    pub english_apps: bool,
     /// The names of the apps that are always in the dock.
     pub pinned: Vec<String>,
     /// The dock leaves its place to windows.
@@ -42,6 +81,26 @@ pub struct Settings {
     /// Windows have their buttons where the Mac has them, and not where Windows does.
     pub mac_buttons: bool,
     pub files: View,
+    /// The folder whose files are on the desktop, by its path from the user's home.
+    pub desktop: Option<String>,
+    pub desktop_sort: Sort,
+    /// Linux could show notifications on the phone, and the user knows.
+    pub knows_notify: bool,
+    /// Those of search, by their ids.
+    pub extensions: BTreeMap<String, Changes>,
+}
+
+/// The accent of the phone, or the layout of its keyboard.
+pub const ANDROID: &str = "android";
+pub const FASTEST: i32 = 10;
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnShortcut {
+    /// Of the app, or a command.
+    pub name: String,
+    /// The id of its entry.
+    pub app: Option<String>,
+    pub keys: String,
 }
 
 impl Default for Settings {
@@ -50,25 +109,96 @@ impl Default for Settings {
             dark: None,
             android_is_dark: false,
             accent: theme::ACCENTS[0].0.into(),
+            android_accent: None,
             extra_scale: 0.0,
-            layout: "us".into(),
+            displays: Vec::new(),
+            layouts: vec![ANDROID.into()],
+            layout: 0,
+            android_layout: None,
+            repeat: (400, 30),
+            pointer_speed: FASTEST / 2,
+            natural_mouse: false,
+            natural_touchpad: true,
+            trackpad: false,
+            shortcuts: BTreeMap::new(),
+            own_shortcuts: Vec::new(),
+            english_apps: false,
             pinned: ["files", "firefox", "terminal", "settings"]
                 .map(Into::into)
                 .into(),
             hide_dock: false,
             mac_buttons: false,
             files: View::default(),
+            desktop: None,
+            desktop_sort: Sort::default(),
+            knows_notify: false,
+            extensions: BTreeMap::new(),
         }
     }
 }
 
 /// In the user's home, so it moves along with it.
-fn path() -> Option<PathBuf> {
+fn path(name: &str) -> Option<PathBuf> {
     let home = account::current()?.home;
     Some(PathBuf::from(format!(
-        "{}{home}/.config/localdesktop.json",
+        "{}{home}/.config/{name}.json",
         arch_fs_root()
     )))
+}
+
+fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
+    let text = path(name).and_then(|path| fs::read(path).ok());
+    text.and_then(|text| serde_json::from_slice(&text).ok())
+}
+
+pub fn load<T: DeserializeOwned + Default>(name: &str) -> T {
+    read(name).unwrap_or_default()
+}
+
+pub fn save(name: &str, what: &impl Serialize) {
+    let Some(path) = path(name) else { return };
+    let write = || {
+        replace(&path, serde_json::to_vec_pretty(what)?)?;
+        // Extensions of search may need passwords.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+    };
+    if let Err(error) = write() {
+        log::warn!("Failed to save {name}: {error}");
+    }
+}
+
+/// Saves the newest of what it gets, on a thread.
+pub fn saver<T: Serialize + Send + 'static>(name: &'static str) -> Sender<T> {
+    let (sender, changed) = channel();
+    thread::spawn(move || {
+        while let Ok(it) = changed.recv() {
+            save(name, &changed.try_iter().last().unwrap_or(it));
+        }
+    });
+    sender
+}
+
+/// Up to version 4.1.1 there was one, and "us" unless the user chose another.
+fn layouts<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Layouts {
+        One(String),
+        All(Vec<String>),
+    }
+    Ok(match Layouts::deserialize(from)? {
+        Layouts::One(it) if it == "us" => vec![ANDROID.into()],
+        Layouts::One(it) => vec![it],
+        Layouts::All(all) => all,
+    })
+}
+
+/// Write a file. On a full disk the old one stays.
+pub fn replace(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
+    fs::create_dir_all(path.with_file_name(""))?;
+    let new = path.with_extension("new");
+    fs::write(&new, content)?;
+    fs::rename(new, path)
 }
 
 /// The buttons of windows that apps draw on their own, with symbols from the icon theme: the names
@@ -94,7 +224,7 @@ const WINDOW_BUTTONS: [(&str, &str, &str); 4] = [
 
 /// GTK 3 has no accents, only themes. The apps of GTK 4 know the name of ours, but not its shade.
 fn write_gtk_themes(accent: Color32, gtk3: &str, variant: &str, mac: bool) -> io::Result<()> {
-    let Some(settings) = path() else {
+    let Some(settings) = path(NAME) else {
         return Ok(());
     };
     let config = settings.with_file_name("");
@@ -181,22 +311,59 @@ DecorationHover={accent}
 
 impl Settings {
     pub fn load() -> Self {
-        let text = path().and_then(|path| fs::read(path).ok());
-        text.and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default()
+        load(NAME)
     }
 
     pub fn save(&self) {
-        let Some(path) = path() else { return };
-        let write = || {
+        save(NAME, self);
+    }
+
+    /// Take over what another program wrote, unless that is no JSON.
+    pub fn reload(&mut self) {
+        if let Some(new) = read::<Self>(NAME) {
+            *self = Self {
+                android_is_dark: self.android_is_dark,
+                android_accent: self.android_accent,
+                layout: self.layout,
+                android_layout: self.android_layout.take(),
+                ..new
+            };
+        }
+    }
+
+    /// Call this whenever the file was written, also by us.
+    pub fn watch(changed: impl Fn() + Send + 'static) {
+        let watch = move || -> io::Result<()> {
+            let path = path(NAME).ok_or(io::ErrorKind::NotFound)?;
             fs::create_dir_all(path.with_file_name(""))?;
-            // On a full disk the old ones stay.
-            let new = path.with_extension("new");
-            fs::write(&new, serde_json::to_vec_pretty(self)?)?;
-            fs::rename(new, &path)
+            let inotify = inotify::init(CreateFlags::CLOEXEC)?;
+            let written = WatchFlags::MOVED_TO | WatchFlags::CLOSE_WRITE;
+            inotify::add_watch(&inotify, path.with_file_name(""), written)?;
+            let mut buffer = [MaybeUninit::uninit(); 4096];
+            let mut events = inotify::Reader::new(&inotify, &mut buffer);
+            loop {
+                let file = match events.next() {
+                    Err(Errno::INTR) => continue,
+                    file => file?,
+                };
+                let file = file.file_name().map(|it| it.to_bytes());
+                if file == path.file_name().map(|it| it.as_bytes()) {
+                    changed();
+                }
+            }
         };
-        if let Err(error) = write() {
-            log::warn!("Failed to save the settings: {error}");
+        thread::spawn(move || {
+            if let Err(error) = watch() {
+                log::warn!("Failed to watch the settings: {error}");
+            }
+        });
+    }
+
+    /// For the screen with this name.
+    pub fn extra_scale(&mut self, screen: &str) -> &mut f32 {
+        match self.displays.iter_mut().find(|it| it.0 == screen) {
+            Some((_, extra)) => extra,
+            None => &mut self.extra_scale,
         }
     }
 
@@ -208,7 +375,53 @@ impl Settings {
         self.dark = Some(!self.is_dark()).filter(|it| *it != self.android_is_dark);
     }
 
+    pub fn layout(&self) -> &str {
+        let chosen = self.layouts.get(self.layout).or(self.layouts.first());
+        self.resolve(chosen.map_or(ANDROID, |it| it))
+    }
+
+    fn resolve<'a>(&'a self, layout: &'a str) -> &'a str {
+        match layout {
+            ANDROID => self.android_layout.as_deref().unwrap_or("us"),
+            _ => layout,
+        }
+    }
+
+    pub fn next_layout(&mut self) {
+        self.layout = (self.layout + 1) % self.layouts.len().max(1);
+    }
+
+    /// Such as "DE", if there is more than one, and with a number if that says the same.
+    pub fn layout_sign(&self) -> Option<String> {
+        let short = |it: &String| {
+            let id = self.resolve(it);
+            id.split(':').next().unwrap_or(id).to_uppercase()
+        };
+        let all: Vec<_> = self.layouts.iter().map(short).collect();
+        let sign = all.get(self.layout).filter(|_| all.len() > 1)?;
+        let same = |all: &[String]| all.iter().filter(|it| *it == sign).count();
+        Some(match same(&all) {
+            1 => sign.clone(),
+            _ => format!("{sign} {}", same(&all[..=self.layout])),
+        })
+    }
+
+    /// How many times as far as it would the pointer goes.
+    pub fn pointer_speed(&self) -> f32 {
+        2f32.powf((self.pointer_speed - FASTEST / 2) as f32 / 2.5)
+    }
+
+    /// Its name, or that of the most similar one, since other apps only know a few.
     pub fn accent(&self) -> (&'static str, Color32) {
+        let android = self.android_accent.filter(|_| self.accent == ANDROID);
+        if let Some(color) = android {
+            let far = |other: Color32| -> i32 {
+                let parts = color.to_array().into_iter().zip(other.to_array());
+                parts.map(|(a, b)| (a as i32 - b as i32).pow(2)).sum()
+            };
+            let nearest = theme::ACCENTS.iter().min_by_key(|it| far(it.1));
+            return (nearest.unwrap_or(&theme::ACCENTS[0]).0, color);
+        }
         let chosen = theme::ACCENTS.iter().find(|it| it.0 == self.accent);
         *chosen.unwrap_or(&theme::ACCENTS[0])
     }
