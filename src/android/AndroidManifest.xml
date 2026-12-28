@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The build adds android:versionCode and android:versionName from Cargo.toml. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.localdesktop">
+    package="io.github.localdesktop.hometest">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
 
@@ -36,7 +36,7 @@
     <!-- extractNativeLibs: proot and its loader are executed from the native library directory.
          enableOnBackInvokedCallback: or Android 16 keeps the back gesture for itself. -->
     <application
-        android:label="Local Desktop"
+        android:label="Local Desktop Home Test"
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Light.NoTitleBar"
         android:hasCode="true"
@@ -62,6 +62,11 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
@@ -140,14 +145,14 @@
 
         <provider
             android:name="io.github.localdesktop.ClipboardProvider"
-            android:authorities="io.github.localdesktop.clipboard"
+            android:authorities="io.github.localdesktop.hometest.clipboard"
             android:grantUriPermissions="true"
             android:exported="false" />
 
         <!-- "Local Desktop" in Android's file picker. -->
         <provider
             android:name="io.github.localdesktop.LinuxFiles"
-            android:authorities="io.github.localdesktop.documents"
+            android:authorities="io.github.localdesktop.hometest.documents"
             android:permission="android.permission.MANAGE_DOCUMENTS"
             android:grantUriPermissions="true"
             android:exported="true">
