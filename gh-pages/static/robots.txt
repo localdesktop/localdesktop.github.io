@@ -1,5 +1,4 @@
 User-agent: *
 Allow: /
-Disallow: /bear-war/
 
 Sitemap: https://localdesktop.github.io/sitemap.xml

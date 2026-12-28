@@ -11,7 +11,7 @@ Local Desktop is an Android app, written in Rust, that runs Arch Linux ARM in PR
 | `src/bin/` | `build_docs` (PDF manuals) |
 | `apk/` | `cargo apk`, our APK/AAB builder (alias in `.cargo/config.toml`, run it from the repository root). Packaging config (assets, proot) is `[package.metadata.android]` in `Cargo.toml` |
 | `proot/` | Our PRoot in Rust (tracer and loader). `cargo apk` always builds it in release and packages it as `libproot_rs.so` and `libproot_rs_loader.so` |
-| `gh-pages/` | Docusaurus website: `blog/`, `docs/user/`, `docs/developer/`, plus `bear-war/`, the game shown on the home page (CI builds it into `static/bear-war/`) |
+| `gh-pages/` | Docusaurus website: `blog/`, `docs/user/`, `docs/developer/` |
 | `vscode-extension/` | The "Local Desktop Dev" editor extension and the device tools described below |
 
 ## Build and run
