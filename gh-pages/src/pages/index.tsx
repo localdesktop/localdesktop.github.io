@@ -107,7 +107,6 @@ export default function Home() {
         <Link to="/support-us">Support us</Link>
         <Link to="/about">About</Link>
         <Link to="/privacy">Privacy</Link>
-        <a href="/bear-war/">Bear War</a>
       </div>
     </div>,
   ];

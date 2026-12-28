@@ -5,12 +5,12 @@ description: Compare Local Desktop's own desktop with KDE Plasma, GNOME, MATE, L
 
 | Desktop | Good for | Download | Memory |
 |---|---|---|---|
-| **Local Desktop** | Touch, on phones and tablets | 174 MB | 115 MB |
-| [**KDE Plasma**](#kde-plasma) | Tuning every detail | 317 MB | 973 MB |
-| [**GNOME**](#gnome) | A calm screen | 245 MB | 1,085 MB |
-| [**MATE**](#mate) | Fans of GNOME 2 | 122 MB | 534 MB |
-| [**LXQt**](#lxqt) | Older phones | 81 MB | 391 MB |
-| [**Xfce**](#xfce) | A small setup | 20 MB | 541 MB |
+| **Local Desktop** | Touch, on phones and tablets | 244 MB | 115 MB |
+| [**KDE Plasma**](#kde-plasma) | Tuning every detail | 393 MB | 973 MB |
+| [**GNOME**](#gnome) | A calm screen | 317 MB | 1,085 MB |
+| [**MATE**](#mate) | Fans of GNOME 2 | 132 MB | 534 MB |
+| [**LXQt**](#lxqt) | Older phones | 89 MB | 391 MB |
+| [**Xfce**](#xfce) | A small setup | 19 MB | 541 MB |
 
 Memory: right after the start, without apps, on a tablet emulator. The middle of at least three starts.
 

@@ -34,7 +34,7 @@ Each step writes under another name and renames at the end, so a file with its f
 
 | List | What |
 |---|---|
-| `PACKAGES` in `setup.rs` | For every desktop: Firefox, `sudo`, PulseAudio, Xwayland, the portals |
+| `PACKAGES` in `setup.rs` | For every desktop: `sudo`, PulseAudio, Xwayland, the portals |
 | `LATER` | Those of `PACKAGES` that old installations get behind the desktop, as **Updates** |
 | `GPU_PACKAGE` | For phones whose [GPU Linux can use](/docs/developer/inside/drawing-the-desktop#apps-that-use-the-gpu) |
 | `REMOVABLE` | Those that a user may uninstall. All others come back at the next start |

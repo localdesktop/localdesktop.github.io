@@ -10,14 +10,14 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 | App | What it is |
 |---|---|
 | Antigravity | AI, code. [A smaller version](#antigravity) runs in the Terminal |
-| ArtCraft | AI, pictures. Only [in Firefox](#artcraft) |
+| ArtCraft | 17 apps, [listed below](#artcraft) |
 | Audacity | Sound |
 | Chromium | Browser. No sync with a Google account |
 | Claude Desktop | AI |
 | Codex | AI, code. Called **ChatGPT** in **Applications** |
 | DBeaver | Databases |
 | FileZilla | FTP |
-| Firefox | Browser. It comes with Local Desktop |
+| Firefox | Browser |
 | GIMP | Photos |
 | Google Chrome | Browser. In the Terminal: `paru -S google-chrome` |
 | Inkscape | Drawings |
@@ -81,9 +81,25 @@ curl -fsSL https://antigravity.google/cli/install.sh | bash
 
 ## ArtCraft
 
-![ArtCraft in Firefox](/img/artcraft-web.webp#boxed)
+All of them are new, so save often.
 
-Open [app.getartcraft.com](https://app.getartcraft.com) in Firefox. The window of the desktop app stays empty.
+| For | Apps |
+|---|---|
+| Photos | PhotoCraft, LightCraft |
+| Drawings, interfaces | VectorCraft, FigCraft |
+| Video, animation | FilmCraft, EffectCraft, AniCraft |
+| Music | SoundCraft |
+| 3D | TextureCraft, MaterialCraft, CADCraft |
+| Office | WordCraft, GridCraft, DeckCraft, PdfCraft, DesignCraft |
+| Building apps | Craft Anything |
+
+![FilmCraft, with its demo project](/img/artcraft-filmcraft.webp#boxed)
+
+![DeckCraft](/img/artcraft-deckcraft.webp#boxed)
+
+**ArtCraft itself**, for AI pictures: open [app.getartcraft.com](https://app.getartcraft.com) in Firefox. The window of the desktop app stays empty.
+
+![ArtCraft in Firefox](/img/artcraft-web.webp#boxed)
 
 ## GIMP
 

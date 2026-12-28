@@ -4,5 +4,5 @@
   "compilerOptions": {
     "baseUrl": "."
   },
-  "exclude": [".docusaurus", ".docusaurus-build", "build", "bear-war"]
+  "exclude": [".docusaurus", ".docusaurus-build", "build"]
 }

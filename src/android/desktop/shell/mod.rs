@@ -464,6 +464,9 @@ impl Shell {
             settings.save();
             let sizes = |it: &Settings| (it.extra_scale, it.displays.clone());
             self.resizes |= sizes(settings) != sizes(&before);
+            if settings.android_apps != before.android_apps {
+                android_apps::refresh(&self.shared);
+            }
             if settings.english_apps != before.english_apps {
                 self.speak();
             }

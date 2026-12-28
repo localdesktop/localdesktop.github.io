@@ -74,6 +74,8 @@ pub struct Settings {
     pub own_shortcuts: Vec<OwnShortcut>,
     /// Linux apps are in English, whatever Android's language is.
     pub english_apps: bool,
+    /// Those of Android are in Applications and in search too.
+    pub android_apps: bool,
     /// The names of the apps that are always in the dock.
     pub pinned: Vec<String>,
     /// The dock leaves its place to windows.
@@ -123,6 +125,7 @@ impl Default for Settings {
             shortcuts: BTreeMap::new(),
             own_shortcuts: Vec::new(),
             english_apps: false,
+            android_apps: false,
             pinned: ["files", "firefox", "terminal", "settings"]
                 .map(Into::into)
                 .into(),

@@ -10,6 +10,7 @@ This is Local Desktop's own desktop. Touch gestures are the same on [the others]
 ![An Android app, below the Linux apps](/img/dock-keep.webp#boxed)
 
 - **Applications, and [search](/docs/user/searching):** the first button of the dock.
+- **Android's apps in there:** turn on **Settings** > **Phone** > **Android apps in Applications**.
 - **Add an app to the dock:** touch and hold it, then **Keep in dock**.
 - **Sort the dock:** drag an app. With a finger, hold it first.
 - **A window covers the dock:** tap the bottom edge of the screen.

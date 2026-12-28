@@ -3,7 +3,6 @@
 
 # Production
 /build
-/static/bear-war
 
 # Generated files
 .docusaurus

@@ -8,8 +8,6 @@ use std::{fs, io, path::Path};
 pub struct Desktop {
     pub id: &'static str,
     pub name: &'static str,
-    /// What is good about it.
-    pub about: &'static str,
     /// What it needs besides the packages of all desktops.
     #[serde(skip)]
     pub packages: &'static [&'static str],
@@ -27,7 +25,6 @@ pub const DESKTOPS: &[Desktop] = &[
     Desktop {
         id: "localdesktop",
         name: "Local Desktop",
-        about: "Fast",
         packages: &[
             "kate",
             "okular",
@@ -39,7 +36,7 @@ pub const DESKTOPS: &[Desktop] = &[
             "wireplumber",
             "xdg-desktop-portal-wlr",
         ],
-        download: 174,
+        download: 244,
         environment: "WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_SESSION_TYPE=wayland \
             XDG_CURRENT_DESKTOP=LocalDesktop QT_QPA_PLATFORMTHEME=kde KDE_SESSION_VERSION=6 \
             QT_PLUGIN_PATH=/usr/lib/qt6/plugins/kiconthemes6 \
@@ -49,7 +46,6 @@ pub const DESKTOPS: &[Desktop] = &[
     Desktop {
         id: "plasma",
         name: "KDE Plasma",
-        about: "Complete",
         packages: &[
             "plasma-desktop",
             "plasma-pa",
@@ -58,14 +54,13 @@ pub const DESKTOPS: &[Desktop] = &[
             "dolphin",
             "kate",
         ],
-        download: 317,
+        download: 393,
         environment: "XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE",
         command: Some(PLASMA),
     },
     Desktop {
         id: "gnome",
         name: "GNOME",
-        about: "Simple",
         packages: &[
             "gnome-shell",
             "mutter-devkit",
@@ -76,14 +71,13 @@ pub const DESKTOPS: &[Desktop] = &[
             "gnome-backgrounds",
             "nautilus",
         ],
-        download: 245,
+        download: 317,
         environment: "XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME",
         command: Some(GNOME),
     },
     Desktop {
         id: "mate",
         name: "MATE",
-        about: "Traditional",
         packages: &[
             "mate-session-manager",
             "mate-panel",
@@ -99,14 +93,13 @@ pub const DESKTOPS: &[Desktop] = &[
             "caja",
             "pluma",
         ],
-        download: 122,
+        download: 132,
         environment: "DISPLAY=:0 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=MATE",
         command: Some(MATE),
     },
     Desktop {
         id: "lxqt",
         name: "LXQt",
-        about: "Light",
         packages: &[
             "lxqt-session",
             "lxqt-panel",
@@ -121,14 +114,13 @@ pub const DESKTOPS: &[Desktop] = &[
             "qterminal",
             "featherpad",
         ],
-        download: 81,
+        download: 89,
         environment: "DISPLAY=:0 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=LXQt",
         command: Some(LXQT),
     },
     Desktop {
         id: "xfce",
         name: "Xfce",
-        about: "Classic",
         packages: &[
             "xfce4-session",
             "xfce4-panel",
@@ -141,7 +133,7 @@ pub const DESKTOPS: &[Desktop] = &[
             "thunar",
             "mousepad",
         ],
-        download: 20,
+        download: 19,
         environment: "DISPLAY=:0 XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=XFCE",
         command: Some(XFCE),
     },

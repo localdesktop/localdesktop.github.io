@@ -47,6 +47,10 @@ impl Desktop {
         shell.repaint();
     }
 
+    pub fn refresh_android_apps(&self) {
+        android_apps::refresh(&self.shell.shared);
+    }
+
     /// Android doesn't tell about everything that changes in its folders.
     pub fn look_again(&mut self) {
         if let Some(icons) = &mut self.shell.icons {

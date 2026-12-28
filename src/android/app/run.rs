@@ -3,13 +3,8 @@ use std::time::Instant;
 use super::build::{PolarBearApp, PolarBearBackend};
 use super::event_loop::{AppUserEvent, WindowEvent};
 use crate::android::{
-    accessibility, bridges, camera, clipboard,
-    desktop::{android_apps, Desktop},
-    external_display, printing,
-    proot::setup::setup_time_zone,
-    sound,
-    utils::ndk::call_java,
-    wireless_display,
+    accessibility, bridges, camera, clipboard, desktop::Desktop, external_display, printing,
+    proot::setup::setup_time_zone, sound, utils::ndk::call_java, wireless_display,
 };
 
 impl PolarBearApp {
@@ -86,7 +81,7 @@ impl PolarBearApp {
             AppUserEvent::Paste { text, at } => desktop.pasted(text, at),
             AppUserEvent::AndroidChanged => {
                 setup_time_zone();
-                android_apps::refresh(&self.android_app);
+                desktop.refresh_android_apps();
                 bridges::refresh(&self.android_app, false);
             }
             AppUserEvent::Notice(id) => desktop.notice_clicked(id),

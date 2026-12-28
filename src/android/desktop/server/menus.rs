@@ -49,9 +49,7 @@ impl Program {
     /// The process that a surface belongs to. Those of X11 apps belong to all of these together.
     pub fn of(surface: &WlSurface) -> Option<i32> {
         let client = surface.client()?;
-        let Self(name, id) = client.get_data()?;
-        // The system cuts its name off.
-        id.filter(|_| !name.starts_with("xwayland-satel"))
+        client.get_data::<Self>()?.1.filter(|_| !is_x11(surface))
     }
 }
 
@@ -62,6 +60,12 @@ impl ClientData for Program {}
 /// LibreOffice, and with `GtkShell1` GTK would tell of a window before the module does.
 fn is_libreoffice(client: &Client) -> bool {
     is_program(client, "soffice.bin")
+}
+
+pub fn is_x11(surface: &WlSurface) -> bool {
+    // The system cuts its name off.
+    let is = |it: Client| is_program(&it, "xwayland-satell");
+    surface.client().is_some_and(is)
 }
 
 pub(super) fn is_program(client: &Client, name: &str) -> bool {

@@ -63,6 +63,11 @@ The picture comes as a dmabuf, often before the GPU has finished it. Then the la
 
 [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) gives every X11 window a Wayland window. `session.rs` starts it again when it ends. If no X11 app opens, look for `xwayland_satellite` in [the log](/docs/developer/reading-the-logs#what-the-tags-mean). It stops if our compositor lacks `wl_shm`, `wl_subcompositor`, `xdg_wm_base` or `wp_viewporter`.
 
+- **The scale of one window becomes that of all X11 apps.** So windows drawn smaller, because they don't fit, still get the scale of the screen.
+- **A new window as large as the screen comes as a full-screen one.** If it wants a title bar, it is maximized instead.
+
+![FilmCraft, an X11 app, in a window](/img/x11-window.webp#boxed)
+
 ### Other desktops
 
 `Server::is_guest` is true, and the script is in `desktops.rs`:

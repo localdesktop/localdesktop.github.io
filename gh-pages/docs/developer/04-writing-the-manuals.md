@@ -140,6 +140,12 @@ At most 8 seconds and 600 KB, silent. The picture is the first frame.
 
 </Place>
 
+### Setup
+
+The app shows **Getting started** while it sets up. There, a text in `setup.tsx` about what it is doing takes the place of how to install it.
+
+![Getting started, during the setup](/img/setup-manual.webp#step)
+
 ## Pictures
 
 WebP below 150 KB, or SVG, in `gh-pages/static/img/`.
