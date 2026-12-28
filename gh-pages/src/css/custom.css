@@ -193,6 +193,7 @@ html[data-embedded] {
   --ld-last: 2;
 }
 
+html[data-embedded] .table-of-contents li:has(> :is([href="#what-you-need"], [href="#install"])),
 html[data-embedded] .ld-lid--download {
   display: none;
 }

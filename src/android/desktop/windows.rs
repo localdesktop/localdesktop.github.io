@@ -10,7 +10,7 @@ use wayland_server::Resource;
 use super::{
     apps::App,
     places::{Place, SETTLED},
-    server::{Screen, Server, Toplevel},
+    server::{is_x11, Screen, Server, Toplevel},
 };
 
 /// They start at 1.
@@ -177,6 +177,10 @@ impl Window {
         self.mapped && !self.minimized
     }
 
+    pub fn is_x11(&self) -> bool {
+        matches!(&self.content, Content::Client(it) if is_x11(&it.surface))
+    }
+
     /// Its virtual desktop is on the screen too.
     pub fn is_shown(&self, server: &Server) -> bool {
         self.is_open() && server.screen(self.screen).space == self.space
@@ -257,9 +261,15 @@ impl Window {
         (part * steps).floor().max(1.0) / steps
     }
 
-    /// The pixels of its screen for each point of a client.
+    /// The pixels of its screen for each point of a client. The X server would tell the scale of a
+    /// smaller window to all X11 apps.
     pub fn scale(&self, server: &Server) -> f32 {
-        server.screen(self.screen).scale * self.shrink(server)
+        let shrink = if self.is_x11() {
+            1.0
+        } else {
+            self.shrink(server)
+        };
+        server.screen(self.screen).scale * shrink
     }
 
     /// In the points of a client. `None` lets it choose.

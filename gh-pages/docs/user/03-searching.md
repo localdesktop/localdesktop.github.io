@@ -11,7 +11,7 @@ description: Find apps, files, settings and words with Super+Space, and add dict
 
 ![A sum](/img/search-sum.webp#boxed)
 
-- **Apps** of Linux and Android, and open windows.
+- **Apps**, and open windows. Android's apps too, once you [turn them on](/docs/user/changing-settings#settings-on-the-desktop).
 - **Settings** and commands, such as **Restart desktop**.
 - **Files**, also Android's once they are [connected](/docs/user/sharing-files-with-android), and what you copied before.
 - **Sums:** `12*7.5`, `sqrt(2)`.

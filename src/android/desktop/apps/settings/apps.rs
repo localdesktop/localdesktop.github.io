@@ -2,14 +2,15 @@
 
 use std::{
     collections::HashMap,
+    f32::consts::TAU,
     fs,
     sync::{mpsc::Receiver, Arc},
     time::SystemTime,
 };
 
-use egui::{vec2, Align, Align2, Id, Layout, Popup, Rect, ScrollArea, Sense, Ui, UiBuilder};
+use egui::{vec2, Align, Align2, Layout, Popup, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
-use super::{on_thread, receive, title, value};
+use super::{hint, on_thread, receive, title, value};
 use crate::android::{
     desktop::{
         apps::files::{self, words},
@@ -33,12 +34,13 @@ use crate::android::{
 
 const ROW: f32 = 52.0;
 const PICTURE: f32 = 32.0;
+/// The radius of what shows the progress.
+const RING: f32 = 13.0;
 /// Of the packages that a search finds in the repositories.
 const MOST: usize = 60;
 
 #[derive(Default)]
 pub struct Apps {
-    search: String,
     /// By the names of the packages.
     installed: Option<HashMap<String, Installed>>,
     reads: Option<Receiver<HashMap<String, Installed>>>,
@@ -77,8 +79,6 @@ struct Row {
 /// The second line of a row.
 enum Line<'a> {
     About(&'a str),
-    /// With the part of it that is done.
-    Doing(&'a str, f32),
     Failed(&'a str),
 }
 
@@ -94,43 +94,33 @@ impl From<&App> for Row {
 }
 
 impl Apps {
-    /// Returns whether it is scrolled.
-    pub fn ui(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+    pub fn ui(&mut self, ui: &mut Ui, shared: &mut Shared, search: &str) {
         let queue = Queue::show(ui.ctx());
-        self.follow(ui, shared, &queue);
-        let id = Id::unique("search apps");
-        widgets::search_field(ui, id, &mut self.search, ui.available_width());
-        ui.add_space(6.0);
-        let area = ScrollArea::vertical().auto_shrink(false);
-        let shown = area.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 12.0;
-            let words = self.search.to_lowercase();
-            let words: Vec<_> = words.split_whitespace().collect();
-            if words.is_empty() {
-                widgets::card(ui, |ui| self.updates(ui, &queue));
-                for (group, apps) in APPS {
-                    title(ui, group);
-                    self.card(ui, shared, &queue, apps.iter().map(Row::from).collect());
-                }
-                title(ui, "Other apps");
-                self.card(ui, shared, &queue, self.others(shared));
-            } else {
-                let rows = self.found(shared, &words);
-                let is_empty = rows.is_empty();
-                self.card(ui, shared, &queue, rows);
-                if self.available.is_none() {
-                    ui.weak("Searching");
-                } else if is_empty {
-                    ui.weak("Nothing found");
-                }
+        let words = search.to_lowercase();
+        let words: Vec<_> = words.split_whitespace().collect();
+        self.follow(ui, shared, &queue, !words.is_empty());
+        if words.is_empty() {
+            widgets::card(ui, |ui| self.updates(ui, &queue));
+            for (group, apps) in APPS {
+                title(ui, group);
+                self.card(ui, shared, &queue, apps.iter().map(Row::from).collect());
             }
-            ui.add_space(8.0);
-        });
-        shown.state.clamped_offset().y > 0.0
+            title(ui, "Other apps");
+            self.card(ui, shared, &queue, self.others(shared));
+        } else {
+            let rows = self.found(shared, &words);
+            let is_empty = rows.is_empty();
+            self.card(ui, shared, &queue, rows);
+            if self.available.is_none() {
+                hint(ui, "Searching");
+            } else if is_empty {
+                hint(ui, "Nothing found");
+            }
+        }
     }
 
     /// Find out what is there, and what changed.
-    fn follow(&mut self, ui: &Ui, shared: &mut Shared, queue: &Queue) {
+    fn follow(&mut self, ui: &Ui, shared: &mut Shared, queue: &Queue, searches: bool) {
         let is_idle = queue.jobs.is_empty();
         let ended = queue.ended.len();
         if self.ended.is_none() && is_idle {
@@ -172,7 +162,7 @@ impl Apps {
             self.installed = Some(installed);
             shared.entries.refresh(ui.ctx());
         }
-        if !self.search.is_empty() && self.available.is_none() && self.lists.is_none() {
+        if searches && self.available.is_none() && self.lists.is_none() {
             self.lists = Some(on_thread(ui.ctx(), packages::available));
         }
         if let Some(available) = receive(&mut self.lists) {
@@ -248,8 +238,8 @@ impl Apps {
             icons::paint(ui, "download", rect.center(), 22.0, color);
         };
         let job = Job::Update;
-        if let Some(progress) = progress(queue, &job) {
-            return row(ui, "Updates", progress, picture, |ui| stop(ui, queue, &job));
+        if let Some(status) = status(queue, &job) {
+            return row(ui, "Updates", status, picture, |ui| stop(ui, queue, &job));
         }
         let size;
         let failure = queue.failure(&job).map(|it| Line::Failed(it));
@@ -313,9 +303,9 @@ impl Apps {
             let icon = entry.as_ref().map(|it| &*it.icon);
             pictures::paint(ui.painter(), icon.as_slice(), &it.name, rect);
         };
-        let running = jobs.iter().find_map(|it| Some((*it, progress(queue, it)?)));
-        if let Some((job, progress)) = running {
-            row(ui, &it.name, progress, picture, |ui| stop(ui, queue, job));
+        let running = jobs.iter().find_map(|it| Some((*it, status(queue, it)?)));
+        if let Some((job, status)) = running {
+            row(ui, &it.name, status, picture, |ui| stop(ui, queue, job));
             return false;
         }
         let failure = jobs.iter().find_map(|it| queue.failure(it));
@@ -396,20 +386,32 @@ impl Apps {
     }
 }
 
-fn progress<'a>(queue: &'a Queue, job: &Job) -> Option<Line<'a>> {
-    match queue.jobs.iter().position(|it| it == job)? {
-        0 => Some(Line::Doing(&queue.status, queue.part)),
-        _ => Some(Line::About("Waiting")),
-    }
+fn status<'a>(queue: &'a Queue, job: &Job) -> Option<Line<'a>> {
+    Some(Line::About(
+        match queue.jobs.iter().position(|it| it == job)? {
+            0 => &queue.status,
+            _ => "Waiting",
+        },
+    ))
 }
 
+/// With a ring around it, which shows how much is done.
 fn stop(ui: &mut Ui, queue: &Queue, job: &Job) {
-    if queue.can_stop(job) && icon_button(ui, "close", "Cancel").clicked() {
+    let can_stop = queue.can_stop(job);
+    let button = ui.add_enabled_ui(can_stop, |ui| icon_button(ui, "close", "Cancel"));
+    if button.inner.clicked() {
         apps::stop(job);
     }
+    let is_first = queue.jobs.first() == Some(job);
+    let part = if is_first { queue.part.min(1.0) } else { 0.0 };
+    let palette = theme::palette(ui.visuals());
+    let (painter, center) = (ui.painter(), button.inner.rect.center());
+    painter.circle_stroke(center, RING, Stroke::new(2.0, palette.line));
+    let at = |step: u8| center + RING * Vec2::angled(TAU * (part * step as f32 / 60.0 - 0.25));
+    painter.line((0..=60).map(at).collect(), Stroke::new(2.0, palette.accent));
 }
 
-/// Like `widgets::row`, with a picture and a second line of text, and with a bar if a part is done.
+/// Like `widgets::row`, with a picture and a second line of text.
 fn row(
     ui: &mut Ui,
     name: &str,
@@ -436,10 +438,9 @@ fn row(
     let palette = theme::palette(ui.visuals());
     let room = rect.with_min_x(rect.left() + PICTURE + 12.0);
     let room = room.with_max_x(right.min_rect().left() - 8.0);
-    let (text, part, color) = match line {
-        Line::About(text) => (text, 0.0, palette.muted),
-        Line::Doing(text, part) => (text, part, palette.muted),
-        Line::Failed(text) => (text, 0.0, ui.visuals().error_fg_color),
+    let (text, color) = match line {
+        Line::About(text) => (text, palette.muted),
+        Line::Failed(text) => (text, ui.visuals().error_fg_color),
     };
     let (mut upper, lower) = room
         .shrink2(vec2(0.0, 7.0))
@@ -450,12 +451,4 @@ fn row(
     let left = Align2::LEFT_CENTER;
     widgets::text(ui, upper, left, name, theme::font(), palette.text);
     widgets::text(ui, lower, left, text, theme::small_font(), color);
-    if part > 0.0 {
-        let bar = room
-            .with_min_y(rect.bottom() - 4.0)
-            .with_max_y(rect.bottom() - 1.0);
-        let done = bar.with_max_x(bar.left() + bar.width() * part.min(1.0));
-        ui.painter().rect_filled(bar, 1.5, palette.line);
-        ui.painter().rect_filled(done, 1.5, palette.accent);
-    }
 }

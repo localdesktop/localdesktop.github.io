@@ -47,6 +47,7 @@ use crate::{
 
 /// Of the groups on a page, which are in the middle of wider windows.
 const WIDTH: f32 = 640.0;
+const SEARCH: f32 = 200.0;
 /// In pixels per point.
 const SIZE_STEP: f32 = 0.25;
 /// The screen stays at least this many points wide and high.
@@ -116,6 +117,11 @@ pub const ROWS: &[(Page, &str, &str)] = &[
         Page::Agents,
         "Agents may ask to use your screen",
         "ai mcp claude codex opencode antigravity",
+    ),
+    (
+        Page::Phone,
+        "Android apps in Applications",
+        "launcher search dock",
     ),
     (Page::Account, "Change name", "user login"),
     (Page::Account, "Change password", "user login sudo"),
@@ -196,7 +202,20 @@ impl App for SettingsPage {
             toolbar.add_space(8.0);
         }
         toolbar.add_space(4.0);
-        toolbar.heading(title);
+        let searches = matches!(self.page, Page::Apps | Page::Layouts | Page::NewShortcut);
+        if !(searches && Chrome::is_narrow(ui)) {
+            toolbar.heading(title);
+        }
+        if searches {
+            toolbar.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let width = ui.available_width().min(SEARCH);
+                let id = Id::unique("search settings");
+                let field = widgets::search_field(ui, id, &mut self.search, width);
+                if std::mem::take(&mut self.focus_search) {
+                    field.request_focus();
+                }
+            });
+        }
         if let Some(mut sidebar) = chrome.sidebar(ui, &mut self.sidebar) {
             ScrollArea::vertical().show(&mut sidebar, |ui| self.pages(ui, several));
         }
@@ -250,15 +269,6 @@ impl SettingsPage {
         if self.layouts.is_empty() {
             self.layouts = layouts();
         }
-        if matches!(page, Page::Layouts | Page::NewShortcut | Page::Apps) {
-            let column = column(ui);
-            let ui = &mut ui.new_child(column);
-            return match page {
-                Page::Apps => self.apps.ui(ui, shared),
-                Page::Layouts => self.new_layout(ui, shared),
-                _ => self.new_shortcut(ui, shared),
-            };
-        }
         let area = ScrollArea::vertical().id_salt(page.title());
         let shown = area.auto_shrink(false).show(ui, |ui| {
             let column = column(ui);
@@ -266,6 +276,9 @@ impl SettingsPage {
                 ui.spacing_mut().item_spacing.y = 12.0;
                 match page {
                     Page::General => general(ui, shared),
+                    Page::Apps => self.apps.ui(ui, shared, &self.search),
+                    Page::Layouts => self.new_layout(ui, shared),
+                    Page::NewShortcut => self.new_shortcut(ui, shared),
                     Page::Phone => phone(ui, shared),
                     Page::Search => self.extensions.show(ui, shared),
                     Page::Agents => self.agents.show(ui, shared),
@@ -481,20 +494,13 @@ impl SettingsPage {
         shared.records = self.waits.is_some();
     }
 
-    /// Search for one of these, by its name, and click it. Returns the clicked one, and whether the
-    /// list is scrolled.
+    /// Those of these that the search finds by their names. Returns the clicked one.
     fn choose<'a>(
         &mut self,
         ui: &mut Ui,
         all: impl Iterator<Item = &'a (String, String)>,
         paint: impl Fn(&Ui, &str, Pos2),
-    ) -> (Option<&'a (String, String)>, bool) {
-        let id = Id::unique("search settings");
-        let search = widgets::search_field(ui, id, &mut self.search, ui.available_width());
-        if std::mem::take(&mut self.focus_search) {
-            search.request_focus();
-        }
-        ui.add_space(6.0);
+    ) -> Option<&'a (String, String)> {
         let words = self.search.to_lowercase();
         let found = |(id, name): &&(String, String)| {
             let name = name.to_lowercase();
@@ -502,38 +508,33 @@ impl SettingsPage {
         };
         let found: Vec<_> = all.filter(found).collect();
         if found.is_empty() {
-            ui.weak("Nothing found");
+            hint(ui, "Nothing found");
         }
         ui.spacing_mut().item_spacing.y = 0.0;
-        let area = ScrollArea::vertical().auto_shrink(false);
         let mut clicked = None;
-        let shown = area.show_rows(ui, 32.0, found.len(), |ui, rows| {
-            for it in &found[rows] {
-                let row = widgets::sidebar_item(ui, "", &it.1, false);
-                paint(ui, &it.0, row.rect.left_center() + vec2(16.0, 0.0));
-                if row.clicked() {
-                    clicked = Some(*it);
-                }
+        for it in found {
+            let row = widgets::sidebar_item(ui, "", &it.1, false);
+            paint(ui, &it.0, row.rect.left_center() + vec2(16.0, 0.0));
+            if row.clicked() {
+                clicked = Some(it);
             }
-        });
-        (clicked, shown.state.clamped_offset().y > 0.0)
+        }
+        clicked
     }
 
-    fn new_layout(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+    fn new_layout(&mut self, ui: &mut Ui, shared: &mut Shared) {
         let layouts = std::mem::take(&mut self.layouts);
         let chosen = &mut shared.settings.layouts;
         let new = layouts.iter().filter(|it| !chosen.contains(&it.0));
-        let (clicked, scrolled) = self.choose(ui, new, |_, _, _| {});
-        if let Some((id, _)) = clicked {
+        if let Some((id, _)) = self.choose(ui, new, |_, _, _| {}) {
             chosen.push(id.clone());
             self.open(Page::Keyboard);
         }
         self.layouts = layouts;
-        scrolled
     }
 
     /// For an app, or for a command, which is typed into the search.
-    fn new_shortcut(&mut self, ui: &mut Ui, shared: &mut Shared) -> bool {
+    fn new_shortcut(&mut self, ui: &mut Ui, shared: &mut Shared) {
         let entries = &shared.entries;
         let apps = entries
             .all()
@@ -545,7 +546,7 @@ impl SettingsPage {
             all.push((String::new(), format!("Run \u{201c}{command}\u{201d}")));
         }
         let command = command.to_string();
-        let (clicked, scrolled) = self.choose(ui, all.iter(), |ui, id, at| {
+        let clicked = self.choose(ui, all.iter(), |ui, id, at| {
             let rect = Rect::from_center_size(at, Vec2::splat(20.0));
             match entries.get(id) {
                 Some(it) => pictures::paint(ui.painter(), &[&it.icon], &it.name, rect),
@@ -567,7 +568,6 @@ impl SettingsPage {
             self.open(Page::Keyboard);
             (self.waits, self.taken) = (Some(index), None);
         }
-        scrolled
     }
 
     fn account(&mut self, ui: &mut Ui, shared: &mut Shared) {
@@ -742,11 +742,14 @@ fn mouse(ui: &mut Ui, shared: &mut Shared) {
     });
 }
 
-fn phone(ui: &mut Ui, shared: &Shared) {
+fn phone(ui: &mut Ui, shared: &mut Shared) {
     widgets::card(ui, |ui| {
         for it in Bridge::ALL {
             bridge(ui, shared, it);
         }
+        widgets::row(ui, "Android apps in Applications", |ui| {
+            widgets::switch(ui, &mut shared.settings.android_apps);
+        });
     });
     title(ui, "In Android");
     widgets::card(ui, |ui| {
@@ -884,10 +887,15 @@ fn field(ui: &mut Ui, text: &mut String, hidden: bool) -> bool {
     field.lost_focus() && ui.input(|it| it.key_pressed(Key::Enter))
 }
 
+/// A line outside of cards, as wide as their rows.
+fn line<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let frame = Frame::new().inner_margin(Margin::symmetric(12, 0));
+    frame.show(ui, |ui| ui.horizontal(add).inner).inner
+}
+
 /// A button below a card, and how things are. Returns whether it was clicked.
 fn submit(ui: &mut Ui, text: &str, ready: bool, state: Option<Result<&str, &str>>) -> bool {
-    let row = vec2(ui.available_width(), 28.0);
-    let row = ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+    let buttons = |ui: &mut Ui| {
         let button = ui.add_enabled_ui(ready, |ui| widgets::primary_button(ui, text));
         match state {
             Some(Ok(state)) => _ = ui.label(state),
@@ -895,30 +903,27 @@ fn submit(ui: &mut Ui, text: &str, ready: bool, state: Option<Result<&str, &str>
             None => {}
         }
         button.inner.clicked()
-    });
-    row.inner
+    };
+    let right_to_left = Layout::right_to_left(Align::Center);
+    line(ui, |ui| ui.with_layout(right_to_left, buttons).inner)
 }
 
 /// Above a card.
 pub(super) fn title(ui: &mut Ui, text: &str) {
-    let margin = Margin {
-        left: 12,
-        top: 6,
-        ..Margin::ZERO
-    };
-    let text = RichText::new(text).font(theme::bold_font());
-    Frame::new()
-        .inner_margin(margin)
-        .show(ui, |ui| ui.label(text));
+    title_with(ui, text, |_| {});
 }
 
 /// The same, with buttons for all of the card.
 fn title_with(ui: &mut Ui, text: &str, buttons: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
+    line(ui, |ui| {
         ui.label(RichText::new(text).font(theme::bold_font()));
         ui.with_layout(Layout::right_to_left(Align::Center), buttons);
     });
+}
+
+/// Where a list has no rows.
+pub(super) fn hint(ui: &mut Ui, text: &str) {
+    line(ui, |ui| ui.weak(text));
 }
 
 pub(super) fn value(ui: &mut Ui, text: &str) {

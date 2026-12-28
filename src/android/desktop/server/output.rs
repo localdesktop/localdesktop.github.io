@@ -26,7 +26,7 @@ use wayland_server::{
     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
 };
 
-use super::{Inert, Server};
+use super::{is_x11, Inert, Server};
 
 /// Android's id of the phone's own display.
 pub const PHONE: i32 = 0;
@@ -355,6 +355,14 @@ impl Dispatch<WpFractionalScaleManagerV1, ()> for Server {
             let scale: WpFractionalScaleV1 = init.init(id, Inert(()));
             if let Some(state) = server.surfaces.get_mut(&surface.id()) {
                 state.fractional_scale = Some(scale);
+            }
+            // Until the X server has a window on a screen, it rounds the scale for its apps.
+            let surfaces = server.surfaces.values().map(|it| it.id.id());
+            let of_client = surfaces.filter(|it| it.same_client_as(&surface.id()));
+            if is_x11(&surface) && of_client.count() == 1 {
+                let mut outputs = server.seat.outputs.iter();
+                let output = outputs.find(|it| it.id().same_client_as(&surface.id()));
+                output.inspect(|it| surface.enter(it));
             }
             server.announce_scale(&surface);
         }

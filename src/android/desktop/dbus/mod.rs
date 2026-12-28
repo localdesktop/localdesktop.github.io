@@ -50,6 +50,8 @@ const NAMES: [&str; 5] = [
 
 /// Links that Android has better apps for.
 const FOR_ANDROID: [&str; 4] = ["mailto", "tel", "geo", "market"];
+/// The first of these that is installed opens websites. Without one, Android does.
+const BROWSERS: &str = "firefox.desktop;chromium.desktop;google-chrome.desktop";
 
 /// The largest picture of a notification, in pixels.
 const LARGEST_PICTURE: usize = 1024;
@@ -325,7 +327,7 @@ impl Service {
             "Settings" => self.ask(Request::Open(OurApp::Settings)),
             "Android" => {
                 let link = first.and_then(Value::text).unwrap_or_default();
-                let mut known = FOR_ANDROID.iter();
+                let mut known = FOR_ANDROID.iter().chain(&["http", "https"]);
                 if known.any(|it| link.split(':').next() == Some(it)) {
                     self.ask(Request::Link(link.into()));
                 }
@@ -521,9 +523,9 @@ NoDisplay=true
         format!(
             "[Default Applications]
 {links}inode/directory=files.desktop
-x-scheme-handler/http=firefox.desktop
-x-scheme-handler/https=firefox.desktop
-text/html=firefox.desktop
+x-scheme-handler/http={BROWSERS};android.desktop
+x-scheme-handler/https={BROWSERS};android.desktop
+text/html={BROWSERS}
 text/plain=org.kde.kate.desktop
 application/json=org.kde.kate.desktop
 application/xml=org.kde.kate.desktop

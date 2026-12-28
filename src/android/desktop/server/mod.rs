@@ -28,7 +28,7 @@ pub use content::{mime_types, Content, CopiedPicture, HTML, URI_LIST};
 pub use data::{paths, Data, Selection};
 pub use dmabuf::UDMABUF;
 pub use drag::{Drag, Dragged, Files, Icon, Received};
-pub use menus::Program;
+pub use menus::{is_x11, Program};
 pub use output::{Screen, PHONE};
 pub use popup::Popup;
 pub use seat::{Cursor, Seat};

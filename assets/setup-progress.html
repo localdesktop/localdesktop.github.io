@@ -94,10 +94,10 @@
       }
       .choice {
         display: grid;
-        grid-template-columns: auto 1fr;
+        grid-template-columns: auto 1fr auto;
         align-items: center;
         gap: 12px;
-        min-height: 50px;
+        height: 60px;
         padding: 0 16px;
         border: 2px solid #c3c7d4;
         border-radius: 6px;
@@ -130,15 +130,18 @@
       .choice div {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
+        align-items: baseline;
         column-gap: inherit;
+        line-height: 1.3;
       }
       .choice small {
         color: var(--muted);
         font-size: 15px;
       }
+      #apps .choice small {
+        flex-basis: 100%;
+      }
       .choice span {
-        margin-left: auto;
         font-size: 15px;
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
@@ -450,17 +453,21 @@
         if (question) dataset.question = question;
         else delete dataset.question;
         if (question === "account") $("username").focus();
-        if (question === "desktop") offer(question, "radio", [["", state.desktops]], state.desktop || state.desktops[0].id);
+        if (question === "desktop") {
+          const [first, ...others] = state.desktops;
+          offer(question, "radio", [["", [{ ...first, about: "Recommended" }, ...others]]], [state.desktop || first.id]);
+        }
         if (question === "apps") {
-          offer(question, "checkbox", state.apps, "paru-bin");
+          offer(question, "checkbox", state.apps, ["paru-bin", "firefox"]);
           showPicks();
         }
       }
 
       function offer(question, type, groups, chosen) {
-        const show = ({ id, name, about, download }) => `<label class="choice">
-          <input type="${type}" name="choice" value="${id}" data-download="${download}" ${id === chosen ? "checked" : ""} />
-          <div><strong>${name}</strong><small>${about}</small><span>+${download} MB</span></div>
+        const show = ({ id, name, about = "", download }) => `<label class="choice">
+          <input type="${type}" name="choice" value="${id}" data-download="${download}" ${chosen.includes(id) ? "checked" : ""} />
+          <div><strong>${name}</strong><small>${about}</small></div>
+          <span>+${download} MB</span>
         </label>`;
         const box = document.querySelector(`#${question} .choices`);
         // The ticks stay when it comes back.

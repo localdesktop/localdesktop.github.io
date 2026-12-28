@@ -517,6 +517,13 @@ impl Dispatch<ZxdgToplevelDecorationV1, WindowId> for Server {
             _ => return,
         };
         server.decorate(decoration, *window, decorated);
+        // A new X11 window as large as the screen comes as a full-screen one, which one can't leave
+        // by touch. Games want no title bar.
+        let is_large = |it: &&Window| !it.mapped && it.placement == Placement::Fullscreen;
+        let window = server.find(*window).filter(is_large);
+        if let Some(id) = window.filter(|it| decorated && it.is_x11()).map(|it| it.id) {
+            server.place(id, Placement::Maximized);
+        }
     }
 }
 

@@ -3,6 +3,8 @@ title: Getting started
 description: Install Local Desktop on an Android phone or tablet, and keep Android 12 and newer from closing it.
 ---
 
+<Setup>
+
 ## What you need
 
 - **Android 7 or newer**, on a 64-bit ARM chip (arm64), as in nearly every phone.
@@ -15,12 +17,14 @@ Root isn't needed. Linux lives in the app's own storage and can't change Android
 
 Get the APK from the [releases on GitHub](https://github.com/localdesktop/localdesktop.github.io/releases) and open it. Setup asks its questions while it downloads:
 
-![Choose a desktop](/img/blog/own-desktop-setup-desktop.webp#step) ![Create your account](/img/blog/own-desktop-setup-account.webp#step) ![Add apps](/img/applist-setup.webp#step)
+![Choose a desktop](/img/setup-desktop.webp#step) ![Create your account](/img/blog/own-desktop-setup-account.webp#step) ![Add apps](/img/applist-setup.webp#step)
 
 - **Keep the app open.** Setup takes 10 to 30 minutes. If it was closed, open it again: it continues where it stopped.
 - **Desktop:** **Local Desktop** is made for touch, and this manual describes it. You can [switch](/docs/user/choosing-a-desktop) at any time.
 - **Password:** `sudo` asks for it if your phone has [no screen lock](/docs/user/changing-settings#account).
 - **Apps:** they install after the desktop has opened. A notification tells when each one is ready. [More](/docs/user/installing-apps) are in the settings.
+
+</Setup>
 
 ## Read this if you use Android 12 or newer
 
@@ -53,7 +57,7 @@ Android ends your apps when there are more than 32 processes, and a browser alon
 ![Files and Kate on the desktop](/img/desktop.webp)
 
 - **Files**, **Terminal** and **Settings**, made for this desktop.
-- **Firefox**, the same as on a PC.
+- **Firefox**, the same as on a PC, unless you don't want it.
 - **Kate** for text, **Okular** for PDFs, **Gwenview** for pictures, **Ark** for ZIP files and other archives, and **KCalc**, a calculator.
 - **Drawing with the GPU**, on [most Snapdragon phones](/docs/user/using-the-hardware#gpu).
 - **This manual** as a PDF, in **Documents**.

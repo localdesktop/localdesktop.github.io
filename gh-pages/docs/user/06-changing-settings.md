@@ -20,7 +20,12 @@ description: Colors, sizes, the language, your name and password, and the settin
 | **Mouse** | [Speed and direction](/docs/user/using-a-physical-keyboard#mouse-and-media-keys) |
 | **Search** | [Dictionaries and extensions](/docs/user/searching#add-a-dictionary) |
 | **Agents** | [What AI agents may do](/docs/user/working-with-agents) on the desktop |
+| **Android apps in Applications** | On the page **Phone**. Search and the dock get them too. |
 | **Notifications on the phone** | On the page **Phone**. Shows those of Linux apps while the desktop is hidden. It is offered once, after the first one you missed. |
+
+![Android apps in Applications, turned on](/img/settings-android-apps.webp#boxed)
+
+![Android's apps, below those of Linux](/img/android-apps.webp#boxed)
 
 ![A notification of Kate in Android](/img/phone-notification.webp#boxed)
 

@@ -42,6 +42,11 @@ impl App {
     pub fn is_from_aur(&self) -> bool {
         self.install.contains("aur $id")
     }
+
+    /// The repository it comes from, if it is one of ArtCraft.
+    pub fn craft(&self) -> Option<&str> {
+        self.id.strip_prefix("ai.storyteller.")
+    }
 }
 
 pub fn all() -> impl Iterator<Item = &'static App> {
@@ -66,6 +71,14 @@ const fn aur(id: &'static str, name: &'static str, about: &'static str, download
     }
 }
 
+/// One of ArtCraft's, whose packages are only in the releases of its repository.
+const fn craft(id: &'static str, name: &'static str, about: &'static str, download: u32) -> App {
+    App {
+        install: "craft ${id##*.}",
+        ..get(id, name, about, download)
+    }
+}
+
 /// In groups. All of them run without a sandbox, FUSE and systemd.
 pub const APPS: &[(&str, &[App])] = &[
     (
@@ -82,6 +95,7 @@ pub const APPS: &[(&str, &[App])] = &[
     (
         "Internet",
         &[
+            get("firefox", "Firefox", "Browser", 74),
             get("chromium", "Chromium", "Browser", 135),
             get("thunderbird", "Thunderbird", "Mail", 80),
             get("signal-desktop", "Signal", "Chat", 106),
@@ -126,6 +140,28 @@ pub const APPS: &[(&str, &[App])] = &[
             get("mpv", "mpv", "Player", 4),
             get("audacity", "Audacity", "Sound editor", 40),
             get("kdenlive", "Kdenlive", "Video editor", 63),
+        ],
+    ),
+    (
+        "ArtCraft",
+        &[
+            craft("ai.storyteller.photocraft", "PhotoCraft", "Photos", 149),
+            craft("ai.storyteller.lightcraft", "LightCraft", "Raw photos", 124),
+            craft("ai.storyteller.vectorcraft", "VectorCraft", "Drawings", 169),
+            craft("ai.storyteller.figcraft", "FigCraft", "Interfaces", 102),
+            craft("ai.storyteller.designcraft", "DesignCraft", "Page layout", 122),
+            craft("ai.storyteller.filmcraft", "FilmCraft", "Video editor", 93),
+            craft("ai.storyteller.effectcraft", "EffectCraft", "Motion graphics", 77),
+            craft("ai.storyteller.anicraft", "AniCraft", "Animation", 23),
+            craft("ai.storyteller.soundcraft", "SoundCraft", "Music", 19),
+            craft("ai.storyteller.texturecraft", "TextureCraft", "3D textures", 51),
+            craft("ai.storyteller.materialcraft", "MaterialCraft", "3D materials", 71),
+            craft("ai.storyteller.cadcraft", "CADCraft", "CAD", 69),
+            craft("ai.storyteller.wordcraft", "WordCraft", "Documents", 120),
+            craft("ai.storyteller.gridcraft", "GridCraft", "Spreadsheets", 45),
+            craft("ai.storyteller.deckcraft", "DeckCraft", "Slides", 94),
+            craft("ai.storyteller.pdfcraft", "PdfCraft", "PDFs", 114),
+            craft("ai.storyteller.craft-anything", "Craft Anything", "App builder", 55),
         ],
     ),
     (
@@ -205,6 +241,16 @@ aur() {
     printf '. /etc/makepkg.conf\nOPTIONS=(!strip !debug)\nPKGEXT=.pkg.tar\n' > makepkg.conf
     runuser -u $user -- makepkg -d --config makepkg.conf
     pacman -U *.pkg.tar
+}
+
+craft() {
+    from=https://github.com/storytold/$1/releases
+    tag=$(curl -fsSo /dev/null -w '%{redirect_url}' $from/latest)
+    tag=${tag##*/}
+    echo '==> Downloading'
+    curl -fsSLO $from/download/$tag/$1-${tag##*v}-linux-aarch64.pkg.tar.zst
+    upgrade
+    pacman -U *.pkg.tar.zst
 }
 "#;
 

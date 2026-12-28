@@ -214,7 +214,7 @@ pub fn updates() -> Option<Updates> {
         .lines()
         .filter_map(|it| it.split_once(' ')?.1.parse::<u64>().ok());
     let aur = outdated().unwrap_or_else(|error| {
-        log::warn!("Failed to ask the AUR: {error}");
+        log::warn!("Failed to look up the last versions: {error}");
         Vec::new()
     });
     Some(Updates {
@@ -226,14 +226,26 @@ pub fn updates() -> Option<Updates> {
 
 fn outdated() -> reqwest::Result<Vec<&'static str>> {
     let installed = installed();
-    let ours = apps::all().filter(|it| it.is_from_aur() && installed.contains_key(it.id));
-    let names: Vec<_> = ours.map(|it| ("arg[]", it.id)).collect();
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()?;
+    let ours = apps::all().filter(|it| installed.contains_key(it.id));
+    let (aur, others): (Vec<_>, Vec<_>) = ours.partition(|it| it.is_from_aur());
+    let mut old = vec![];
+    for app in others {
+        let Some(craft) = app.craft() else { continue };
+        let last = format!("https://github.com/storytold/{craft}/releases/latest");
+        // It leads to the page of that one, whose name ends with the version.
+        let answer = client.head(last).send()?.error_for_status()?;
+        let version = answer.url().path().rsplit('v').next().unwrap_or_default();
+        if !installed[app.id].version.starts_with(version) {
+            old.push(app.id);
+        }
+    }
+    let names: Vec<_> = aur.iter().map(|it| ("arg[]", it.id)).collect();
+    if names.is_empty() {
+        return Ok(old);
+    }
     let request = client
         .get("https://aur.archlinux.org/rpc/v5/info")
         .query(&names);
@@ -246,7 +258,8 @@ fn outdated() -> reqwest::Result<Vec<&'static str>> {
             .map(|it| &it["Version"]);
         versions.any(|it| *it != *installed[*id].version)
     };
-    Ok(names.into_iter().map(|it| it.1).filter(is_old).collect())
+    old.extend(names.into_iter().map(|it| it.1).filter(is_old));
+    Ok(old)
 }
 
 /// This only reads, so it can run next to another one.
