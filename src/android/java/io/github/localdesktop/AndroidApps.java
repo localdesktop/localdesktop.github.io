@@ -29,10 +29,17 @@ final class AndroidApps {
 
     /**
      * The activity, the name and the picture of each, with null characters in between. The pictures
-     * stay in {@code folder} until an app changes.
+     * stay in {@code folder} until an app changes. None unless they are {@code wanted}, or we are
+     * the Home app, from which nothing else would open them.
      */
-    static synchronized String list(Activity activity, String folder) {
+    static synchronized String list(Activity activity, String folder, boolean wanted) {
         PackageManager packages = activity.getPackageManager();
+        ResolveInfo home = packages.resolveActivity(new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+        if (!wanted && (home == null
+                || !home.activityInfo.packageName.equals(activity.getPackageName()))) {
+            return "";
+        }
         Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<String> list = new ArrayList<>();
         Set<String> pictures = new HashSet<>();
