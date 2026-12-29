@@ -55,7 +55,7 @@ impl Desktop {
             AndroidDrag::Over(..) if self.trackpad => {}
             AndroidDrag::Over(at, may_be_text) => {
                 self.server.start_android_drag(may_be_text);
-                self.move_to(at / self.scale());
+                self.move_to((at - vec2(0.0, self.title_bar as f32)) / self.scale());
             }
             AndroidDrag::Left => self.server.drag_over(Target::Nothing),
             AndroidDrag::Ended(taken) => self.server.android_drag_ended(taken),

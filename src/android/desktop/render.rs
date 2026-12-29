@@ -480,9 +480,11 @@ impl Renderer {
     }
 
     /// Positions are relative to the corner of the screen. `top` is on top of the shapes.
+    /// The topmost pixels, this many, stay black.
     pub fn paint(
         &mut self,
         screen: &Screen,
+        above: i32,
         shapes: &[ClippedPrimitive],
         top: Option<ClippedPrimitive>,
     ) {
@@ -495,6 +497,7 @@ impl Renderer {
         let size = [size.0 as u32, size.1 as u32];
         self.draw_to(surface);
         self.painter.clear(size, [0.0, 0.0, 0.0, 1.0]);
+        let size = [size[0], size[1].saturating_sub(above as u32)];
         self.painter.paint_primitives(size, screen.scale, shapes);
         self.painter
             .paint_primitives(size, screen.scale, top.as_slice());

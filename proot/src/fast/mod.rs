@@ -138,12 +138,12 @@ impl Fast {
 pub struct Sites {
     /// Pages for stubs, and how many each has.
     pages: Vec<(u64, u64)>,
-    /// `svc` instructions with their stub, 0 if there can't be one, and whether they are there for
-    /// the GPU.
+    /// `svc` instructions with their stub, 0 if there can't be one, and whether they stay when the
+    /// rest is turned off.
     sites: Vec<(u64, u64, bool)>,
     /// [`Here::entry`], once it was needed.
     entry: Option<u64>,
-    /// Only for the GPU, whose calls the tracer can't answer.
+    /// Only for what has nothing to do with paths: memory and the GPU.
     off: bool,
 }
 
@@ -164,7 +164,7 @@ impl Sites {
     }
 
     /// Whether it worked.
-    fn add(&mut self, pid: i32, site: u64, gpu: bool) -> Result<bool> {
+    fn add(&mut self, pid: i32, site: u64, stays: bool) -> Result<bool> {
         let entry = match self.entry {
             Some(entry) => entry,
             None => {
@@ -176,7 +176,7 @@ impl Sites {
         if entry == 0 || mem::read_pod::<u32>(pid, site)? != SVC {
             return Ok(false);
         }
-        self.sites.push((site, 0, gpu));
+        self.sites.push((site, 0, stays));
         // An address, then the stubs.
         let room = (crate::execve::elf::page_size() - 8) / (STUB as u64 * 4);
         let near = |page: u64| page.abs_diff(site) < REACH - AREA;
@@ -211,15 +211,15 @@ impl Sites {
         Ok(true)
     }
 
-    /// Undoes everything in process `pid`, for good. What is there for the GPU stays.
+    /// Undoes what may not stay in process `pid`, for good.
     fn remove(&mut self, pid: i32) {
         self.off = true;
-        self.sites.retain(|&(site, stub, gpu)| {
+        self.sites.retain(|&(site, stub, stays)| {
             // Something else may be there by now.
-            if !gpu && mem::read_pod(pid, site) == Ok(branch(site, stub)) {
+            if !stays && mem::read_pod(pid, site) == Ok(branch(site, stub)) {
                 let _ = mem::write_pod(pid, site, &SVC);
             }
-            gpu
+            stays
         });
     }
 }
@@ -235,16 +235,19 @@ pub fn on_syscall(ctx: &Ctx, t: &mut Tracee) -> bool {
     if ctx.fast.is_none() || !shared::NUMBERS.contains(&nr) {
         return false;
     }
-    // An `mmap` only stops for one, and an `ioctl` of this kind.
-    let gpu = nr == 222 || nr == 29 && t.regs.x[1] >> 8 & 0xff == u64::from(b'd');
+    // Those only stop for such, and an `ioctl` of this kind.
+    let stays = matches!(nr, 222 | 226) || nr == 29 && t.regs.x[1] >> 8 & 0xff == u64::from(b'd');
     let site = t.regs.pc - 4;
     let mut sites = t.sites.borrow_mut();
-    let known = sites.of_svc(site).is_some() || sites.sites.iter().any(|it| it.0 == site);
-    if known || sites.off && !gpu {
-        return false;
-    }
-    // The memory may not let us: then it stays as it is.
-    if sites.add(t.pid, site, gpu) != Ok(true) || sys::set_syscall_nr(t.pid, -1).is_err() {
+    let known = sites.sites.iter().find(|it| it.0 == site).copied();
+    let there = match known {
+        // Another thread that stopped here at the same time was first.
+        Some((_, stub, _)) => mem::read_pod(t.pid, site) == Ok(branch(site, stub)),
+        None if sites.of_svc(site).is_some() || sites.off && !stays => false,
+        // The memory may not let us: then it stays as it is.
+        None => sites.add(t.pid, site, stays) == Ok(true),
+    };
+    if !there || sys::set_syscall_nr(t.pid, -1).is_err() {
         return false;
     }
     t.regs.pc = site;
@@ -278,7 +281,10 @@ pub fn on_signal(ctx: &Ctx, t: &mut Tracee, sig: i32) -> Option<i32> {
         if !working && t.held.is_empty() {
             return None;
         }
-        t.held.push(info);
+        // Like the kernel, or a fast timer adds more than we can deliver.
+        if sig >= 32 || t.held.iter().all(|it| it.si_signo != sig) {
+            t.held.push(info);
+        }
         return Some(0);
     }
     if working {

@@ -47,6 +47,8 @@ pub struct Touch {
     pub id: i32,
     /// On the phone's screen, in pixels.
     pub at: Pos2,
+    /// See `Server::time`.
+    pub time: u32,
 }
 
 /// What happened to the phone's window.
@@ -191,7 +193,9 @@ impl EventLoop {
                     // Android takes the window back right after this returns.
                     MainEvent::TerminateWindow { .. } => app.suspended(),
                     MainEvent::InitWindow { .. } => app.resumed(),
-                    MainEvent::WindowResized { .. } => app.window_event(WindowEvent::Resized),
+                    MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. } => {
+                        app.window_event(WindowEvent::Resized)
+                    }
                     // The density may have changed, even when the size didn't, or there is a
                     // keyboard now.
                     MainEvent::ConfigChanged { .. } => {
@@ -390,6 +394,7 @@ fn on_touch(motion: &MotionEvent, event: fn(Touch) -> WindowEvent, app: &mut Pol
             phase,
             id: pointer.pointer_id(),
             at: pos2(pointer.x(), pointer.y()),
+            time: (motion.event_time() / 1_000_000) as u32,
         }))
     };
     match phase {

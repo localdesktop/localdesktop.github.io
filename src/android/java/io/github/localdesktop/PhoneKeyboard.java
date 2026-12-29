@@ -181,6 +181,12 @@ final class PhoneKeyboard {
      * on how it changed.
      */
     private static final class Writer extends BaseInputConnection {
+        private static final int[][] MODIFIERS = {
+            {KeyEvent.META_CTRL_ON, KeyEvent.KEYCODE_CTRL_LEFT},
+            {KeyEvent.META_ALT_ON, KeyEvent.KEYCODE_ALT_LEFT},
+            {KeyEvent.META_SHIFT_ON, KeyEvent.KEYCODE_SHIFT_LEFT},
+        };
+
         private final View view;
         private int batches;
         /** What the desktop has. */
@@ -236,7 +242,17 @@ final class PhoneKeyboard {
                 }
                 return true;
             }
-            if (!TrackpadControls.forwardKey(event)) {
+            if (KeyEvent.isModifierKey(event.getKeyCode())) {
+                return TrackpadControls.forwardKey(event);
+            }
+            if (pressed) {
+                forwardModifiers(event, KeyEvent.ACTION_DOWN);
+            }
+            boolean taken = TrackpadControls.forwardKey(event);
+            if (pressed) {
+                forwardModifiers(event, KeyEvent.ACTION_UP);
+            }
+            if (!taken) {
                 return super.sendKeyEvent(event);
             }
             if (!pressed && !text.isEmpty()) {
@@ -300,6 +316,15 @@ final class PhoneKeyboard {
             }
             for (; cursor > to; cursor = text.offsetByCodePoints(cursor, -1)) {
                 press(KeyEvent.KEYCODE_DPAD_LEFT);
+            }
+        }
+
+        /** Many keyboards don't press them, and only tell that they are on. */
+        private static void forwardModifiers(KeyEvent event, int action) {
+            for (int[] modifier : MODIFIERS) {
+                if ((event.getMetaState() & modifier[0]) != 0) {
+                    TrackpadControls.forwardKey(new KeyEvent(action, modifier[1]));
+                }
             }
         }
 

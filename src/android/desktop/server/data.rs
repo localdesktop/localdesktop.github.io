@@ -278,6 +278,8 @@ pub struct Data {
     pub is_new: bool,
     /// The text that is selected right now, which the middle button pastes.
     pub primary: Option<Selection>,
+    /// An app selected text since the last click.
+    pub has_selected: bool,
     pub drag: Option<Drag>,
     pub(super) dropped: Option<(WlDataSource, Vec<WlDataOffer>)>,
 }
@@ -332,6 +334,7 @@ impl Server {
     }
 
     pub fn select_primary(&mut self, selection: Option<Selection>) {
+        self.data.has_selected = selection.is_some();
         let old = std::mem::replace(&mut self.data.primary, selection);
         self.selected(old);
     }

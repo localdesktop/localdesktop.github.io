@@ -60,6 +60,7 @@ Like the [touch gestures](/docs/user/using-the-desktop#touch-gestures), except f
 | Gesture | Does |
 |---|---|
 | Slide | Move the cursor |
+| Touch and hold | Right click |
 | Slide two fingers | Scroll |
 | Slide three fingers to the side | Next or previous desktop |
 
