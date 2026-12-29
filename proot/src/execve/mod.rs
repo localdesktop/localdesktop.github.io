@@ -245,7 +245,8 @@ fn execfn(dirfd: i32, raw: &[u8]) -> Vec<u8> {
 /// Opens a file the kernel would agree to execute and reads its first bytes.
 fn open_exec(host: &Path) -> Result<(File, Vec<u8>)> {
     let meta = std::fs::metadata(host)?;
-    if !meta.is_file() || meta.mode() & 0o111 == 0 || noexec_mount(host) {
+    // In Android's shared storage no file can have the bit, see `map_code` in `crate::fast::inside`.
+    if !meta.is_file() || meta.mode() & 0o111 == 0 && !noexec_mount(host) {
         return Err(Errno::EACCES);
     }
     let file = File::open(host)?;

@@ -82,7 +82,10 @@ fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
     // See `ext::controller`.
     ioctl.push((off_arg(1), 0xff00, u32::from(b'E') << 8));
     ioctl.extend(is(1, &[namespaces::SIOCGIFINDEX]));
-    let mut mmap = Vec::new();
+    // See `crate::fast::inside`.
+    let exec = libc::PROT_EXEC as u32;
+    let runs = vec![(off_arg(2), exec, exec)];
+    let mut mmap = runs.clone();
     if gpu {
         ioctl.push((off_arg(1), 0xff00, u32::from(b'd') << 8));
         let bit = (SHARED_MEMORY >> 32) as u32;
@@ -97,6 +100,7 @@ fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
     for (n, checks) in [
         (nr::IOCTL, ioctl),
         (nr::MMAP, mmap),
+        (nr::MPROTECT, runs),
         (nr::PRCTL, prctl),
         (nr::CLONE, clone.to_vec()),
         (nr::KILL, is(0, &[1, u32::MAX])),

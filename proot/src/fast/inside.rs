@@ -24,6 +24,7 @@ const OPENAT: u64 = 56;
 const CLOSE: u64 = 57;
 const GETDENTS64: u64 = 61;
 const READ: u64 = 63;
+const PREAD64: u64 = 67;
 const READLINKAT: u64 = 78;
 const NEWFSTATAT: u64 = 79;
 const FSTAT: u64 = 80;
@@ -32,11 +33,14 @@ const GETUID: u64 = 174;
 const GETEUID: u64 = 175;
 const GETGID: u64 = 176;
 const GETEGID: u64 = 177;
+const MUNMAP: u64 = 215;
 const MMAP: u64 = 222;
+const MPROTECT: u64 = 226;
 const STATX: u64 = 291;
 const FACCESSAT2: u64 = 439;
 const GETCWD: u64 = 17;
 
+const EPERM: i64 = -1;
 const ENOENT: i64 = -2;
 const EACCES: i64 = -13;
 const EINVAL: i64 = -22;
@@ -55,6 +59,12 @@ const O_PATH: u64 = 0o10000000;
 const O_TMPFILE: u64 = 0o20000000;
 /// `O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC`: it may be anything.
 const O_META: u64 = 0o2104400;
+
+const PROT_READ: u64 = 1;
+const PROT_WRITE: u64 = 2;
+const PROT_EXEC: u64 = 4;
+const MAP_PRIVATE: u64 = 0x02;
+const MAP_ANONYMOUS: u64 = 0x20;
 
 const S_IFMT: u32 = 0o170000;
 const S_IFIFO: u32 = 0o010000;
@@ -269,6 +279,12 @@ unsafe extern "C" fn answer(frame: &mut Frame, thread: &Thread) -> u64 {
             Ok(msm::answer(a, b, c, thread, area, lookup.shared.gpu_chip))
         }
         MMAP if f & SHARED_MEMORY != 0 => msm::map(a, b, c, d, f).ok_or(Slow),
+        MMAP if c & PROT_EXEC != 0 => Ok(map_code(a, b, c, d, e, f) as i64),
+        // Android refuses to run code from the mapping that the stack is in, which the kernel makes one
+        // with the memory next to it. LLVM ignores that and crashes. Here, the stack is another one.
+        MPROTECT if (frame as *const _ as u64).wrapping_sub(a) >= b => {
+            Ok(syscall(MPROTECT, a, b, c, 0, 0, 0) as i64)
+        }
         GETPID => Ok(thread.pid.into()),
         GETUID => Ok(thread.uid.r.into()),
         GETEUID => Ok(thread.uid.e.into()),
@@ -279,6 +295,32 @@ unsafe extern "C" fn answer(frame: &mut Frame, thread: &Thread) -> u64 {
     let Ok(result) = answer else { return 0 };
     frame.x[0] = result as u64;
     1
+}
+
+/// `mmap` for what is going to run. Android refuses that for files in its shared storage, but not
+/// for a copy of them.
+pub unsafe fn map_code(at: u64, size: u64, access: u64, flags: u64, file: u64, from: u64) -> u64 {
+    let refused = syscall(MMAP, at, size, access, flags, file, from);
+    if !matches!(refused as i64, EACCES | EPERM) || flags & MAP_PRIVATE == 0 {
+        return refused;
+    }
+    let (writable, flags) = (PROT_READ | PROT_WRITE, flags | MAP_ANONYMOUS);
+    let copy = syscall(MMAP, at, size, writable, flags, u64::MAX, 0);
+    if (copy as i64) < 0 {
+        return refused;
+    }
+    let mut done = 0;
+    let end = loop {
+        match syscall(PREAD64, file, copy + done, size - done, from + done, 0, 0) as i64 {
+            some @ 1.. => done += some as u64,
+            end => break end,
+        }
+    };
+    if end != 0 || syscall(MPROTECT, copy, size, access, 0, 0, 0) != 0 {
+        syscall(MUNMAP, copy, size, 0, 0, 0, 0);
+        return refused;
+    }
+    copy
 }
 
 /// Where the kernel puts what we change.
