@@ -176,8 +176,6 @@ const SYNC_RESET: u32 = 1;
 const WAIT_ALL: u32 = 1;
 const QUEUE_PREEMPT: u32 = 1;
 
-/// Smaller ones aren't pictures.
-const SMALLEST_SHARED: u64 = 16384;
 /// `select` can't have files from here on anyway.
 const FIRST_FILE: u64 = 1024;
 
@@ -559,7 +557,7 @@ impl Gpu<'_> {
         // Mesa doesn't tell which ones it is going to share, only which ones it isn't.
         let private = kind & (BUFFER_CACHED | BUFFER_CACHED_COHERENT | BUFFER_READ_ONLY) != 0;
         let scanout = kind & BUFFER_SCANOUT != 0;
-        if scanout || !private && size >= SMALLEST_SHARED {
+        if scanout || !private {
             let result = self.allocate_shared(size);
             if scanout || result.is_ok() {
                 return result;
