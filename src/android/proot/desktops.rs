@@ -204,6 +204,9 @@ tasks.currentConfigGroup = ["General"]\
 tasks.writeConfig("launchers", ["preferred:\/\/filemanager", "applications:org.kde.konsole.desktop",\
     "preferred:\/\/browser", "applications:systemsettings.desktop"])/' /usr/share/$panel/contents/layout.js |
     write $panel/contents/layout.js
+# Where there is systemd, that starts it again after a crash.
+sed "s/^Exec=.*/Exec=sh -c 'until plasmashell --no-respawn; do sleep 1; done'/" \
+    /etc/xdg/autostart/org.kde.plasmashell.desktop | write autostart/org.kde.plasmashell.desktop
 [ -e ~/.config/ksplashrc ] || printf "[KSplash]\nEngine=none\n" > ~/.config/ksplashrc
 [ -e ~/.config/kdeglobals.plasma ] && mv ~/.config/kdeglobals.plasma ~/.config/kdeglobals
 # It would look for GPUs in /sys, which Android hides.

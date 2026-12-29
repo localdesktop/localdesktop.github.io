@@ -141,6 +141,8 @@ pub struct Server {
     pub keeps_at: Option<Instant>,
     /// Textures of surfaces that are gone.
     pub dropped_pictures: Vec<TextureId>,
+    /// The time of the touch that is handled right now, which may have waited.
+    pub touched_at: Option<u32>,
 }
 
 impl Server {
@@ -213,6 +215,7 @@ impl Server {
             stale_layout: true,
             keeps_at: None,
             dropped_pictures: Vec::new(),
+            touched_at: None,
         }
     }
 
@@ -224,7 +227,8 @@ impl Server {
     /// The clock of all events, in milliseconds. Android's have the same one.
     pub fn time(&self) -> u32 {
         let now = clock_gettime(ClockId::Monotonic);
-        (now.tv_sec * 1000 + now.tv_nsec / 1_000_000) as u32
+        let now = (now.tv_sec * 1000 + now.tv_nsec / 1_000_000) as u32;
+        self.touched_at.unwrap_or(now)
     }
 }
 

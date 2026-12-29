@@ -178,16 +178,8 @@ unsafe fn map_file(m: &Mmap, fd: u64) {
     } else {
         m.prot | PROT_WRITE
     };
-    if syscall(
-        SYS_MMAP,
-        m.addr,
-        m.length,
-        prot,
-        MAP_PRIVATE_FIXED,
-        fd,
-        m.offset,
-    ) != m.addr
-    {
+    let flags = MAP_PRIVATE_FIXED;
+    if inside::map_code(m.addr, m.length, prot, flags, fd, m.offset) != m.addr {
         die(b"can't map the program\n");
     }
     if m.clear_length != 0 {

@@ -18,8 +18,8 @@ pub const SHARED_MEMORY: u64 = 1 << 40;
 pub const THREADS: usize = 32768;
 
 /// Syscalls that can be answered without the tracer.
-pub const NUMBERS: [u32; 15] = [
-    29, 48, 56, 61, 78, 79, 80, 172, 174, 175, 176, 177, 222, 291, 439,
+pub const NUMBERS: [u32; 16] = [
+    29, 48, 56, 61, 78, 79, 80, 172, 174, 175, 176, 177, 222, 226, 291, 439,
 ];
 
 /// [`NUMBERS`] as a set.

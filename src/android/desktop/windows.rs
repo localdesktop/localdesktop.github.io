@@ -676,7 +676,7 @@ impl Server {
             Placement::Fullscreen => window.previous,
             placement => placement,
         };
-        let place = Place::new(window.app_id.clone(), screen, floating, placement);
+        let place = Place::new(window, screen, floating, placement);
         self.places.keep(place);
     }
 
@@ -703,6 +703,9 @@ impl Server {
         let bar = vec2(0.0, window.title_bar(self));
         let size = content + bar;
         let parent = window.parent.and_then(|it| self.find(it));
+        let place = self.places.of(&window.app_id);
+        let place = place.filter(|it| it.minimized && self.places.is_reopening());
+        let was_minimized = place.is_some() && parent.is_none() && self.is_first(window);
         let last = self.last_place(window);
         let screen = last.map(|(screen, _)| screen);
         let screen = screen.unwrap_or(self.screen(parent.unwrap_or(window).screen));
@@ -753,6 +756,9 @@ impl Server {
             }
         }
         self.raise(id);
+        if was_minimized {
+            self.minimize(id);
+        }
         self.list(id);
         self.keeps_at = Some(Instant::now() + SETTLED);
     }

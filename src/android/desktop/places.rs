@@ -9,7 +9,10 @@ use std::{
 use egui::Rect;
 use serde::{Deserialize, Serialize};
 
-use super::{settings, windows::Placement};
+use super::{
+    settings,
+    windows::{Placement, Window},
+};
 
 const NAME: &str = "localdesktop-windows";
 /// After windows were opened or closed. If Linux ends alone, all close before it starts again, and
@@ -28,16 +31,19 @@ pub struct Place {
     /// See `Window::floating`: left, top, right and bottom.
     floating: [f32; 4],
     pub placement: Placement,
+    #[serde(default)]
+    pub minimized: bool,
 }
 
 impl Place {
-    pub fn new(app: String, screen: String, floating: Rect, placement: Placement) -> Self {
+    pub fn new(window: &Window, screen: String, floating: Rect, placement: Placement) -> Self {
         let (min, max) = (floating.min, floating.max);
         Self {
-            app,
+            app: window.app_id.clone(),
             screen,
             floating: [min.x, min.y, max.x, max.y],
             placement,
+            minimized: window.minimized,
         }
     }
 
@@ -127,6 +133,11 @@ impl Places {
         self.reopened = Instant::now();
         self.saved.tried |= !self.awaited.is_empty();
         self.awaited.clone()
+    }
+
+    /// Whether some of that still has no window.
+    pub fn is_reopening(&self) -> bool {
+        !self.awaited.is_empty() && self.reopened.elapsed() < TRIAL
     }
 }
 

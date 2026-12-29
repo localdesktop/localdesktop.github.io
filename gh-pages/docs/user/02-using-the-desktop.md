@@ -76,7 +76,9 @@ Choose a folder in **Settings** > **General** > **Desktop folder**, or **Show on
 | Gesture | Does |
 |---|---|
 | Tap | Left click |
-| Tap with two fingers, or touch and hold | Right click |
+| Tap twice | Double click, select a word |
+| Touch and hold | Right click. On text, it selects the word first |
+| Tap with two fingers | Right click |
 | Tap with three fingers | Middle click |
 | Slide | Scroll |
 | Touch and hold, then slide | Drag, select text |

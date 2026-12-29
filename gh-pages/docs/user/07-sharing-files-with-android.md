@@ -18,7 +18,7 @@ In **Files**, tap **Android**, then allow it. On [another desktop](/docs/user/ch
 | Downloads | `~/Android/Download` |
 | SD card, USB stick | `/run/media/USER/NAME` |
 
-- **Keep projects in your home folder.** Android's storage has no symlinks and no Linux permissions, which Git and npm need. A script there only runs with `sh script.sh`.
+- **Keep projects in your home folder.** Android's storage has no symlinks and no Linux permissions, which Git and npm need. Programs there run, but `chmod +x` does nothing.
 - **The first USB stick** may need a **Restart**, which closes your Linux apps.
 - **Turn it off:** **Settings** > **Phone** > **Android files** > **Change**. Save your work first: Android then closes Local Desktop.
 
