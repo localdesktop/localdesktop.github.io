@@ -597,8 +597,11 @@ impl Dispatch<XdgActivationV1, ()> for Server {
                 init.init(id, ());
             }
             xdg_activation_v1::Request::Activate { surface, .. } => {
-                if let Some(window) = server.window_of_surface(&surface) {
-                    server.raise(window);
+                let window = server.window_of_surface(&surface);
+                // KDE's apps do that when they start, also when they were minimized before.
+                let stays = |id| server.find(id).is_some_and(|it| it.minimized);
+                if let Some(id) = window.filter(|id| !server.places.is_reopening() || !stays(*id)) {
+                    server.raise(id);
                 }
             }
             _ => {}

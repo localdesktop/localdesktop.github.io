@@ -123,6 +123,8 @@ pub struct Look {
     pub is_dark: bool,
     /// Since Android 12.
     pub accent: Option<Color32>,
+    /// How much of the app Android's own title bar covers, in pixels.
+    pub title_bar: i32,
 }
 
 impl Look {
@@ -150,6 +152,7 @@ impl Look {
                 }
             };
             Ok(Self {
+                title_bar: title_bar(env, activity)?,
                 accent,
                 density_dpi: env.get_field(&config, "densityDpi", "I")?.i()?,
                 font_scale: env.get_field(&config, "fontScale", "F")?.f()?,
@@ -162,8 +165,28 @@ impl Look {
             font_scale: 1.0,
             is_dark: false,
             accent: None,
+            title_bar: 0,
         })
     }
+}
+
+fn title_bar(env: &mut JNIEnv, activity: &JObject) -> Result<i32> {
+    if AndroidApp::sdk_version() < 30 {
+        return Ok(0);
+    }
+    let window = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[])?;
+    let view = env.call_method(window.l()?, "getDecorView", "()Landroid/view/View;", &[])?;
+    let class = "()Landroid/view/WindowInsets;";
+    let insets = env.call_method(view.l()?, "getRootWindowInsets", class, &[])?;
+    let insets = insets.l()?;
+    if insets.is_null() {
+        return Ok(0);
+    }
+    let kinds = "android/view/WindowInsets$Type";
+    let kind = env.call_static_method(kinds, "captionBar", "()I", &[])?;
+    let class = "(I)Landroid/graphics/Insets;";
+    let covered = env.call_method(&insets, "getInsets", class, &[(&kind).into()])?;
+    env.get_field(covered.l()?, "top", "I")?.i()
 }
 
 /// How far a finger may travel, in pixels, before it scrolls instead of taps, and how long it must

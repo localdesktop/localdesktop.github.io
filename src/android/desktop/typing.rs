@@ -70,6 +70,8 @@ impl Desktop {
 
     /// A finger or a pen was lifted from what it pressed.
     pub(super) fn tapped(&mut self, over: Over) {
+        let (time, scale) = (self.server.time(), self.scale());
+        self.tapped = self.tap.map(|(at, _)| (at * scale, time));
         self.typing.tapped = self.tap.take().map(|(at, focus)| Tap {
             at,
             time: Instant::now(),
@@ -137,7 +139,7 @@ impl Desktop {
             self.resize();
         }
         let screen = &self.server.screens[0];
-        let covered = screen.height - (window.height() - covered);
+        let covered = self.title_bar + screen.height - (window.height() - covered);
         let covered = covered.max(0) as f32 / screen.scale;
         if self.shell.keyboard != covered {
             self.shell.keyboard = covered;
