@@ -208,6 +208,12 @@ pub const DOORS: &[Door] = &[
         pages: "android.settings.LOCALE_SETTINGS",
     },
     Door {
+        name: "Home app",
+        symbol: "home",
+        words: "launcher default start screen",
+        pages: "android.settings.HOME_SETTINGS",
+    },
+    Door {
         name: "Developer options",
         symbol: "code",
         words: "child process restrictions phantom debugging adb",

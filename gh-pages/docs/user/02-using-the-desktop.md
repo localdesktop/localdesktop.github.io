@@ -11,9 +11,12 @@ This is Local Desktop's own desktop. Touch gestures are the same on [the others]
 
 - **Applications, and [search](/docs/user/searching):** the first button of the dock.
 - **Android's apps in there:** turn on **Settings** > **Phone** > **Android apps in Applications**.
+- **Open the desktop with Android's Home button:** choose Local Desktop in **Settings** > **Phone** > **Home app**. Android's apps are then always in Applications.
 - **Add an app to the dock:** touch and hold it, then **Keep in dock**.
 - **Sort the dock:** drag an app. With a finger, hold it first.
 - **A window covers the dock:** tap the bottom edge of the screen.
+
+![Home app, on the page Phone](/img/settings-home-app.webp#boxed)
 
 ![The menu of the symbols next to the clock](/img/keys-player.webp#boxed)
 

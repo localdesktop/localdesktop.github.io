@@ -25,8 +25,12 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
 
-    <!-- The apps we list and open. -->
+    <!-- The apps we list and open, and which one Android's Home button opens. -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -65,7 +69,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Takes what other apps share, and the answers to what we ask Android. -->
+        <!-- Takes what other apps share, and the answers to what we ask Android. It also opens the
+             desktop for the Home button, which would start a second one in the same process. -->
         <activity
             android:name="io.github.localdesktop.BridgeActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
@@ -73,6 +78,11 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

@@ -27,13 +27,9 @@ pub fn all() -> Vec<Arc<Entry>> {
     APPS.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// Read them again, on a thread, or have none if the settings say so. `AppUserEvent::Bridges` tells
-/// when that is done.
+/// Read them again, on a thread. `AppUserEvent::Bridges` tells when that is done.
 pub fn refresh(shared: &Shared) {
-    if !shared.settings.android_apps {
-        APPS.lock().unwrap_or_else(PoisonError::into_inner).clear();
-        return send_event(AppUserEvent::Bridges);
-    }
+    let wanted = shared.settings.android_apps;
     let android_app = shared.android_app.clone();
     thread::spawn(move || {
         let pictures = format!("{}/var/cache/localdesktop-android", arch_fs_root());
@@ -41,7 +37,7 @@ pub fn refresh(shared: &Shared) {
             return log::warn!("Failed to keep the pictures of apps: {error}");
         }
         let list = ask_java(&android_app, "AndroidApps", "list", |env| {
-            Ok(vec![env.new_string(&pictures)?.into()])
+            Ok(vec![env.new_string(&pictures)?.into(), wanted.into()])
         });
         let list = list.unwrap_or_default();
         let list: Vec<_> = list.split('\0').collect();
