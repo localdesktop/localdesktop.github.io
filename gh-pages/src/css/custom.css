@@ -173,6 +173,14 @@ section.ld-paper {
   min-height: calc(100svh - var(--ifm-navbar-height));
 }
 
+section.ld-paper .row {
+  row-gap: 1.5rem;
+}
+
+section.ld-paper .container {
+  padding-bottom: 1.5rem;
+}
+
 .ld-home > main {
   display: block;
 }
@@ -301,8 +309,8 @@ kbd {
 
 .ld-links {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr));
-  gap: 0 2.5rem;
+  grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+  gap: 0 0.5rem;
   margin-top: 1rem;
 }
 
@@ -313,12 +321,22 @@ kbd {
 }
 
 .ld-links a {
-  display: flex;
-  align-items: center;
-  min-height: 3.25rem;
+  display: grid;
+  align-content: start;
+  padding: 0.625rem 0;
   border-bottom: 2px solid #c3c7d4;
-  font-size: 1.125rem;
   font-weight: 600;
+}
+
+.ld-links img {
+  width: 100%;
+  margin: -0.625rem 0 0.5rem;
+  border-radius: 6px;
+}
+
+.ld-links small {
+  color: var(--ld-muted);
+  font-weight: 400;
 }
 
 .ld-links a:hover {
