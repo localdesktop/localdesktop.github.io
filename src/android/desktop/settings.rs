@@ -37,6 +37,22 @@ use crate::{
 
 const NAME: &str = "localdesktop";
 
+/// Which edge of the screen shows the dock.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockPosition {
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+impl DockPosition {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -78,6 +94,10 @@ pub struct Settings {
     pub android_apps: bool,
     /// The names of the apps that are always in the dock.
     pub pinned: Vec<String>,
+    /// Which edge of the screen shows the dock.
+    pub dock_position: DockPosition,
+    /// Also move the dock to `dock_position` on the phone's screen in portrait mode.
+    pub dock_in_portrait: bool,
     /// The dock leaves its place to windows.
     pub hide_dock: bool,
     /// Windows have their buttons where the Mac has them, and not where Windows does.
@@ -129,6 +149,8 @@ impl Default for Settings {
             pinned: ["files", "firefox", "terminal", "settings"]
                 .map(Into::into)
                 .into(),
+            dock_position: DockPosition::default(),
+            dock_in_portrait: false,
             hide_dock: false,
             mac_buttons: false,
             files: View::default(),

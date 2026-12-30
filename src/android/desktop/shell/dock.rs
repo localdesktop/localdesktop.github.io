@@ -1,4 +1,4 @@
-//! The dock at the bottom of the screen: the apps the user keeps there, and those that are open.
+//! The dock at the edge of the screen: the apps the user keeps there, and those that are open.
 
 use std::{
     f32::consts::{FRAC_2_PI, FRAC_PI_2},
@@ -20,7 +20,8 @@ use super::{
 use crate::android::desktop::{
     entries::Entry,
     pictures,
-    server::{Screen, Server},
+    server::{Screen, Server, PHONE},
+    settings::{DockPosition, Settings},
     windows::{Window, WindowId},
 };
 
@@ -58,7 +59,8 @@ pub struct Dock {
 struct Shelf {
     /// While the mouse is somewhere else.
     rect: Rect,
-    /// The width of an app, with the gap to the next one.
+    position: DockPosition,
+    /// The width or height of an app, with the gap to the next one.
     cell: f32,
     /// How many are before the line.
     kept: usize,
@@ -72,15 +74,45 @@ struct Shelf {
 impl Shelf {
     fn cell(&self, index: usize) -> Rect {
         let line = if index < self.kept { 0.0 } else { LINE };
-        let left = self.rect.left() + EDGE - GAP / 2.0 + index as f32 * self.cell + line;
-        Rect::from_x_y_ranges(left..=left + self.cell, self.rect.y_range())
+        let start = index as f32 * self.cell + line + EDGE - GAP / 2.0;
+        if self.position.is_vertical() {
+            let top = self.rect.top() + start;
+            Rect::from_x_y_ranges(self.rect.x_range(), top..=top + self.cell)
+        } else {
+            let left = self.rect.left() + start;
+            Rect::from_x_y_ranges(left..=left + self.cell, self.rect.y_range())
+        }
     }
 
     /// As on the Mac, what is next to the mouse is larger, and the rest makes room for it. What is
-    /// below the mouse stays there.
-    fn place(&self, x: f32) -> f32 {
-        let away = (x - self.mouse) / (REACH * self.cell);
-        x + self.push * (away.clamp(-1.0, 1.0) * FRAC_PI_2).sin()
+    /// next to the mouse stays there.
+    fn place(&self, at: f32) -> f32 {
+        let away = (at - self.mouse) / (REACH * self.cell);
+        at + self.push * (away.clamp(-1.0, 1.0) * FRAC_PI_2).sin()
+    }
+
+    fn origin(&self) -> f32 {
+        if self.position.is_vertical() {
+            self.rect.top()
+        } else {
+            self.rect.left()
+        }
+    }
+
+    fn cell_start(&self, cell: Rect) -> f32 {
+        if self.position.is_vertical() {
+            cell.top()
+        } else {
+            cell.left()
+        }
+    }
+
+    fn cell_end(&self, cell: Rect) -> f32 {
+        if self.position.is_vertical() {
+            cell.bottom()
+        } else {
+            cell.right()
+        }
     }
 }
 
@@ -122,9 +154,23 @@ fn picture(screen: &Screen) -> f32 {
     }
 }
 
+/// Where the dock sits on `screen`: on the phone's own screen in portrait mode it stays at the
+/// bottom unless `dock_in_portrait` is enabled.
+pub fn position(screen: &Screen, settings: &Settings) -> DockPosition {
+    let size = screen.size();
+    if !settings.dock_in_portrait && screen.id == PHONE && size.y > size.x {
+        DockPosition::Bottom
+    } else {
+        settings.dock_position
+    }
+}
+
 /// Of the space it takes from the windows.
-pub fn height(screen: &Screen, shared: &Shared) -> f32 {
-    let cramped = screen.size().y < 480.0;
+pub fn size(screen: &Screen, shared: &Shared) -> f32 {
+    let cramped = match position(screen, &shared.settings) {
+        DockPosition::Bottom => screen.size().y < 480.0,
+        DockPosition::Left | DockPosition::Right => screen.size().x < 480.0,
+    };
     if cramped || shared.settings.hide_dock {
         0.0
     } else {
@@ -138,8 +184,14 @@ impl Dock {
         let main = server.main_window(window.id);
         let mut places = self.places.iter();
         let place = places.find(|(screen, id, _)| (*screen, *id) == (window.screen, main));
-        let screen = server.screen(window.screen).rect();
-        place.map_or(screen.center_bottom(), |(.., place)| *place)
+        let screen = server.screen(window.screen);
+        let rect = screen.rect();
+        let fallback = match screen.dock_side {
+            DockPosition::Bottom => rect.center_bottom(),
+            DockPosition::Left => rect.left_center(),
+            DockPosition::Right => rect.right_center(),
+        };
+        place.map_or(fallback, |(.., place)| *place)
     }
 
     /// This app will have a window soon. The newest one yet is `after`.
@@ -203,22 +255,31 @@ impl Dock {
         items
     }
 
-    /// A picture whose place at rest starts at `left`. Returns its middle.
+    /// A picture whose place at rest starts at `start`. Returns its middle along the dock.
     fn picture(
         &self,
         ui: &mut Ui,
         shelf: &Shelf,
         response: &Response,
-        left: f32,
+        start: f32,
         (id, icon, name): (&str, &str, &str),
     ) -> f32 {
-        let (left, right) = (shelf.place(left), shelf.place(left + shelf.cell));
-        let side = (right - left) * (1.0 - GAP / shelf.cell);
-        let bottom = shelf.rect.bottom() - LOWER_EDGE;
-        let mut center = pos2((left + right) / 2.0, bottom - side / 2.0);
+        let (a, b) = (shelf.place(start), shelf.place(start + shelf.cell));
+        let side = (b - a) * (1.0 - GAP / shelf.cell);
+        let along = (a + b) / 2.0;
+        let mut center = match shelf.position {
+            DockPosition::Bottom => pos2(along, shelf.rect.bottom() - LOWER_EDGE - side / 2.0),
+            DockPosition::Left => pos2(shelf.rect.left() + LOWER_EDGE + side / 2.0, along),
+            DockPosition::Right => pos2(shelf.rect.right() - LOWER_EDGE - side / 2.0, along),
+        };
         if let Some(starting) = self.starting.iter().find(|it| it.app == id) {
             let time = ui.input(|it| it.time) - starting.since;
-            center.y -= 12.0 * (time * std::f64::consts::TAU / 1.4).sin().abs() as f32;
+            let bounce = 12.0 * (time * std::f64::consts::TAU / 1.4).sin().abs() as f32;
+            match shelf.position {
+                DockPosition::Bottom => center.y -= bounce,
+                DockPosition::Left => center.x += bounce,
+                DockPosition::Right => center.x -= bounce,
+            }
             ui.ctx().request_repaint();
         }
         let pressed = response.is_pointer_button_down_on() && !response.dragged();
@@ -231,7 +292,7 @@ impl Dock {
         ui.with_visual_transform(around, |ui| {
             pictures::paint(ui.painter(), &[icon], name, rect);
         });
-        center.x
+        along
     }
 }
 
@@ -250,22 +311,49 @@ impl Shell {
     fn dock(&mut self, ctx: &Context, server: &Server, on: &Screen, items: &[Item]) {
         let screen = on.rect();
         let id = Id::unique(("dock", on.id));
+        let position = position(on, &self.shared.settings);
         // With the button for all apps.
         let count = items.len() + 1;
         let is_kept = |it: &&Item| self.shared.settings.pinned.contains(&it.id);
         let kept = 1 + items.iter().filter(is_kept).count();
         let line = if kept < count { LINE } else { 0.0 };
         let ends = 2.0 * EDGE - GAP + line;
-        let room = screen.width() - 2.0 * GAP;
+        let room = if position.is_vertical() {
+            (screen.height() - on.panel - 2.0 * GAP).max(0.0)
+        } else {
+            screen.width() - 2.0 * GAP
+        };
         let cell = ((room - ends) / count as f32).min(picture(on) + GAP);
         let side = cell - GAP;
-        let size = vec2(
-            ctx.animate_value_with_time(id.with("width"), count as f32 * cell + ends, ANIMATION),
-            EDGE + side + LOWER_EDGE,
-        );
-        let corner = screen.center_bottom() - vec2(size.x / 2.0, GAP + size.y);
+        let length =
+            ctx.animate_value_with_time(id.with("length"), count as f32 * cell + ends, ANIMATION);
+        let thickness = EDGE + side + LOWER_EDGE;
+        let (size, corner) = match position {
+            DockPosition::Bottom => {
+                let size = vec2(length, thickness);
+                let corner = screen.center_bottom() - vec2(size.x / 2.0, GAP + size.y);
+                (size, corner)
+            }
+            DockPosition::Left => {
+                let size = vec2(thickness, length);
+                let center_y = (screen.top() + on.panel + screen.bottom()) / 2.0;
+                let corner = pos2(screen.left() + GAP, center_y - size.y / 2.0);
+                (size, corner)
+            }
+            DockPosition::Right => {
+                let size = vec2(thickness, length);
+                let center_y = (screen.top() + on.panel + screen.bottom()) / 2.0;
+                let corner = pos2(screen.right() - GAP - size.x, center_y - size.y / 2.0);
+                (size, corner)
+            }
+        };
         let dock = on.snap_rect(Rect::from_min_size(corner, size));
-        let to_edge = dock.with_max_y(screen.bottom());
+        let extend_to_edge = |rect: Rect| match position {
+            DockPosition::Bottom => rect.with_max_y(screen.bottom()),
+            DockPosition::Left => rect.with_min_x(screen.left()),
+            DockPosition::Right => rect.with_max_x(screen.right()),
+        };
+        let to_edge = extend_to_edge(dock);
 
         // It gets out of the way of windows that need its place.
         let covered = on.dock == 0.0
@@ -275,11 +363,26 @@ impl Shell {
                 .any(|it| it.rest_rect(server).intersects(dock));
         let pointer = server.seat.pointer;
         let has_menu = Popup::is_any_open(ctx);
+        let index = server.screens.iter().position(|it| it.id == on.id);
+        let inner_edge = match position {
+            DockPosition::Bottom => false,
+            DockPosition::Left => index.is_some_and(|i| i > 0),
+            DockPosition::Right => index.is_some_and(|i| i + 1 < server.screens.len()),
+        };
         let called = self.dock.called == Some(on.id);
-        let near = if called {
+        let near = if called && !inner_edge {
             to_edge.contains(pointer) || has_menu
         } else {
-            let at_edge = pointer.y >= screen.bottom() - 2.0;
+            let at_edge = !inner_edge
+                && match position {
+                    DockPosition::Bottom => pointer.y >= screen.bottom() - 2.0,
+                    DockPosition::Left => {
+                        pointer.x <= screen.left() + 2.0 && pointer.y >= screen.top() + on.panel
+                    }
+                    DockPosition::Right => {
+                        pointer.x >= screen.right() - 2.0 && pointer.y >= screen.top() + on.panel
+                    }
+                };
             at_edge && server.pointer_screen().id == on.id && server.grab.is_none()
         };
         if called || near {
@@ -293,15 +396,30 @@ impl Shell {
         let holds = server.grab.is_some() || ctx.dragged_id().is_some();
         let over = self.has_mouse && to_edge.contains(pointer) && !holds && !has_menu;
         if over {
-            self.dock.mouse = pointer.x;
+            self.dock.mouse = if position.is_vertical() {
+                pointer.y
+            } else {
+                pointer.x
+            };
         }
         let swell = id.with("swell");
         let easing = easing::cubic_out;
         let part = ctx.animate_bool_with_time_and_easing(swell, over, ANIMATION, easing);
         let push = SWELL * REACH * cell * FRAC_2_PI * part;
-        let push = push.min((room - dock.width()) / 2.0).max(0.0);
+        let used = if position.is_vertical() {
+            dock.height()
+        } else {
+            dock.width()
+        };
+        let push = push.min((room - used) / 2.0).max(0.0);
+        let slide = match position {
+            DockPosition::Bottom => vec2(0.0, (1.0 - shown) * (size.y + 2.0 * GAP)),
+            DockPosition::Left => vec2(-(1.0 - shown) * (size.x + 2.0 * GAP), 0.0),
+            DockPosition::Right => vec2((1.0 - shown) * (size.x + 2.0 * GAP), 0.0),
+        };
         let shelf = Shelf {
-            rect: dock.translate(vec2(0.0, (1.0 - shown) * (size.y + 2.0 * GAP))),
+            rect: dock.translate(slide),
+            position,
             cell,
             kept,
             mouse: self.dock.mouse,
@@ -313,8 +431,13 @@ impl Shell {
             },
         };
         let rect = shelf.rect;
-        let ends = shelf.place(rect.left())..=shelf.place(rect.right());
-        let rect = Rect::from_x_y_ranges(ends, rect.y_range());
+        let rect = if position.is_vertical() {
+            let ends = shelf.place(rect.top())..=shelf.place(rect.bottom());
+            Rect::from_x_y_ranges(rect.x_range(), ends)
+        } else {
+            let ends = shelf.place(rect.left())..=shelf.place(rect.right());
+            Rect::from_x_y_ranges(ends, rect.y_range())
+        };
         Area::new(id)
             .order(Order::Foreground)
             .default_size(rect.size())
@@ -322,7 +445,7 @@ impl Shell {
             .constrain_to(screen)
             .constrain(false)
             .show(ctx, |ui| {
-                ui.allocate_rect(rect.with_max_y(screen.bottom()), Sense::click());
+                ui.allocate_rect(extend_to_edge(rect), Sense::click());
                 // The wallpaper behind milky glass, even if there is a window.
                 let painter = ui.painter();
                 let corner = EDGE + side / 4.0;
@@ -337,9 +460,15 @@ impl Shell {
                 let line = Stroke::new(1.0, theme::LIGHT.gamma_multiply(0.25));
                 painter.rect(rect, corner, milk, line, StrokeKind::Inside);
                 if kept < count {
-                    let x = shelf.place(shelf.cell(kept).left() - LINE / 2.0);
-                    let y = rect.shrink2(vec2(0.0, 14.0)).y_range();
-                    painter.vline(on.snap(pos2(x, 0.0)).x, y, line);
+                    if position.is_vertical() {
+                        let y = shelf.place(shelf.cell(kept).top() - LINE / 2.0);
+                        let x = rect.shrink2(vec2(14.0, 0.0)).x_range();
+                        painter.hline(x, on.snap(pos2(0.0, y)).y, line);
+                    } else {
+                        let x = shelf.place(shelf.cell(kept).left() - LINE / 2.0);
+                        let y = rect.shrink2(vec2(0.0, 14.0)).y_range();
+                        painter.vline(on.snap(pos2(x, 0.0)).x, y, line);
+                    }
                 }
                 self.dock_apps(ui, server, on, items, &shelf);
             });
@@ -353,17 +482,18 @@ impl Shell {
         items: &[Item],
         shelf: &Shelf,
     ) {
+        let position = shelf.position;
         let names = !Popup::is_any_open(ui.ctx()) && self.has_mouse;
         let cell = shelf.cell(0);
         let response = ui.interact(cell, ui.scope_id().with("applications"), Sense::click());
         let picture = ("", "applications", "Applications");
-        let x = self
+        let along = self
             .dock
-            .picture(ui, shelf, &response, cell.left(), picture);
+            .picture(ui, shelf, &response, shelf.cell_start(cell), picture);
         if response.clicked() {
             self.launcher.open = !self.launcher.open;
         }
-        let mut hint = (names && response.hovered()).then(|| (x, "Applications".into()));
+        let mut hint = (names && response.hovered()).then(|| (along, "Applications".into()));
 
         let shared = &mut self.shared;
         self.dock.places.retain(|it| it.0 != screen.id);
@@ -389,13 +519,14 @@ impl Shell {
                 Popup::close_all(ui.ctx());
                 ui.ctx().set_dragged_id(id);
             }
-            let (mut left, mut time) = (cell.left(), ANIMATION);
+            let (mut cell_pos, mut time) = (shelf.cell_start(cell), ANIMATION);
             // The last movement can come together with the release.
             let dragged = response.dragged() || response.drag_stopped();
             if let (true, Some(at)) = (dragged, response.interact_pointer_pos()) {
+                let at_along = if position.is_vertical() { at.y } else { at.x };
                 // One that isn't kept yet is, once it is before the line.
                 let kept = shelf.kept - 1;
-                let passed = (1..=kept).filter(|it| shelf.cell(*it).right() < at.x);
+                let passed = (1..=kept).filter(|it| shelf.cell_end(shelf.cell(*it)) < at_along);
                 let last = if index < kept { kept - 1 } else { kept };
                 let to = passed.count().min(last);
                 if to != index && to < kept {
@@ -406,27 +537,45 @@ impl Shell {
                     let place = place.map_or(pinned.len(), |it| it + usize::from(to > index));
                     pinned.insert(place, item.id.clone());
                 }
-                (left, time) = (at.x - shelf.cell / 2.0, 0.0);
+                (cell_pos, time) = (at_along - shelf.cell / 2.0, 0.0);
                 ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
             }
-            let start = shelf.rect.left();
-            let left = start + ui.ctx().animate_value_with_time(id, left - start, time);
+            let origin = shelf.origin();
+            let cell_pos = origin
+                + ui.ctx()
+                    .animate_value_with_time(id, cell_pos - origin, time);
             let name = item.name();
             let picture = (&*item.id, item.icon(), &*name);
-            let x = self.dock.picture(ui, shelf, &response, left, picture);
-            let place = pos2(x, cell.center().y);
+            let along = self.dock.picture(ui, shelf, &response, cell_pos, picture);
+            let place = if position.is_vertical() {
+                pos2(cell.center().x, along)
+            } else {
+                pos2(along, cell.center().y)
+            };
             let places = item.windows.iter().map(|it| (screen.id, it.id, place));
             self.dock.places.extend(places);
             let focused = item.windows.iter().any(|it| Some(it.id) == focus);
             if !item.windows.is_empty() {
                 let long = ui.ctx().animate_bool(id.with("focused"), focused);
-                let size = vec2(lerp(4.0..=14.0, long), 4.0);
-                let corner = pos2(x - size.x / 2.0, cell.bottom() - 6.5);
+                let span = lerp(4.0..=14.0, long);
+                let (size, corner) = match position {
+                    DockPosition::Bottom => (
+                        vec2(span, 4.0),
+                        pos2(along - span / 2.0, cell.bottom() - 6.5),
+                    ),
+                    DockPosition::Left => {
+                        (vec2(4.0, span), pos2(cell.left() + 2.5, along - span / 2.0))
+                    }
+                    DockPosition::Right => (
+                        vec2(4.0, span),
+                        pos2(cell.right() - 6.5, along - span / 2.0),
+                    ),
+                };
                 let mark = Rect::from_min_size(screen.snap(corner), size);
                 ui.painter().rect_filled(mark, 2.0, theme::LIGHT);
             }
             if names && response.hovered() {
-                hint = Some((x, name));
+                hint = Some((along, name));
             }
 
             let mut opens = response.secondary_clicked();
@@ -442,10 +591,23 @@ impl Shell {
             if let (true, Some(entry)) = (response.middle_clicked(), &item.entry) {
                 shared.actions.push(entry.start_window());
             }
+            let (align, alternatives) = match position {
+                DockPosition::Bottom => {
+                    (RectAlign::TOP, [RectAlign::TOP_START, RectAlign::TOP_END])
+                }
+                DockPosition::Left => (
+                    RectAlign::RIGHT,
+                    [RectAlign::RIGHT_START, RectAlign::RIGHT_END],
+                ),
+                DockPosition::Right => (
+                    RectAlign::LEFT,
+                    [RectAlign::LEFT_START, RectAlign::LEFT_END],
+                ),
+            };
             Popup::menu(&response)
                 .open_memory(opens.then_some(SetOpenCommand::Toggle))
-                .align(RectAlign::TOP)
-                .align_alternatives(&[RectAlign::TOP_START, RectAlign::TOP_END])
+                .align(align)
+                .align_alternatives(&alternatives)
                 .gap(GAP)
                 .show(|ui| {
                     if item.windows.len() > 1 {
@@ -456,20 +618,50 @@ impl Shell {
                     app_menu(ui, item.entry.as_deref(), &item.windows, shared);
                 });
         }
-        if let Some((x, name)) = hint {
-            let above = shelf.rect.bottom() - LOWER_EDGE - shelf.picture - theme::GAP;
-            hint_at(ui, screen.rect(), pos2(x, above), name);
+        if let Some((along, name)) = hint {
+            let at = match position {
+                DockPosition::Bottom => pos2(
+                    along,
+                    shelf.rect.bottom() - LOWER_EDGE - shelf.picture - theme::GAP,
+                ),
+                DockPosition::Left => pos2(
+                    shelf.rect.left() + LOWER_EDGE + shelf.picture + theme::GAP,
+                    along,
+                ),
+                DockPosition::Right => pos2(
+                    shelf.rect.right() - LOWER_EDGE - shelf.picture - theme::GAP,
+                    along,
+                ),
+            };
+            let within = screen.rect();
+            let within = within.with_min_y(within.top() + screen.panel);
+            hint_at(ui, within, at, position, name);
         }
     }
 }
 
-/// The name of an app, above `at`.
-fn hint_at(ui: &Ui, screen: Rect, at: Pos2, name: String) {
+/// The name of an app, next to `at`.
+fn hint_at(ui: &Ui, screen: Rect, at: Pos2, position: DockPosition, name: String) {
     let text = widgets::line(ui, name, theme::font(), theme::LIGHT, 320.0);
     let size = text.size() + vec2(20.0, 8.0);
-    let end = screen.right() - GAP - size.x;
-    let left = (at.x - size.x / 2.0).min(end).max(screen.left() + GAP);
-    let rect = Rect::from_min_size(pos2(left, at.y - size.y), size);
+    let min = match position {
+        DockPosition::Bottom => {
+            let end = screen.right() - GAP - size.x;
+            let left = (at.x - size.x / 2.0).min(end).max(screen.left() + GAP);
+            pos2(left, at.y - size.y)
+        }
+        DockPosition::Left => {
+            let end = screen.bottom() - GAP - size.y;
+            let top = (at.y - size.y / 2.0).min(end).max(screen.top() + GAP);
+            pos2(at.x, top)
+        }
+        DockPosition::Right => {
+            let end = screen.bottom() - GAP - size.y;
+            let top = (at.y - size.y / 2.0).min(end).max(screen.top() + GAP);
+            pos2(at.x - size.x, top)
+        }
+    };
+    let rect = Rect::from_min_size(min, size);
     let line = Stroke::new(1.0, theme::LIGHT.gamma_multiply(0.12));
     let fill = theme::PANEL.gamma_multiply(0.94);
     let corner = theme::SMALL_CORNER;

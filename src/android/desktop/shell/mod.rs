@@ -612,14 +612,15 @@ impl Shell {
         let mut changed = false;
         for index in 0..server.screens.len() {
             let screen = &server.screens[index];
+            let position = dock::position(screen, &self.shared.settings);
             let full = server.is_fullscreen(screen.id);
             let sizes = match full {
-                true => (0.0, 0.0),
-                false => (bar::HEIGHT, dock::height(screen, &self.shared)),
+                true => (0.0, 0.0, position),
+                false => (bar::HEIGHT, dock::size(screen, &self.shared), position),
             };
-            changed |= (screen.panel, screen.dock) != sizes;
+            changed |= (screen.panel, screen.dock, screen.dock_side) != sizes;
             let screen = &mut server.screens[index];
-            (screen.panel, screen.dock) = sizes;
+            (screen.panel, screen.dock, screen.dock_side) = sizes;
         }
         changed
     }
