@@ -90,23 +90,44 @@ export default function Home() {
       </div>
     </div>,
     <div className="container">
-      <Heading as="h2" className="ld-title">
-        Download
-      </Heading>
-      <ul>
-        <li>Android 7 or newer</li>
-        <li>64-bit ARM chip (arm64)</li>
-        <li>5 GB of free storage</li>
-      </ul>
-      <Link className="ld-get" to={downloadUrl}>
-        Download the APK
-      </Link>
-      <div className="ld-links">
-        <Link to={repositoryUrl}>GitHub</Link>
-        <Link to={`${repositoryUrl}/issues`}>Report a bug</Link>
-        <Link to="/support-us">Support us</Link>
-        <Link to="/about">About</Link>
-        <Link to="/privacy">Privacy</Link>
+      <div className="row">
+        <div className="col">
+          <Heading as="h2" className="ld-title">
+            Download
+          </Heading>
+          <ul>
+            <li>Android 7 or newer</li>
+            <li>64-bit ARM chip (arm64)</li>
+            <li>5 GB of free storage</li>
+          </ul>
+          <Link className="ld-get" to={downloadUrl}>
+            Download the APK
+          </Link>
+          <div className="ld-links">
+            <Link to={repositoryUrl}>GitHub</Link>
+            <Link to={`${repositoryUrl}/issues`}>Report a bug</Link>
+            <Link to="/support-us">Support us</Link>
+            <Link to="/about">About</Link>
+            <Link to="/privacy">Privacy</Link>
+          </div>
+        </div>
+        <div className="col">
+          <Heading as="h2" className="ld-title">
+            More from us
+          </Heading>
+          <div className="ld-links margin-top--none">
+            <Link to="https://localdesktop.github.io/arcade/">
+              <img src="/img/arcade.webp" alt="" />
+              Arcade
+              <small>PC games on Android</small>
+            </Link>
+            <Link to="https://slop-war.com">
+              <img src="/img/slop-war.webp" alt="" />
+              Slop War
+              <small>Browser strategy game</small>
+            </Link>
+          </div>
+        </div>
       </div>
     </div>,
   ];
