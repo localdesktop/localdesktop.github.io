@@ -258,16 +258,17 @@ impl Notices {
             self.cards.iter_mut().for_each(|it| it.shown = Shown::No);
         }
         let screen = first.rect();
-        let width = WIDTH.min(screen.width() - 2.0 * GAP);
+        let work = first.work_area();
+        let width = WIDTH.min(work.width() - 2.0 * GAP);
         // On a phone they fill the top, elsewhere they keep to the corner. The buttons of a
         // maximized window stay free.
         let narrow = screen.width() < 600.0;
         let left = if narrow {
-            screen.center().x - width / 2.0
+            work.center().x - width / 2.0
         } else {
-            screen.right() - width - GAP
+            work.right() - width - GAP
         };
-        let mut top = first.work_area().top() + GAP;
+        let mut top = work.top() + GAP;
         // Ends before the next card.
         let shadow = Shadow {
             offset: [0, 3],

@@ -26,7 +26,7 @@ use crate::{
         desktop::{
             pictures,
             server::{Screen, PHONE},
-            settings::{OwnShortcut, Settings, ANDROID, FASTEST},
+            settings::{DockPosition, OwnShortcut, Settings, ANDROID, FASTEST},
             shell::{
                 icons,
                 layout::Chrome,
@@ -86,6 +86,12 @@ pub const PAGES: [(Page, &str); 10] = [
 /// Some rows that search finds: where they are, what they are, and more words.
 pub const ROWS: &[(Page, &str, &str)] = &[
     (Page::General, "Accent color", "theme"),
+    (Page::General, "Dock position", "taskbar left bottom right"),
+    (
+        Page::General,
+        "Apply dock position in portrait on phone",
+        "taskbar left bottom right portrait",
+    ),
     (Page::General, "Hide the dock", "taskbar"),
     (
         Page::General,
@@ -670,6 +676,28 @@ fn general(ui: &mut Ui, shared: &mut Shared) {
             }
         });
         widgets::row(ui, "Accent color", |ui| accents(ui, settings));
+        widgets::row(ui, "Dock position", |ui| {
+            let all = [
+                ("", "Left", true),
+                ("", "Bottom", true),
+                ("", "Right", true),
+            ];
+            let chosen = match settings.dock_position {
+                DockPosition::Left => 0,
+                DockPosition::Bottom => 1,
+                DockPosition::Right => 2,
+            };
+            if let Some(chosen) = widgets::segments(ui, &all, Some(chosen)) {
+                settings.dock_position = match chosen {
+                    0 => DockPosition::Left,
+                    1 => DockPosition::Bottom,
+                    _ => DockPosition::Right,
+                };
+            }
+        });
+        widgets::row(ui, "Apply dock position in portrait on phone", |ui| {
+            ui.checkbox(&mut settings.dock_in_portrait, "");
+        });
         widgets::row(ui, "Hide the dock when a window needs its place", |ui| {
             widgets::switch(ui, &mut settings.hide_dock);
         });

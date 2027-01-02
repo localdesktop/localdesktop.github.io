@@ -14,7 +14,7 @@ use crate::android::desktop::{
     pictures::{self, host_path},
     search::Search,
     server::Server,
-    settings::Settings,
+    settings::{DockPosition, Settings},
     windows::{Content, Window, WindowId},
 };
 
@@ -110,10 +110,20 @@ impl Launcher {
         let wide = room.width() >= WIDE && self.is_wide();
         let wide = ctx.animate_bool_with_time(id.with("wide"), wide, ANIMATION);
         let size = vec2(lerp(SIZE.x..=WIDE, wide), SIZE.y).min(room.size());
-        let corner = pos2(room.center().x - size.x / 2.0, room.bottom() - size.y);
+        let position = super::dock::position(screen, &shared.settings);
+        let corner = match position {
+            DockPosition::Bottom => pos2(room.center().x - size.x / 2.0, room.bottom() - size.y),
+            DockPosition::Left => pos2(room.left(), room.center().y - size.y / 2.0),
+            DockPosition::Right => pos2(room.right() - size.x, room.center().y - size.y / 2.0),
+        };
         let sheet = Rect::from_min_size(screen.snap(corner), size);
         let up = server.lift(screen, sheet.expand(theme::GAP), 0.0);
-        let sheet = sheet.translate(vec2(0.0, 12.0 * (1.0 - shown) - up));
+        let slide = match position {
+            DockPosition::Bottom => vec2(0.0, 12.0 * (1.0 - shown)),
+            DockPosition::Left => vec2(-12.0 * (1.0 - shown), 0.0),
+            DockPosition::Right => vec2(12.0 * (1.0 - shown), 0.0),
+        };
+        let sheet = sheet.translate(slide - vec2(0.0, up));
 
         // It covers the windows too, so that a click there closes it and does nothing else.
         Area::new(id)

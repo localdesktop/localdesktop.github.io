@@ -27,6 +27,7 @@ use wayland_server::{
 };
 
 use super::{is_x11, Inert, Server};
+use crate::android::desktop::settings::DockPosition;
 
 /// Android's id of the phone's own display.
 pub const PHONE: i32 = 0;
@@ -47,9 +48,10 @@ pub struct Screen {
     pub origin: Pos2,
     /// The virtual desktop it shows: see `Server::spaces`.
     pub space: usize,
-    /// The height of the bar above the windows, and of the dock below them.
+    /// The height of the bar above the windows, and the room taken by the dock on `dock_side`.
     pub panel: f32,
     pub dock: f32,
+    pub dock_side: DockPosition,
     /// What it shows is no longer up to date.
     pub is_stale: bool,
     global: Option<GlobalId>,
@@ -67,6 +69,7 @@ impl Screen {
             space: 0,
             panel: 0.0,
             dock: 0.0,
+            dock_side: DockPosition::Bottom,
             is_stale: true,
             global: None,
         }
@@ -84,7 +87,11 @@ impl Screen {
     pub fn work_area(&self) -> Rect {
         let mut area = self.rect();
         area.min.y += self.panel;
-        area.max.y -= self.dock;
+        match self.dock_side {
+            DockPosition::Bottom => area.max.y -= self.dock,
+            DockPosition::Left => area.min.x += self.dock,
+            DockPosition::Right => area.max.x -= self.dock,
+        }
         area
     }
 
@@ -146,7 +153,8 @@ impl Server {
             }
             if let Some(old) = old {
                 (screen.space, screen.global) = (old.space, old.global.clone());
-                (screen.panel, screen.dock) = (old.panel, old.dock);
+                (screen.panel, screen.dock, screen.dock_side) =
+                    (old.panel, old.dock, old.dock_side);
             }
             if screen.global.is_none() {
                 let global = self
