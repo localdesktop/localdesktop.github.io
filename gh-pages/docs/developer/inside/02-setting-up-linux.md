@@ -70,8 +70,11 @@ One that needs more has an `install` script, run as root with `$user`, `$id`, `$
 | `aur PACKAGE` | Builds one from the AUR as the user, installs it as root |
 | `upgrade PACKAGE...` | Upgrades Arch, and installs these with it |
 | `first PACKAGE...` | Prints the first that exists, for names with a language in them |
+| `pack NAME VERSION ABOUT CONFIG PACKAGE...` | Makes the folder `files` a package that needs these. For what has none, such as Nix: pacman then knows it, and runs the `.INSTALL` in there when it goes |
 | `pacman` | Asks nothing, and replaces files that a try left behind |
 | `echo '==> Downloading'` | Shows the progress of a download that isn't pacman's |
+
+Longer scripts are files in `proot/apps/`.
 
 Try it, with a debug build:
 

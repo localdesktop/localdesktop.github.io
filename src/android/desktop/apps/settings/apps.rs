@@ -382,7 +382,11 @@ impl Apps {
         }
         let last = all.pop().map(|it| format!(" and {it}")).unwrap_or_default();
         let others: String = all.iter().map(|it| format!(", {it}")).collect();
-        format!("Remove {name}{others}{last}? Your files stay.")
+        let more = match name {
+            "Nix" => " All that you installed with it goes too.",
+            _ => "",
+        };
+        format!("Remove {name}{others}{last}?{more} Your files stay.")
     }
 }
 

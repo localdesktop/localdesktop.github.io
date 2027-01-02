@@ -12,6 +12,7 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 | Antigravity | AI, code. [A smaller version](#antigravity) runs in the Terminal |
 | ArtCraft | 17 apps, [listed below](#artcraft) |
 | Audacity | Sound |
+| Blender | [3D](#blender). A large download, from Nix |
 | Chromium | Browser. No sync with a Google account |
 | Claude Desktop | AI |
 | Codex | AI, code. Called **ChatGPT** in **Applications** |
@@ -28,6 +29,7 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 | Marknote | Notes |
 | mpv | Video, music |
 | Neovim | Text editor in the Terminal: `nvim` |
+| Nix | [Another package manager](/docs/user/installing-apps#nix) |
 | Node.js | JavaScript |
 | OpenCode | AI, code |
 | PDF Arranger | PDF pages |
@@ -42,6 +44,7 @@ These are in **Settings** > [**Apps**](/docs/user/installing-apps#the-apps-page)
 | VS Code | Code editor |
 | Xournal++ | Handwriting, PDF. Knows the [pressure of a pen](/docs/user/using-the-hardware#pen) |
 | Yaak | APIs |
+| Zsh | [A shell](#zsh) with colors, suggestions and a prompt that knows Git |
 
 </Filter>
 
@@ -107,6 +110,16 @@ All of them are new, so save often.
 
 **Photos of your phone:** [connect Android's files](/docs/user/sharing-files-with-android#connect-your-android-files). Then press `Ctrl+L` in GIMP's **Open** dialog and type `/android/DCIM/Camera/`.
 
+## Blender
+
+It comes from [Nix](/docs/user/installing-apps#nix), which is installed with it. Together they download 1 GB and take 5 GB.
+
+- **Cycles renders with the processor.** Everything else uses the [GPU](/docs/user/using-the-hardware#gpu), if Linux apps can.
+- **Keep Vulkan,** in **Edit** > **Preferences** > **System**. With OpenGL, Blender doesn't start on some phones.
+- **Messages about `vdrm`** in the Terminal are from drivers for other chips, and mean nothing.
+- **Without a mouse with three buttons:** turn on **Emulate 3 Button Mouse** in **Edit** > **Preferences** > **Input**.
+- **Remove** keeps Nix.
+
 ## LibreOffice
 
 ![LibreOffice Writer](/img/libreoffice.webp#boxed)
@@ -119,6 +132,27 @@ All of them are new, so save often.
 ![A video in mpv](/img/mpv.webp#boxed)
 
 In mpv, `Space` pauses, `←` and `→` jump 5 seconds, `f` fills the screen and `q` quits.
+
+## Zsh
+
+It becomes the shell of every new Terminal. **Remove** brings the one from before back.
+
+| Key | What it does |
+|---|---|
+| `→` | Takes the gray suggestion |
+| `Tab` | Completes, with a list to choose from |
+| `↑` | The last command that starts with what you typed |
+| `Ctrl+R` | Searches all commands from before |
+| `Ctrl+T`, `Alt+C` | Finds a file, goes to a folder |
+
+- **Colors while you type:** a command in red doesn't exist.
+- **Your own settings** go into `~/.zshrc`. If you already had that file, it stays as it is. Add this line to use the setup:
+
+  ```bash
+  . /usr/share/localdesktop/zsh/zshrc
+  ```
+
+- **Another prompt:** copy `/usr/share/localdesktop/zsh/starship.toml` to `~/.config/`, or take another [preset of Starship](https://starship.rs/presets). This one is **Nerd Font Symbols**.
 
 ## Programming languages
 

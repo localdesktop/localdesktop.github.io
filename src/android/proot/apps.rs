@@ -11,7 +11,10 @@ use super::{
     },
 };
 use crate::{
-    android::desktop::{dbus, session::quote},
+    android::desktop::{
+        dbus,
+        session::{self, quote},
+    },
     core::config::arch_fs_root,
 };
 use egui::Context;
@@ -79,6 +82,10 @@ const fn craft(id: &'static str, name: &'static str, about: &'static str, downlo
     }
 }
 
+/// Our packages around what the installer of Nix brings, and around what comes from there.
+pub const NIX: &str = "localdesktop-nix";
+pub const BLENDER: &str = "localdesktop-blender";
+
 /// In groups. All of them run without a sandbox, FUSE and systemd.
 pub const APPS: &[(&str, &[App])] = &[
     (
@@ -87,6 +94,15 @@ pub const APPS: &[(&str, &[App])] = &[
             App {
                 install: "aur $id; get base-devel",
                 ..aur("paru-bin", "paru", "AUR", 109)
+            },
+            App {
+                install: concat!(
+                    "zshrc() { cat <<'END'\n",
+                    include_str!("apps/zshrc"),
+                    "END\n}\n",
+                    include_str!("apps/zsh.sh"),
+                ),
+                ..get("localdesktop-zsh", "Zsh", "Shell, Starship prompt", 12)
             },
             get("neovim", "Neovim", "Editor", 9),
             get("tmux", "tmux", "Split screen", 1),
@@ -129,6 +145,15 @@ pub const APPS: &[(&str, &[App])] = &[
         "Graphics",
         &[
             get("gimp", "GIMP", "Photos", 61),
+            App {
+                install: concat!(
+                    "install_nix() {\n",
+                    include_str!("apps/nix.sh"),
+                    "\n}\n",
+                    include_str!("apps/blender.sh"),
+                ),
+                ..get(BLENDER, "Blender", "3D", 990)
+            },
             get("krita", "Krita", "Painting", 94),
             get("inkscape", "Inkscape", "Drawings", 78),
             get("freecad", "FreeCAD", "3D", 248),
@@ -179,6 +204,10 @@ pacman -U rscode.pacman"#,
             },
             aur("visual-studio-code-bin", "VS Code", "Code editor", 237),
             get("npm", "Node.js", "JavaScript", 21),
+            App {
+                install: include_str!("apps/nix.sh"),
+                ..get(NIX, "Nix", "Package manager", 26)
+            },
             get("uv", "uv", "Python", 12),
             App {
                 // Any Java would do, but pacman would take the one for developers.
@@ -241,6 +270,23 @@ aur() {
     printf '. /etc/makepkg.conf\nOPTIONS=(!strip !debug)\nPKGEXT=.pkg.tar\n' > makepkg.conf
     runuser -u $user -- makepkg -d --config makepkg.conf
     pacman -U *.pkg.tar
+}
+
+# Makes what is in the folder `files` a package, for something that isn't one: so pacman knows it, and
+# can remove it with its own script `.INSTALL`. Takes a name, a version, a description, a file that the user
+# may change, and the packages it needs.
+pack() {
+    name=$1 version=$2 about=$3 config=$4
+    shift 4
+    {
+        printf '%s = %s\n' pkgname $name pkgbase $name pkgver "$version-1" pkgdesc "$about" \
+            builddate $(date +%s) size $(du -sb files | cut -f1) arch any
+        [ -z "$config" ] || echo "backup = $config"
+        for need; do echo "depend = $need"; done
+    } > files/.PKGINFO
+    tar cf $name.pkg.tar -C files .PKGINFO .INSTALL $(ls files)
+    pacman -U $name.pkg.tar
+    rm -rf files
 }
 
 craft() {
@@ -497,6 +543,9 @@ fn run(job: &Job) -> Result<(), String> {
         _ => format!("Couldn't install {what}"),
     };
     log::info!("{text}");
+    if result.is_ok() && [NIX, BLENDER].map(quote).contains(&id) {
+        session::read_profile();
+    }
     notify(&text, notice);
     result
 }

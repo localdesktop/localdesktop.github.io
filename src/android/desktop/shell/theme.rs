@@ -1,6 +1,12 @@
 //! The look of the desktop: quiet surfaces, one font in two sizes and two weights.
 
-use std::{ffi::CStr, fs, path::PathBuf, sync::Arc};
+use std::{
+    ffi::CStr,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+    time::SystemTime,
+};
 
 use egui::{
     epaint::text::{FallbackRequest, FontInsert, FontTweak, InsertFontFamily, VariationCoords},
@@ -339,24 +345,48 @@ fn system_font(family: &CStr, weight: u16, text: &str) -> Option<(String, FontDa
     Some((format!("{} {weight}", font.path.display()), data))
 }
 
+/// Where packages put fonts, each kind in a folder.
+fn font_folders() -> impl Iterator<Item = PathBuf> {
+    let folders = fs::read_dir(PathBuf::from(arch_fs_root()).join("usr/share/fonts"));
+    folders.into_iter().flatten().flatten().map(|it| it.path())
+}
+
+fn nerd_font() -> Option<(String, FontData)> {
+    let mut files = font_folders().flat_map(fs::read_dir).flatten().flatten();
+    let file = files.find(|it| it.file_name().to_string_lossy().contains("Nerd"))?;
+    let data = FontData::from_owned(fs::read(file.path()).ok()?);
+    Some(("nerd".into(), data))
+}
+
+/// When Linux last got or lost a font, as far as we know.
+static CHANGED: Mutex<Option<SystemTime>> = Mutex::new(None);
+
+/// Look again for what no font had, if Linux has got or lost one since.
+pub fn find_new_fonts(ctx: &Context) {
+    let changed = |it: PathBuf| fs::metadata(it).and_then(|it| it.modified()).ok();
+    let newest = font_folders().filter_map(changed).max();
+    let mut last = CHANGED.lock().unwrap_or_else(PoisonError::into_inner);
+    if *last != newest {
+        *last = newest;
+        ctx.set_font_providers(vec![Arc::new(fallback)]);
+    }
+}
+
 /// Android has a font for nearly every script. The symbols of Nerd Fonts are none, but can be
 /// installed in Linux.
 fn fallback(request: &FallbackRequest<'_>) -> Option<FontInsert> {
     let wanted = request.cluster.chars().next()?;
-    let (name, data) = if matches!(wanted, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..) {
-        let folders = fs::read_dir(PathBuf::from(arch_fs_root()).join("usr/share/fonts")).ok()?;
-        let files = folders.flatten().map(|folder| fs::read_dir(folder.path()));
-        let mut files = files.flatten().flatten().flatten();
-        let path = files.find(|it| it.file_name().to_string_lossy().contains("Nerd"))?;
-        (
-            "nerd".into(),
-            FontData::from_owned(fs::read(path.path()).ok()?),
-        )
-    } else {
-        system_font(c"sans-serif", 400, request.cluster)?
+    let has_it = |(_, data): &(String, FontData)| {
+        let font = FontRef::from_index(data.bytes(), data.index).ok();
+        font.is_some_and(|it| it.charmap().map(wanted).is_some())
     };
-    let font = FontRef::from_index(data.bytes(), data.index).ok()?;
-    font.charmap().map(wanted)?;
+    let android = || system_font(c"sans-serif", 400, request.cluster).filter(has_it);
+    let symbols = || nerd_font().filter(has_it);
+    // Some are among the characters of everyone, such as the power button, where Android comes first.
+    let (name, data) = match wanted {
+        '\u{e000}'..='\u{f8ff}' | '\u{f0000}'.. => symbols(),
+        _ => android().or_else(symbols),
+    }?;
     let families = [
         FontFamily::Proportional,
         FontFamily::Monospace,

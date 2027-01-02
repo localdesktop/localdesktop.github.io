@@ -95,6 +95,8 @@ impl View {
         command: Option<&str>,
         beside: Option<&View>,
     ) -> std::io::Result<Self> {
+        // Such as those that the shell's setup brought.
+        theme::find_new_fonts(ui.ctx());
         let size = size_of(rect, &cells);
         Ok(Self {
             pty: Pty::start(

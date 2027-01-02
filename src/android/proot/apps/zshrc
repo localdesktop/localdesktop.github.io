@@ -1,0 +1,63 @@
+# Written by Local Desktop, and replaced when it is installed again. Your own settings go into
+# ~/.zshrc, which reads this file, and those of the prompt into ~/.config/starship.toml.
+
+[[ -o interactive ]] || return
+
+# History: long, shared by all terminals, and without what starts with a space.
+HISTFILE=${HISTFILE:-$HOME/.zsh_history}
+HISTSIZE=50000
+SAVEHIST=50000
+setopt share_history extended_history hist_ignore_all_dups hist_ignore_space hist_reduce_blanks
+setopt auto_cd interactive_comments no_beep
+
+# Keys: as in bash, and the ones that terminals send for Home, End, Delete and words.
+bindkey -e
+bindkey '^[[H' beginning-of-line '^[OH' beginning-of-line
+bindkey '^[[F' end-of-line '^[OF' end-of-line
+bindkey '^[[3~' delete-char
+bindkey '^[[1;5C' forward-word '^[[1;5D' backward-word
+# What is typed so far picks from the history.
+autoload -Uz up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search '^[OB' down-line-or-beginning-search
+
+# Completion. Looking through all of it is slow in PRoot, so that is only done when a package
+# brought something new.
+() {
+    local cache=${XDG_CACHE_HOME:-$HOME/.cache}/zsh
+    local dump=$cache/zcompdump-$ZSH_VERSION
+    [[ -d $cache ]] || mkdir -p $cache
+    autoload -Uz compinit
+    if [[ $dump -nt /usr/share/zsh/site-functions ]]; then
+        compinit -C -d $dump
+    else
+        compinit -i -d $dump
+        touch $dump
+    fi
+    zstyle ':completion:*' menu select
+    zstyle ':completion:*' matcher-list '' 'm:{a-z}={A-Z}' 'r:|[._-]=* r:|=*'
+    zstyle ':completion:*' group-name ''
+    zstyle ':completion:*:descriptions' format '%F{blue}%d%f'
+    zstyle ':completion:*' use-cache on
+    zstyle ':completion:*' cache-path $cache/completion
+}
+
+alias ls='ls --color=auto' ll='ls -lh' la='ls -lAh' grep='grep --color=auto' diff='diff --color=auto'
+
+# Ctrl+R searches the history, Ctrl+T files, Alt+C folders.
+for file in /usr/share/fzf/{key-bindings,completion}.zsh; do
+    [[ -r $file ]] && . $file
+done
+
+[[ -e ${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml || -n $STARSHIP_CONFIG ]] ||
+    export STARSHIP_CONFIG=/usr/share/localdesktop/zsh/starship.toml
+(( $+commands[starship] )) && eval "$(starship init zsh --print-full-init)"
+
+# The last ones: both look at all that was set up before them, and colors come after suggestions.
+# The right arrow takes a suggestion.
+for file in /usr/share/zsh/plugins/{zsh-autosuggestions/zsh-autosuggestions,zsh-syntax-highlighting/zsh-syntax-highlighting}.zsh; do
+    [[ -r $file ]] && . $file
+done
+unset file
