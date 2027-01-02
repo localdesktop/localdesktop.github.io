@@ -50,7 +50,9 @@ Linux apps draw with the GPU on most phones with a Snapdragon chip (Adreno 600 a
 
 ![A 3D cube, drawn by the GPU](/img/gpu-cube.webp#step)
 
-**Which one draws?** With the GPU, this prints a name like `FD740`. `llvmpipe` is the CPU.
+**Can they?** **Settings** > **About** says so, next to **Hardware acceleration**.
+
+**Which one draws?** An app may still choose the CPU. With the GPU, this prints a name like `FD740`. `llvmpipe` is the CPU.
 
 ```bash
 sudo pacman -Syu --needed mesa-utils

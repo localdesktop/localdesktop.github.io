@@ -181,6 +181,11 @@ pub fn missing_packages() -> Vec<&'static str> {
         .collect()
 }
 
+/// Whether Linux has the driver for Vulkan. It may still be on its way.
+pub fn has_vulkan() -> bool {
+    installed().contains(GPU_PACKAGE)
+}
+
 /// Without these the desktop doesn't start, or they would come back.
 pub fn is_needed(package: &str) -> bool {
     let all = PACKAGES.iter().chain(desktops::chosen().packages);

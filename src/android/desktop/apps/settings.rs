@@ -24,7 +24,7 @@ use crate::{
     android::{
         bridges::{self, Bridge, State, DOORS},
         desktop::{
-            pictures,
+            gpu, pictures,
             server::{Screen, PHONE},
             settings::{OwnShortcut, Settings, ANDROID, FASTEST},
             shell::{
@@ -39,7 +39,7 @@ use crate::{
             system,
         },
         device_lock,
-        proot::account,
+        proot::{account, setup::has_vulkan},
         wireless_display,
     },
     core::config::{arch_fs_root, VERSION},
@@ -126,6 +126,11 @@ pub const ROWS: &[(Page, &str, &str)] = &[
     (Page::Account, "Change name", "user login"),
     (Page::Account, "Change password", "user login sudo"),
     (Page::About, "Version", "update"),
+    (
+        Page::About,
+        "Hardware acceleration",
+        "gpu graphics opengl vulkan adreno",
+    ),
     (Page::About, "Free space", "storage disk full"),
 ];
 
@@ -658,6 +663,11 @@ impl SettingsPage {
                 }
             });
         });
+        if let Some(problem) = gpu::problem() {
+            let note = format!("{problem}. Linux apps draw with the processor, which is slower.");
+            let frame = Frame::new().inner_margin(Margin::symmetric(12, 0));
+            frame.show(ui, |ui| ui.weak(note));
+        }
     }
 }
 
@@ -953,11 +963,24 @@ pub(super) fn on_thread<T: Send + 'static>(
     result
 }
 
+const ACCELERATION: &str = "Hardware acceleration";
+
+/// What Linux apps can use. Which of them do is up to them.
+fn acceleration() -> &'static str {
+    match gpu::has_gpu() {
+        true if has_vulkan() => "On",
+        true => "On, without Vulkan",
+        false => "Off",
+    }
+}
+
 fn about(android_app: &android_activity::AndroidApp) -> Vec<(&'static str, String)> {
     let mut about = vec![("Linux", "Arch Linux ARM".into())];
     if let Some((model, version)) = system::device(android_app) {
         about.extend([("Android", version), ("Device", model)]);
     }
+    about.extend(gpu::name().map(|name| ("Graphics", name)));
+    about.push((ACCELERATION, acceleration().into()));
     if let Some((used, free)) = system::storage(android_app) {
         let gigabytes = |bytes| format!("{:.1} GB", bytes as f64 / 1e9);
         about.extend([

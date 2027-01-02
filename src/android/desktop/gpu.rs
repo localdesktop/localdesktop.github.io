@@ -61,17 +61,34 @@ fn chip() -> Option<u32> {
     })
 }
 
-/// Whether Linux can use the GPU. Mesa knows the ones since Adreno 6xx, and Android has to have
-/// a way to get memory that processes can share.
+/// Whether Linux can use the GPU.
 pub fn has_gpu() -> bool {
-    static HAS_GPU: OnceLock<bool> = OnceLock::new();
-    *HAS_GPU.get_or_init(|| {
+    problem().is_none()
+}
+
+/// Why it can't. Mesa knows the ones since Adreno 6xx, and Android has to have a way to get memory
+/// that processes can share.
+pub fn problem() -> Option<&'static str> {
+    static PROBLEM: OnceLock<Option<&str>> = OnceLock::new();
+    *PROBLEM.get_or_init(|| {
         let shares = File::open("/dev/dma_heap/system").is_ok()
             || File::open("/dev/ion")
                 .is_ok_and(|ion| request(&ion, ION_HEAP_QUERY, [0u64; 3].as_mut_ptr().cast()));
         log::info!("GPU {:x?}, shares memory: {shares}", chip());
-        chip().is_some_and(|chip| chip >> 24 >= 6) && shares
+        match chip() {
+            None => Some("Android only lets Linux use the graphics chips of Snapdragon phones"),
+            Some(chip) if chip >> 24 < 6 => Some("The graphics chip of this phone is too old"),
+            Some(_) if !shares => Some("Android doesn't let Linux share graphics memory"),
+            Some(_) => None,
+        }
     })
+}
+
+/// What it is called, such as `Adreno 660`. Newer ones, from 740 on, have other numbers.
+pub fn name() -> Option<String> {
+    let [generation, model, patch, _] = chip()?.to_be_bytes();
+    (generation < 8 && model < 10 && patch < 10)
+        .then(|| format!("Adreno {generation}{model}{patch}"))
 }
 
 static HAS_HINT: OnceLock<bool> = OnceLock::new();

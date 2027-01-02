@@ -21,6 +21,7 @@ description: Colors, sizes, the language, your name and password, and the settin
 | **Search** | [Dictionaries and extensions](/docs/user/searching#add-a-dictionary) |
 | **Agents** | [What AI agents may do](/docs/user/working-with-agents) on the desktop |
 | **Android apps in Applications** | On the page **Phone**. Search and the dock get them too. |
+| **Hardware acceleration** | On the page **About**: whether Linux apps can use [the GPU](/docs/user/using-the-hardware#gpu), and if not, why |
 | **Notifications on the phone** | On the page **Phone**. Shows those of Linux apps while the desktop is hidden. It is offered once, after the first one you missed. |
 
 ![Android apps in Applications, turned on](/img/settings-android-apps.webp#boxed)
