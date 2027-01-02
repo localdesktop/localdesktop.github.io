@@ -10,12 +10,22 @@
 //! glibc calls with no fallback, is restarted the same way as `accept4` without flags. The
 //! rest get what PRoot answers, `ENOSYS` by default, which makes libc fall back to an older
 //! syscall the policy allows.
+//!
+//! The kernel has to force a SIGSYS on a thread that blocks it, and then takes the handler away from
+//! the whole process. glibc blocks everything around the `clone3` of a new thread, which Android
+//! traps up to version 14, and Chromium's sandbox needs its handler. So the tracer remembers that
+//! ([`enter`]), and [`lost_handler`] tells when to put it back.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::arch::nr;
 use crate::ctx::Ctx;
 use crate::errno::Errno;
 use crate::ext::sysvipc;
 use crate::log;
+use crate::mem;
+use crate::sys;
 use crate::syscall::{self, translate, Syscall};
 use crate::tracee::{Expect, Tracee};
 
@@ -40,6 +50,59 @@ const EMULATED: &[i64] = &[
     nr::PIVOT_ROOT,
     nr::MOUNT_SETATTR,
 ];
+
+/// The kernel's `struct sigaction`: handler, flags, restorer and mask.
+type Action = [u64; 4];
+
+#[derive(Default, Clone)]
+pub struct PerTracee {
+    /// What the guest wants to happen at a SIGSYS. Shared by all that share their handlers.
+    action: Rc<Cell<Option<Action>>>,
+}
+
+impl PerTracee {
+    pub fn child(&self, clone_flags: u64) -> PerTracee {
+        if clone_flags & libc::CLONE_SIGHAND as u64 != 0 {
+            return self.clone();
+        }
+        PerTracee {
+            action: Rc::new(Cell::new(self.action.get())),
+        }
+    }
+
+    /// A new program starts without handlers.
+    pub fn exec(&mut self) {
+        self.action = Rc::default();
+    }
+
+    /// It can't be put back: don't try again.
+    pub fn forget(&self) {
+        self.action.set(None);
+    }
+}
+
+/// Remembers the handler for SIGSYS. The filter only traps the `rt_sigaction` of that signal.
+pub fn enter(ctx: &Ctx, t: &Tracee, sc: &Syscall) {
+    let [signal, new, _, size, ..] = sc.args;
+    let sets = sc.nr == nr::RT_SIGACTION && signal == libc::SIGSYS as u64 && new != 0 && size == 8;
+    if !sets || !ctx.kernel.host_seccomp {
+        return;
+    }
+    // If it can't be read, the kernel refuses it too.
+    if let Ok(action) = mem::read_pod::<Action>(t.pid, new) {
+        t.ext.android.action.set(Some(action));
+    }
+}
+
+/// The handler that the SIGSYS `t` is stopped for took away, if it did.
+pub fn lost_handler(t: &Tracee) -> Option<Action> {
+    let action = t.ext.android.action.get()?;
+    let [handler, flags, ..] = action;
+    let is_handler = handler != libc::SIG_DFL as u64 && handler != libc::SIG_IGN as u64;
+    // The guest may want it to go after the first signal.
+    let stays = flags & libc::SA_RESETHAND as u32 as u64 == 0;
+    (is_handler && stays && !sys::catches_signal(t.pid, libc::SIGSYS)).then_some(action)
+}
 
 /// `t` is stopped for signal delivery of a SIGSYS with `si_code == SYS_SECCOMP` for syscall
 /// `nr`. Returns `true` when it was emulated (the supervisor then suppresses the signal).

@@ -33,6 +33,7 @@ pub struct Global {
 /// State of one tracee.
 #[derive(Default, Clone)]
 pub struct PerTracee {
+    pub android: android::PerTracee,
     pub fake_id0: fake_id0::PerTracee,
     pub namespaces: namespaces::PerTracee,
     pub sysvipc: sysvipc::PerTracee,
@@ -42,6 +43,7 @@ impl PerTracee {
     /// State of a child created with `clone(flags)`.
     pub fn child(&self, pid: i32, clone_flags: u64) -> PerTracee {
         PerTracee {
+            android: self.android.child(clone_flags),
             fake_id0: self.fake_id0.child(clone_flags),
             namespaces: self.namespaces.child(pid, clone_flags),
             sysvipc: self.sysvipc.child(clone_flags),
@@ -75,6 +77,7 @@ pub fn trapped() -> Vec<i64> {
 
 /// Before path translation; paths in `sc` are still guest pointers.
 pub fn enter_pre(ctx: &mut Ctx, t: &mut Tracee, sc: &mut Syscall) -> Result<()> {
+    android::enter(ctx, t, sc);
     kompat::enter(ctx, t, sc)?;
     if sc.result.is_some() {
         return Ok(());

@@ -75,8 +75,18 @@ If the answer to a call is another call, the program makes the new one itself, r
 
 Mesa's drivers for Adreno talk to Linux's `msm`, but Android has `kgsl`. The chip is the same, so `fast/msm.rs` translates between the two, inside the program. `gpu.rs` shows `/dev/kgsl-3d0` as a device in `/dev/dri`.
 
+- PRoot gets in with a branch in the C library, which reaches 128 MB. In programs with larger libraries, such as Blender, the program first maps a page nearby.
 - All memory that could be a picture is a dmabuf from the start, because `kgsl` can't share it later.
 - A program with a seccomp filter of its own keeps this part, but no longer looks up files by itself.
+
+### SIGSYS
+
+Android's filter traps calls that it doesn't know, and a sandbox traps with a filter of its own. Both send a `SIGSYS`, which PRoot has to keep apart:
+
+- **From Android:** the program never sees it. But the kernel takes the handler away from a program that blocks the signal at that moment, and then the next trap of its sandbox ends it with signal 31. glibc does that for every first thread, where Android 14 and older trap `clone3`. So PRoot remembers the handler, and puts it back.
+- **From the sandbox:** the program gets it, as on any Linux. Unless the sandbox refused what PRoot runs in place of a call, such as the `openat` of a `shmat`: then the call fails with `EACCES`.
+
+`proot/tests/sigsys.rs` plays both. It needs arm64 Linux: `cargo test` in `proot/`.
 
 ### Sandboxes
 

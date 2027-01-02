@@ -18,6 +18,10 @@
 //! b   behind the old svc
 //! ```
 //!
+//! A branch only reaches 128 MiB. The loader maps a page for stubs near every program, and another one
+//! near what comes next, but the libraries of large programs can take more than that. Then the guest
+//! maps a page near the `svc` first ([`Answer::Far`]).
+//!
 //! Only a direct branch will do: a signal, which seccomp could send as well, stops at the tracer
 //! like a syscall. What `inside` itself asks the kernel for comes from the loader's addresses, which
 //! the seccomp filter lets through. It finds all it needs to know in [`Shared`].
@@ -43,6 +47,8 @@ const _: () = assert!(HERE_ADDRESS == SCRATCH_ADDRESS + SCRATCH_SLOT * SCRATCH_S
 const SVC: u32 = 0xd400_0001;
 /// How far a branch reaches.
 const REACH: u64 = 1 << 27;
+/// The `libc` crate lacks it on Android.
+const MAP_FIXED_NOREPLACE: i32 = 0x10_0000;
 /// Instructions of a stub, and where its `svc` is.
 const STUB: usize = 9;
 const STUB_SVC: u64 = 5 * 4;
@@ -157,14 +163,19 @@ impl Sites {
         }
     }
 
+    /// Whether the process has a filter of its own, or means other files with the same paths.
+    pub fn is_off(&self) -> bool {
+        self.off
+    }
+
     /// The `svc` instruction that the one at `pc`, in a stub, stands for.
     fn of_svc(&self, pc: u64) -> Option<u64> {
         let site = self.sites.iter().find(|(_, stub, _)| stub + STUB_SVC == pc);
         site.map(|&(site, ..)| site)
     }
 
-    /// Whether it worked.
-    fn add(&mut self, pid: i32, site: u64, stays: bool) -> Result<bool> {
+    /// [`Answer::No`] if it can't be done.
+    fn add(&mut self, pid: i32, site: u64, stays: bool) -> Result<Answer> {
         let entry = match self.entry {
             Some(entry) => entry,
             None => {
@@ -174,19 +185,18 @@ impl Sites {
             }
         };
         if entry == 0 || mem::read_pod::<u32>(pid, site)? != SVC {
-            return Ok(false);
+            return Ok(Answer::No);
         }
-        self.sites.push((site, 0, stays));
         // An address, then the stubs.
         let room = (crate::execve::elf::page_size() - 8) / (STUB as u64 * 4);
-        let near = |page: u64| page.abs_diff(site) < REACH - AREA;
         let page = self
             .pages
             .iter_mut()
-            .find(|(page, used)| near(*page) && *used < room);
+            .find(|(page, used)| is_near(*page, site) && *used < room);
         let Some((page, used)) = page else {
-            return Ok(false);
+            return Ok(Answer::Far(site));
         };
+        self.sites.push((site, 0, stays));
         if *used == 0 {
             mem::write_pod(pid, *page, &entry)?;
         }
@@ -208,7 +218,17 @@ impl Sites {
         // A branch may replace an `svc` while other threads run it (Arm ARM, B2.2.5).
         mem::write_pod(pid, site, &branch(site, stub))?;
         self.sites.last_mut().expect("just added").1 = stub;
-        Ok(true)
+        Ok(Answer::Yes)
+    }
+
+    /// The guest has mapped `page` for the `svc` at `site`, if that is near enough. Otherwise nobody
+    /// tries that again.
+    pub fn add_page(&mut self, page: u64, site: u64) {
+        if is_near(page, site) {
+            self.pages.push((page, 0));
+        } else {
+            self.sites.push((site, 0, false));
+        }
     }
 
     /// Undoes what may not stay in process `pid`, for good.
@@ -224,16 +244,61 @@ impl Sites {
     }
 }
 
+fn is_near(page: u64, site: u64) -> bool {
+    page.abs_diff(site) < REACH - AREA
+}
+
+/// Room for a page as near to `site` as possible, from the `/proc/PID/maps` of its process. Directly
+/// below something else, so that the heap can still grow, but not below the stack.
+fn free_page(maps: &str, site: u64, size: u64) -> Option<u64> {
+    let areas = maps.lines().filter_map(|line| {
+        let (start, end) = line.split_once(' ')?.0.split_once('-')?;
+        let number = |it| u64::from_str_radix(it, 16).ok();
+        Some((number(start)?, number(end)?, line.ends_with("[stack]")))
+    });
+    let mut last = size;
+    let pages = areas.filter_map(|(start, end, is_stack)| {
+        let page = start.checked_sub(size)?;
+        // With a page between them, or it could be where the guard of a thread's stack was.
+        let fits = page >= last + size && !is_stack;
+        last = end;
+        fits.then_some(page)
+    });
+    pages
+        .filter(|page| is_near(*page, site))
+        .min_by_key(|page| page.abs_diff(site))
+}
+
+/// The arguments of the `mmap` that gets a page for the `svc` at `site`.
+pub fn map_page(pid: i32, site: u64) -> Option<[u64; 6]> {
+    let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).ok()?;
+    let size = crate::execve::elf::page_size();
+    let access = libc::PROT_READ | libc::PROT_EXEC;
+    // Older kernels take the address for a hint.
+    let flags = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | MAP_FIXED_NOREPLACE;
+    let page = free_page(&maps, site, size)?;
+    Some([page, size, access as u64, flags as u64, u64::MAX, 0])
+}
+
 /// The instruction at `from` that goes on at `to`.
 fn branch(from: u64, to: u64) -> u32 {
     0x1400_0000 | (to.wrapping_sub(from) >> 2) as u32 & 0x3ff_ffff
 }
 
+/// Whether a syscall can be made again without a stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// Not before there is a page near the `svc` at this address, see [`map_page`].
+    Far(u64),
+}
+
 /// Whether `t`, which stopped at a syscall, makes it again without a stop.
-pub fn on_syscall(ctx: &Ctx, t: &mut Tracee) -> bool {
+pub fn on_syscall(ctx: &Ctx, t: &mut Tracee) -> Answer {
     let nr = t.regs.nr() as u32;
     if ctx.fast.is_none() || !shared::NUMBERS.contains(&nr) {
-        return false;
+        return Answer::No;
     }
     // Those only stop for such, and an `ioctl` of this kind.
     let stays = matches!(nr, 222 | 226) || nr == 29 && t.regs.x[1] >> 8 & 0xff == u64::from(b'd');
@@ -245,13 +310,21 @@ pub fn on_syscall(ctx: &Ctx, t: &mut Tracee) -> bool {
         Some((_, stub, _)) => mem::read_pod(t.pid, site) == Ok(branch(site, stub)),
         None if sites.of_svc(site).is_some() || sites.off && !stays => false,
         // The memory may not let us: then it stays as it is.
-        None => sites.add(t.pid, site, stays) == Ok(true),
+        None => match sites.add(t.pid, site, stays) {
+            Ok(Answer::Yes) => true,
+            // A filter of its own may not like the `mmap`.
+            Ok(far @ Answer::Far(_)) if !sites.off => return far,
+            _ => false,
+        },
     };
     if !there || sys::set_syscall_nr(t.pid, -1).is_err() {
-        return false;
+        return Answer::No;
     }
     t.regs.pc = site;
-    sys::set_regs(t.pid, &t.regs).is_ok()
+    match sys::set_regs(t.pid, &t.regs) {
+        Ok(()) => Answer::Yes,
+        Err(_) => Answer::No,
+    }
 }
 
 /// Paths mean something else for `t` from now on, or a filter of its own may not like what
@@ -309,4 +382,54 @@ pub fn on_signal(ctx: &Ctx, t: &mut Tracee, sig: i32) -> Option<i32> {
     };
     sys::set_siginfo(t.pid, &info).ok()?;
     Some(info.si_signo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: u64 = 0x1000;
+    const MAPS: &str = "\
+550000000000-550000010000 r-xp 00000000 00:00 0 /usr/bin/program
+550000020000-550000040000 rw-p 00000000 00:00 0 [heap]
+7f0000000000-7f0000100000 r-xp 00000000 00:00 0 /usr/lib/libc.so.6
+7f0000101000-7f0000200000 r-xp 00000000 00:00 0 /usr/lib/libm.so.6
+7f0000300000-7f0010000000 r-xp 00000000 00:00 0 /usr/lib/libLLVM.so
+7ffff0000000-7ffff0021000 rw-p 00000000 00:00 0 [stack]
+";
+
+    #[test]
+    fn finds_the_nearest_room() {
+        // The gap of one page behind libc stays as it is.
+        assert_eq!(
+            free_page(MAPS, 0x7f00_000f_0000, PAGE),
+            Some(0x7eff_ffff_f000)
+        );
+        assert_eq!(
+            free_page(MAPS, 0x7f00_0020_0000, PAGE),
+            Some(0x7f00_002f_f000)
+        );
+        // Not in the way of the heap.
+        assert_eq!(
+            free_page(MAPS, 0x5500_0001_0000, PAGE),
+            Some(0x5500_0001_f000)
+        );
+    }
+
+    #[test]
+    fn gives_up_if_all_is_too_far() {
+        assert_eq!(free_page(MAPS, 0x7f00_0ff0_0000, PAGE), None);
+        // Nor in the way of the stack.
+        assert_eq!(free_page(MAPS, 0x7fff_f000_0000, PAGE), None);
+    }
+
+    #[test]
+    fn tries_a_far_page_only_once() {
+        let mut sites = Sites::default();
+        sites.add_page(0x1000, 0x7f00_0000_0000);
+        assert!(sites.pages.is_empty());
+        assert_eq!(sites.sites, [(0x7f00_0000_0000, 0, false)]);
+        sites.add_page(0x7f00_0000_1000, 0x7f00_0000_0000);
+        assert_eq!(sites.pages, [(0x7f00_0000_1000, 0)]);
+    }
 }

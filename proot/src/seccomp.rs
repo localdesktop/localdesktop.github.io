@@ -103,6 +103,8 @@ fn rules(gpu: bool, has_camera: bool) -> Vec<(u32, Action)> {
         (nr::MPROTECT, runs),
         (nr::PRCTL, prctl),
         (nr::CLONE, clone.to_vec()),
+        // See `ext::android`.
+        (nr::RT_SIGACTION, is(0, &[libc::SIGSYS as u32])),
         (nr::KILL, is(0, &[1, u32::MAX])),
         (nr::TGKILL, is(0, &[1])),
     ] {
