@@ -258,6 +258,15 @@ impl Row<'_> {
             };
             if !fits {
                 text.push(' ');
+                // The symbols of Nerd Fonts are wider than a cell, and mostly have a space behind them.
+                let is_symbol = matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..);
+                let is_free = row.get(column + 1).is_some_and(|it| it.c == ' ')
+                    && looks[column + 1].ground == look.ground;
+                let room = if is_symbol && is_free {
+                    2 * width
+                } else {
+                    room
+                };
                 self.glyph(cell, &look, corner, room as f32 / cells.scale);
                 continue;
             }

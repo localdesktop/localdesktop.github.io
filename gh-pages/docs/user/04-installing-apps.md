@@ -49,6 +49,27 @@ paru -S google-chrome
 
 `paru` alone updates everything, the apps of pacman too. Never put `sudo` in front of it.
 
+## Nix
+
+Nix brings programs from [nixpkgs](https://search.nixos.org/packages), next to those of pacman. Install it on [the Apps page](#the-apps-page), under **Development**. It runs the [official installer](https://nixos.org/download), for your user alone. Then, in a new tab of the Terminal:
+
+| To | Run |
+|---|---|
+| Check that it works | `nix --version` |
+| Try a program once | `nix run nixpkgs#cowsay hi` |
+| Install it | `nix profile add nixpkgs#cowsay` |
+| Remove it | `nix profile remove cowsay` |
+| Update everything | `nix profile upgrade --all` |
+| Free up space | `nix-collect-garbage -d` |
+
+- **The first one** takes a few minutes, as Nix gets its list of packages.
+- **Older commands,** such as `nix-env -iA nixpkgs.cowsay` and `nix-shell -p cowsay`, need the channel, whose 100,000 files take very long to unpack: `nix-channel --add https://channels.nixos.org/nixpkgs-unstable nixpkgs`, then `nix-channel --update`.
+- **Builds have no sandbox,** because Android doesn't allow one. Only build what you trust.
+- **Programs with a window** find the GPU once [Blender](/docs/user/choosing-apps#blender) is installed, which brings its driver for Nix.
+- **Remove** on the Apps page takes all programs of Nix with it.
+
+## Snap, Flatpak and AppImage
+
 **Snap** doesn't work, and **Flatpak** is untested. An **AppImage** for ARM works, with **Run** in its menu in **Files**.
 
 ## Choose the app that opens a file

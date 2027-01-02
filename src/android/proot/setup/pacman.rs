@@ -266,6 +266,16 @@ impl Pacman {
         } else if text.starts_with("there is nothing to do") {
             self.phase = Phase::Done;
         } else if let Some(count) = text
+            .strip_prefix("these ")
+            .and_then(|rest| rest.split_once(" paths will be fetched"))
+        {
+            // Nix tells what it gets like this, and then each with a line.
+            self.phase = Phase::Fetch;
+            self.changed = 0;
+            self.packages = count.0.parse().unwrap_or(0);
+        } else if text.starts_with("copying path '") {
+            self.changed += 1;
+        } else if let Some(count) = text
             .strip_prefix("Packages (")
             .and_then(|rest| rest.split(')').next())
         {
@@ -345,6 +355,9 @@ impl Pacman {
         let Some(total) = self.weight() else {
             return 0.0;
         };
+        if self.phase == Phase::Fetch {
+            return (self.changed as f64 / self.packages as f64).min(1.0);
+        }
         let done = self
             .plan()
             .map(|(phase, seconds, part)| match phase.cmp(&self.phase) {
@@ -358,6 +371,11 @@ impl Pacman {
     pub fn detail(&self) -> String {
         match self.phase {
             Phase::Prepare => self.current.clone(),
+            Phase::Fetch if self.packages > 0 => format!(
+                "Downloading {} of {}",
+                self.changed.min(self.packages),
+                self.packages
+            ),
             Phase::Fetch => format!("Downloading, {}", megabytes(self.downloaded.done)),
             Phase::Sync => format!(
                 "Updating the package lists ({} of {DATABASES})",

@@ -227,6 +227,11 @@ pub fn speak(language: Language) {
     thread::spawn(move || tell(&language.script()));
 }
 
+/// Let what starts from now on know what a package has put into the profile since the login.
+pub fn read_profile() {
+    tell(". /etc/profile\n");
+}
+
 fn tell(commands: &str) {
     let mut shell = SHELL.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(shell) = shell.as_mut() else {

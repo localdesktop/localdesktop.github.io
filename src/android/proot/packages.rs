@@ -233,6 +233,20 @@ fn outdated() -> reqwest::Result<Vec<&'static str>> {
     let (aur, others): (Vec<_>, Vec<_>) = ours.partition(|it| it.is_from_aur());
     let mut old = vec![];
     for app in others {
+        if app.id == apps::BLENDER {
+            // The same as in `apps/blender.sh`.
+            let last = "https://hydra.nixos.org/job/nixpkgs/unstable/blender.aarch64-linux";
+            let request = client.get(format!("{last}/latest-finished"));
+            let request = request.header(reqwest::header::ACCEPT, "application/json");
+            let answer = request.send()?.error_for_status()?.text()?;
+            let answer: Value = serde_json::from_str(&answer).unwrap_or_default();
+            let name = answer["nixname"].as_str().unwrap_or_default();
+            let version = name.strip_prefix("blender-");
+            if version.is_some_and(|it| !installed[app.id].version.starts_with(it)) {
+                old.push(app.id);
+            }
+            continue;
+        }
         let Some(craft) = app.craft() else { continue };
         let last = format!("https://github.com/storytold/{craft}/releases/latest");
         // It leads to the page of that one, whose name ends with the version.
