@@ -67,6 +67,16 @@ sudo rm /etc/resolv.conf
 3. Tap **Details** in the notification that it stopped. The last lines say why. Without one, start it in the **Terminal**, such as `gimp`.
 4. Try it [without the GPU](/docs/user/using-the-hardware#gpu).
 
+### The window terminated unexpectedly
+
+VS Code and other apps built on Chromium show a reason and a code:
+
+| Reason and code | What happened |
+|---|---|
+| `killed`, 9 | Android ended it. Turn off [Android's process limit](/docs/user/getting-started#read-this-if-you-use-android-12-or-newer), or close big apps |
+| `crashed`, 31 | The app's sandbox and Android's didn't get along. Update Local Desktop, and if it stays, [tell us](https://github.com/localdesktop/localdesktop.github.io/issues) |
+| `crashed`, 5, 6 or 11 | A bug in the app or its driver. Try it [without the GPU](/docs/user/using-the-hardware#gpu) |
+
 Some apps [can't work here](/docs/user/choosing-apps#what-doesnt-work). If it doesn't even install, see [Installing apps](/docs/user/installing-apps#if-something-goes-wrong).
 
 ## An app is too small, too large or blurry

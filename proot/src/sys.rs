@@ -31,6 +31,7 @@ pub mod pt {
     pub const SETREGSET: u32 = 0x4205;
     pub const SEIZE: u32 = 0x4206;
     pub const LISTEN: u32 = 0x4208;
+    pub const PEEKSIGINFO: u32 = 0x4209;
     pub const GETSIGMASK: u32 = 0x420a;
 
     pub const O_TRACESYSGOOD: u32 = 0x1;
@@ -120,6 +121,14 @@ pub fn blocks_signal(pid: i32, sig: i32) -> bool {
         && mask & (1 << (sig - 1)) != 0
 }
 
+/// Whether the process of `pid` has a handler for `sig`. True if nobody can tell.
+pub fn catches_signal(pid: i32, sig: i32) -> bool {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+    let caught = status.lines().find_map(|it| it.strip_prefix("SigCgt:"));
+    let caught = caught.and_then(|it| u64::from_str_radix(it.trim(), 16).ok());
+    caught.is_none_or(|it| it & (1 << (sig - 1)) != 0)
+}
+
 /// The syscall number of a `SYS_SECCOMP` SIGSYS (`si_syscall`, not exposed by the `libc` crate).
 pub fn siginfo_syscall(info: &libc::siginfo_t) -> i64 {
     // `struct { void *_call_addr; int _syscall; unsigned _arch; }` follows the three-int header
@@ -133,6 +142,28 @@ pub fn get_event_msg(pid: i32) -> Result<u64> {
     let mut msg: libc::c_ulong = 0;
     ptrace(pt::GETEVENTMSG, pid, 0, &mut msg as *mut _ as usize)?;
     Ok(msg as u64)
+}
+
+/// The syscall for which a guest's own filter has sent a SIGSYS that `pid` hasn't got yet.
+pub fn pending_trap(pid: i32) -> Option<i64> {
+    const MOST: usize = 4;
+    // `struct ptrace_peeksiginfo_args`: from the first one on, no flags, and how many.
+    let which = [0u64, (MOST as u64) << 32];
+    let mut signals: [MaybeUninit<libc::siginfo_t>; MOST] = [const { MaybeUninit::zeroed() }; MOST];
+    let count = ptrace(
+        pt::PEEKSIGINFO,
+        pid,
+        which.as_ptr() as usize,
+        signals.as_mut_ptr() as usize,
+    )
+    .ok()?;
+    let mut signals = signals.iter().take(count as usize);
+    signals.find_map(|it| {
+        // SAFETY: zero-initialised, and the first `count` are filled by the kernel.
+        let it = unsafe { it.assume_init_ref() };
+        let is_trap = it.si_signo == libc::SIGSYS && it.si_code == SYS_SECCOMP && it.si_errno != 0;
+        is_trap.then(|| siginfo_syscall(it))
+    })
 }
 
 /// Resumes a stopped tracee with `request` (`PTRACE_CONT`, `PTRACE_SYSCALL`, `PTRACE_LISTEN`),

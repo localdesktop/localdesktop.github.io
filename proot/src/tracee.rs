@@ -13,6 +13,15 @@ use crate::ext;
 use crate::fast::Sites;
 use crate::syscall::Syscall;
 
+/// What comes before [`Tracee::redo`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum First {
+    /// An `rt_sigaction`, see `Supervisor::put_handler_back`.
+    Handler,
+    /// An `mmap` near the `svc` at this address, see [`crate::fast::map_page`].
+    Page(u64),
+}
+
 /// What the supervisor expects the next stop of this tracee to be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Expect {
@@ -85,6 +94,8 @@ pub struct Tracee {
     /// The next SIGSYS this tracee gets is one the tracer caused (a skipped syscall on a kernel
     /// whose seccomp policy traps syscall -1): swallow it.
     pub ignore_next_sigsys: bool,
+    /// It runs something of ours first, and then this syscall once more.
+    pub redo: Option<(Regs, First)>,
     /// Just created, with SIGSYS still blocked: see `Supervisor::on_start_syscall`.
     pub starting: bool,
     /// Shared by all that share memory.

@@ -29,9 +29,9 @@ use crate::arch::{nr, Regs, LOADER_ADDRESS};
 use crate::config::Config;
 use crate::ctx::{Ctx, KernelInfo};
 use crate::errno::Errno;
-use crate::fast::{self, Fast};
+use crate::fast::{self, Answer, Fast};
 use crate::sys::{self, pt};
-use crate::tracee::{Expect, Tracee};
+use crate::tracee::{Expect, First, Tracee};
 use crate::{error, execve, ext, gpu, log, mem, path, seccomp, syscall};
 
 const OPTIONS: u32 = pt::O_TRACESYSGOOD
@@ -486,7 +486,10 @@ impl Supervisor {
                 // Or the handler's first syscall would pass for the restarted one.
                 if t.expect == Expect::Restarted {
                     let before = t.regs;
-                    if let Some(mut sc) = t.sys.take() {
+                    let sc = t.sys.take();
+                    if let Some((regs, _)) = t.redo.take() {
+                        t.regs = regs;
+                    } else if let Some(mut sc) = sc {
                         ext::sysvipc::interrupted(ctx, t, &mut sc);
                     }
                     t.expect = Expect::Free;
@@ -534,10 +537,11 @@ impl Supervisor {
         if before.pc >> 32 == LOADER_ADDRESS >> 32 {
             return Resume::Run(0);
         }
-        if fast::on_syscall(ctx, t) {
-            return Resume::Run(0);
+        match fast::on_syscall(ctx, t) {
+            Answer::Yes => return Resume::Run(0),
+            Answer::Far(site) if map_page_first(t, site) => {}
+            _ => syscall::enter(ctx, t),
         }
-        syscall::enter(ctx, t);
         write_back(t, &before, true);
         t.expect = match (
             &t.sys,
@@ -579,11 +583,24 @@ impl Supervisor {
             return self.on_enter(ctx, t);
         }
         t.expect = Expect::Free;
-        if t.sys.is_none() {
+        if t.sys.is_none() || is_refused(t) {
             return Resume::Run(0);
         }
         let before = t.regs;
-        syscall::exit(ctx, t);
+        if let Some((regs, first)) = t.redo.take() {
+            match first {
+                First::Handler if before.ret() != 0 => {
+                    log!(1, "[{}] can't put the SIGSYS handler back", t.pid);
+                    t.ext.android.forget();
+                }
+                First::Handler => {}
+                First::Page(site) => t.sites.borrow_mut().add_page(before.ret() as u64, site),
+            }
+            t.sys = None;
+            t.regs = regs;
+        } else {
+            syscall::exit(ctx, t);
+        }
         write_back(t, &before, false);
         Resume::Run(0)
     }
@@ -613,14 +630,22 @@ impl Supervisor {
         let Ok(info) = sys::get_siginfo(t.pid) else {
             return Resume::Run(libc::SIGSYS);
         };
-        // Android's policy traps without data; a guest's own filter may use it to tag traps.
-        if info.si_code != sys::SYS_SECCOMP || info.si_errno != 0 || !ctx.kernel.host_seccomp {
+        if info.si_code != sys::SYS_SECCOMP {
             return Resume::Run(libc::SIGSYS);
         }
         if !Self::fetch(t) {
             return Resume::Run(0);
         }
         let before = t.regs;
+        // Android's policy traps without data; a guest's own filter may use it to tag traps.
+        if info.si_errno != 0 {
+            let refused = refuse_ours(t, sys::siginfo_syscall(&info));
+            write_back(t, &before, false);
+            return Resume::Run(if refused { 0 } else { libc::SIGSYS });
+        }
+        if !ctx.kernel.host_seccomp {
+            return Resume::Run(libc::SIGSYS);
+        }
         // The trapped syscall never ran, so an exit stop may not come.
         if let Some(sc) = t.sys.take() {
             if sc.skipped() {
@@ -632,6 +657,10 @@ impl Supervisor {
             t.expect = Expect::Free;
         }
         let nr = sys::siginfo_syscall(&info);
+        if self.put_handler_back(t, nr) {
+            write_back(t, &before, false);
+            return Resume::Run(0);
+        }
         let suppress =
             std::mem::take(&mut t.ignore_next_sigsys) || ext::android::on_sigsys(ctx, t, nr);
         write_back(t, &before, false);
@@ -639,6 +668,33 @@ impl Supervisor {
             self.missing.insert(nr);
         }
         Resume::Run(if suppress { 0 } else { libc::SIGSYS })
+    }
+
+    /// The thread blocked the SIGSYS it is stopped for, so the kernel took the handler away from its
+    /// process. Lets the thread set it again, and then make its syscall once more. That is trapped
+    /// again, but not blocked anymore. Until then, a trap in another thread would still be fatal.
+    fn put_handler_back(&mut self, t: &mut Tracee, nr: i64) -> bool {
+        let Some(action) = ext::android::lost_handler(t) else {
+            return false;
+        };
+        let bytes: Vec<u8> = action.iter().flat_map(|it| it.to_ne_bytes()).collect();
+        let mut sc = syscall::Syscall::of(t);
+        let Ok(action) = sc.push(t.pid, &bytes) else {
+            log!(1, "[{}] no room for the SIGSYS handler", t.pid);
+            t.ext.android.forget();
+            return false;
+        };
+        log!(2, "[{}] syscall {nr} took the SIGSYS handler", t.pid);
+        t.regs.pc -= 4;
+        t.regs.x[8] = nr as u64;
+        t.redo = Some((t.regs, First::Handler));
+        sc.new_nr = nr::RT_SIGACTION;
+        sc.new_args = [libc::SIGSYS as u64, action, 0, 8, 0, 0];
+        t.regs.x[8] = sc.new_nr as u64;
+        t.regs.x[..6].copy_from_slice(&sc.new_args);
+        t.sys = Some(sc);
+        t.expect = Expect::Restarted;
+        true
     }
 
     fn on_new_child(&mut self, ctx: &mut Ctx, parent: &mut Tracee, event: i32) -> Resume {
@@ -691,9 +747,55 @@ impl Supervisor {
         }
         let before = t.regs;
         execve::on_exec_event(ctx, t);
+        t.ext.android.exec();
         write_back(t, &before, false);
         Resume::Run(0)
     }
+}
+
+/// Makes `t`, which stopped at a syscall, map a page for stubs near the `svc` at `site` before that.
+fn map_page_first(t: &mut Tracee, site: u64) -> bool {
+    let Some(args) = fast::map_page(t.pid, site) else {
+        t.sites.borrow_mut().add_page(0, site);
+        return false;
+    };
+    let mut again = t.regs;
+    again.pc -= 4;
+    let mut sc = syscall::Syscall::of(t);
+    (sc.new_nr, sc.new_args) = (nr::MMAP, args);
+    t.regs.x[8] = nr::MMAP as u64;
+    t.regs.x[..6].copy_from_slice(&args);
+    t.redo = Some((again, First::Page(site)));
+    t.sys = Some(sc);
+    true
+}
+
+/// Whether `t`, at the exit stop of what PRoot runs in place of its syscall, didn't run that because
+/// of a filter of its own: then there is no result, and [`refuse_ours`] comes next, with the SIGSYS.
+fn is_refused(t: &Tracee) -> bool {
+    let replaced = t.sys.as_ref().filter(|sc| sc.new_nr != sc.nr);
+    replaced
+        .is_some_and(|sc| t.sites.borrow().is_off() && sys::pending_trap(t.pid) == Some(sc.new_nr))
+}
+
+/// The guest's own filter trapped syscall `nr`. When that isn't what the guest asked for, but what
+/// PRoot runs in its place, such as the `openat` of a `shmat`, its handler couldn't make sense of it
+/// (Chromium's ends the process): the syscall fails instead. Returns whether it was one of those.
+fn refuse_ours(t: &mut Tracee, nr: i64) -> bool {
+    let Some(sc) = t.sys.take_if(|sc| sc.nr != nr) else {
+        return false;
+    };
+    log!(
+        2,
+        "[{}] the guest's filter refuses {nr} for {}",
+        t.pid,
+        sc.nr
+    );
+    t.regs.x[1..6].copy_from_slice(&sc.args[1..6]);
+    t.regs.x[8] = sc.nr as u64;
+    t.expect = Expect::Free;
+    t.regs.set_ret(Errno::EACCES.ret());
+    true
 }
 
 /// The `clone` flags of the syscall that raised a fork/vfork/clone event in `parent`.
